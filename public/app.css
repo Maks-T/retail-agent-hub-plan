@@ -433,3 +433,7 @@ input[type=checkbox].switch:focus-visible{outline:3px solid var(--ring);outline-
 /* цвет значка в ленте */
 .evava>span.good{background:var(--greenbg);border-color:transparent;color:var(--green)}.evava>span.bad{background:var(--redbg);border-color:transparent;color:var(--red)}.evava>span.wait{background:var(--amberbg);border-color:transparent;color:var(--amber)}.evava>span.dim{background:var(--soft);color:var(--mute)}
 .evava>span:last-child{box-shadow:0 0 0 2px var(--card)}
+
+/* агент: робот своего цвета в квадрате, в углу фото хозяина */
+.ava.bot,.ava.s.bot{background:none;box-shadow:none}.ava.bot>img{border-radius:inherit}.ava.bot>i{position:absolute;right:-6px;top:-6px;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:#dfe9ff;color:#0040c9;font-size:9px;font-style:normal;box-shadow:0 0 0 2px var(--card)}
+.ava.s.bot>i,.names .ava.bot>i,.replies .ava.bot>i{width:15px;height:15px;right:-5px;top:-5px;font-size:8px;box-shadow:0 0 0 1.5px var(--card)}.faces .ava.bot>i,.evava .ava.bot>i{display:none}.ev.un .ava::before{z-index:1}

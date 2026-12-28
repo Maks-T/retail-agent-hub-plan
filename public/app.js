@@ -283,13 +283,15 @@ function login() {
 
 // ---------- каркас ----------
 let view = null // { key, render }
-/** Фото участников: public/ava-<логин>.webp. У остальных первая буква имени. */
+/** Фото участников: public/ava-<логин>.webp. У остальных первая буква имени. Агент: робот в квадрате, в углу фото хозяина. */
 const PHOTOS = new Set(['anastasia', 'andrey', 'maxim', 'vitaly'])
 const avatar = (id, cls = '') => {
   const u = S.users[id]
   const owner = u && !u.human ? id.replace(/^agent-/, '') : id
   const n = Math.max(0, Object.values(S.users).filter((x) => x.human).findIndex((x) => x.id === owner))
-  return h('span', { cls: `ava c${n % 4} ${u && !u.human ? 'bot' : ''} ${cls}`, 'aria-hidden': 'true' }, u && !u.human ? 'ИИ' : PHOTOS.has(id) ? h('img', { src: `/ava-${id}.webp`, alt: '' }) : name(id)[0])
+  const face = () => (PHOTOS.has(owner) ? h('img', { src: `/ava-${owner}.webp`, alt: '' }) : name(owner)[0])
+  const bot = u && !u.human
+  return h('span', { cls: `ava c${n % 4} ${bot ? 'bot' : ''} ${cls}`, 'aria-hidden': 'true' }, bot ? [h('img', { src: `/bot${PHOTOS.has(owner) ? `-${owner}` : ''}.svg`, alt: '' }), S.users[owner] && h('i', null, face())] : face())
 }
 const role = (id) => (S.users[id]?.human ? S.users[id].role : 'ИИ-агент')
 /** Ширина боковой панели: тянуть за край, стрелки с клавиатуры, двойное нажатие сворачивает до значков. */
