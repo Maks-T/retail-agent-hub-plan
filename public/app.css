@@ -110,6 +110,11 @@ main.wide,.top:has(~main.wide)>div{max-width:1720px}
 .votebar .link{justify-self:center;color:var(--red)}
 .note{padding:12px 0;border-top:1px solid var(--line)}
 .note p{white-space:pre-wrap}
+.thread{border-top:1px solid var(--line)}.thread>.note:first-child{border-top:0}
+.replies{margin-left:14px;padding-left:14px;border-left:2px solid var(--line)}.replies .note:first-child{border-top:0}
+.threadbar{gap:4px;margin:-6px 0 4px -4px}
+.solved summary{display:flex;align-items:center;gap:10px;min-height:52px;cursor:pointer;list-style:none}.solved summary::-webkit-details-marker{display:none}
+.cut{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file{display:inline-flex;align-items:center;min-height:44px;margin:4px 8px 0 0;padding:0 12px;border:1px solid var(--line);border-radius:10px;font-weight:500;max-width:100%;overflow-wrap:anywhere}
 .file img{height:120px;border-radius:6px;margin:8px 0;display:block}
 .rev{display:flex;gap:12px;align-items:flex-start;padding:14px 0;border-top:1px solid var(--line)}
@@ -171,3 +176,4 @@ dialog{max-height:calc(100dvh - 24px);overflow-y:auto}
 .gridbox td:first-child,.gridbox th:first-child{position:sticky;left:0;background:var(--card);border-right:1px solid var(--line)}.gridbox th:first-child{z-index:2;background:#eef0f4}
 .rowdlg textarea{min-height:44px}.dlgend{margin-top:16px}.changes{max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:8px 12px;overflow-wrap:anywhere}.changes:empty{display:none}
 @media(max-width:385px){.top>div{gap:0;padding:0 4px}.top a.tab{padding:0 6px;gap:4px;font-size:13px}.num{padding:0 5px}}
+@media(max-width:559px){.replies{margin-left:0;padding-left:10px}.replies .note .row{gap:2px 4px}}

@@ -8,7 +8,7 @@ const full = (s) => (s.id === KIT ? s.title : `№${s.id}. ${s.title}`)
 const DEV = { none: 'Не начато', doing: 'В работе', review: 'На проверке', done: 'Готово' }
 const STATUS = { proposed: 'Предложена', accepted: 'Действует', rejected: 'Отклонена', replaced: 'Заменена' }
 const $app = document.getElementById('app')
-const S = { me: null, users: {}, list: [], seen: 0, last: 0, storage: null, q: '', filter: 'all', prio: '', found: null, picked: new Set(), drafts: {}, tab: {}, scroll: 0, mentions: [], big: innerWidth >= 700 }
+const S = { me: null, users: {}, list: [], seen: 0, last: 0, storage: null, q: '', filter: 'all', prio: '', found: null, picked: new Set(), drafts: {}, tab: {}, scroll: 0, mentions: [], reply: null, open: new Set(), big: innerWidth >= 700 }
 try { const b = localStorage.getItem('big'); if (b) S.big = b === '1' } catch {}
 
 // ---------- помощники ----------
@@ -337,25 +337,52 @@ async function upload(file) {
   if (file.size > 50 * 1024 * 1024) throw new Error(`${file.name}: больше 50 МБ`)
   return api('PUT', `/files?name=${encodeURIComponent(file.name)}`, file)
 }
-const noteView = (s, n) => h('article', { cls: 'note', id: `at-note-${n.id}` }, h('div', { cls: 'row small' }, h('b', null, name(n.author)), h('span', { cls: 'mute' }, when(n.at) + (n.edited_at ? ', изменён' : '')),
-      n.author === S.me.id && n.text && h('button', { cls: 'link small', onclick: () => editNote(n) }, 'Править'),
-      mine(n.author) && h('button', { cls: 'link small', onclick: act(async () => { if (await ask('Удалить комментарий?', 'Он исчезнет у всех, вернуть его будет нельзя.', { label: 'Удалить', danger: true })) { await api('DELETE', `/notes/${n.id}`); await refresh() } }) }, 'Удалить'), h('span', { cls: 'grow' }), shareBtn(s, `note-${n.id}`, `комментарий, ${name(n.author)}`)), n.text && h('p', null, linkify(n.text)), n.files.map(fileLink), S.mentions.some((x) => x.note_id === n.id) && h('div', { cls: 'row small' }, h('span', { cls: 'tag no' }, 'Ждёт вашего ответа'), doneBtn(n.id)))
-function notesBox(s) {
-  const key = `note:${s.id}`
+const gone = (n) => !n.text && !n.files.length
+function noteView(s, n, root = n) {
+  if (gone(n)) return h('article', { cls: 'note', id: `at-note-${n.id}` }, h('p', { cls: 'mute' }, 'Комментарий удалён'))
+  return h('article', { cls: 'note', id: `at-note-${n.id}` }, h('div', { cls: 'row small' }, h('b', null, name(n.author)), h('span', { cls: 'mute' }, when(n.at) + (n.edited_at ? ', изменён' : '')),
+    n.author === S.me.id && n.text && h('button', { cls: 'link small', onclick: () => editNote(n) }, 'Править'),
+    mine(n.author) && h('button', { cls: 'link small', onclick: act(async () => { if (await ask('Удалить комментарий?', s.notes.some((x) => x.parent_id === n.id) ? 'Текст исчезнет у всех, вернуть его будет нельзя. Ответы останутся.' : 'Он исчезнет у всех, вернуть его будет нельзя.', { label: 'Удалить', danger: true })) { await api('DELETE', `/notes/${n.id}`); await refresh() } }) }, 'Удалить'),
+    h('span', { cls: 'grow' }), shareBtn(s, `note-${n.id}`, `комментарий, ${name(n.author)}`)), n.text && h('p', null, linkify(n.text)), n.files.map(fileLink),
+  S.mentions.some((x) => x.note_id === n.id) && h('div', { cls: 'row small' }, h('span', { cls: 'tag no' }, 'Ждёт вашего ответа'), doneBtn(n.id)))
+}
+/** Ветка: первый комментарий, ответы и кнопки. Решённая свёрнута. */
+function threadView(s, n) {
+  const replies = s.notes.filter((x) => x.parent_id === n.id)
+  const reply = async () => { S.reply = n.id; await refresh(); document.querySelector(`[data-draft="reply:${n.id}"]`)?.focus() }
+  const mark = (resolved) => act(async () => { await api('POST', `/notes/${n.id}/resolve`, { resolved }); S.open.delete(n.id); await refresh() })
+  const body = [noteView(s, n), replies.length > 0 && h('div', { cls: 'replies' }, replies.map((r) => noteView(s, r))),
+    S.reply === n.id ? h('div', { cls: 'replies' }, noteForm(s, n.id)) : h('div', { cls: 'row threadbar' }, h('button', { cls: 'link small', onclick: act(reply) }, 'Ответить'), S.me.human && h('button', { cls: 'link small', onclick: mark(!n.resolved_at) }, n.resolved_at ? 'Открыть снова' : 'Решено'))]
+  if (!n.resolved_at) return h('div', { cls: 'thread' }, body)
+  const d = h('details', { cls: 'thread solved', ontoggle: () => (d.open ? S.open.add(n.id) : S.open.delete(n.id)) },
+    h('summary', null, h('span', { cls: 'tag ok' }, 'Решено'), h('span', { cls: 'grow cut' }, gone(n) ? 'Комментарий удалён' : n.text || n.files[0].name), h('span', { cls: 'mute small' }, replies.length ? plural(replies.length, 'ответ', 'ответа', 'ответов') : '')),
+    h('p', { cls: 'mute small' }, `Закрыто: ${name(n.resolved_by)}, ${when(n.resolved_at)}`), body)
+  d.open = S.open.has(n.id)
+  return d
+}
+/** Форма нового комментария или ответа в ветке. */
+function noteForm(s, parent = null) {
+  const key = parent ? `reply:${parent}` : `note:${s.id}`
   const files = (S.drafts[`${key}:files`] ??= [])
   const list = h('div')
   const drawFiles = () => list.replaceChildren(...files.map((f) => h('button', { type: 'button', cls: 'file', 'aria-label': `Убрать ${f.name}`, onclick: () => { files.splice(files.indexOf(f), 1); drawFiles() } }, `${f.name}  ✕`)))
   drawFiles()
-  const area = draft(key, h('textarea', { placeholder: 'Комментарий. Напишите @, чтобы позвать участника', 'aria-label': 'Комментарий', maxLength: 10000 }))
+  const label = parent ? 'Ответ' : 'Новая тема'
+  const area = draft(key, h('textarea', { placeholder: `${label}. Напишите @, чтобы позвать участника`, 'aria-label': label, maxLength: 10000 }))
   const pick = h('input', { type: 'file', multiple: true, hidden: true, onchange: async () => { for (const f of pick.files) try { files.push(await upload(f)); drawFiles() } catch (e) { toast(e.message) } pick.value = '' } })
+  const clear = () => { delete S.drafts[key]; delete S.drafts[`${key}:files`]; if (parent) S.reply = null }
+  return h('form', { onsubmit: act(async () => {
+    if (!area.value.trim() && !files.length) return area.focus()
+    await api('POST', `/screens/${encodeURIComponent(s.id)}/notes`, { text: area.value, files: files.map((f) => f.sha), reply_to: parent })
+    clear()
+    await refresh()
+  }) }, h('label', { cls: 'f' }, withNames(area)), list, h('div', { cls: 'row' }, h('button', { cls: 'btn pri', type: 'submit' }, parent ? 'Ответить' : 'Отправить'), h('button', { cls: 'btn', type: 'button', onclick: () => pick.click() }, 'Приложить файл'),
+    parent ? h('button', { cls: 'btn', type: 'button', onclick: act(async () => { clear(); await refresh() }) }, 'Отмена') : h('button', { cls: 'btn', type: 'button', onclick: () => pollDialog(s) }, 'Создать опрос'), pick))
+}
+function notesBox(s) {
   return h('section', { cls: 'panel', id: 'at-talk' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, 'Обсуждение'), shareBtn(s, 'talk', 'обсуждение')),
-    [...s.notes.map((n) => [n.at, noteView(s, n)]), ...s.polls.map((p) => [p.at, pollView(s, p)])].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map((x) => x[1]),
-    h('form', { onsubmit: act(async () => {
-      if (!area.value.trim() && !files.length) return area.focus()
-      await api('POST', `/screens/${encodeURIComponent(s.id)}/notes`, { text: area.value, files: files.map((f) => f.sha) })
-      delete S.drafts[key]; delete S.drafts[`${key}:files`]
-      await refresh()
-    }) }, h('label', { cls: 'f' }, withNames(area)), list, h('div', { cls: 'row' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Отправить'), h('button', { cls: 'btn', type: 'button', onclick: () => pick.click() }, 'Приложить файл'), h('button', { cls: 'btn', type: 'button', onclick: () => pollDialog(s) }, 'Создать опрос'), pick)))
+    [...s.notes.filter((n) => !n.parent_id).map((n) => [n.at, threadView(s, n)]), ...s.polls.map((p) => [p.at, pollView(s, p)])].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map((x) => x[1]),
+    noteForm(s))
 }
 function pollView(s, p) {
   const my = p.votes.find((v) => v.user_id === S.me.id)
@@ -539,7 +566,9 @@ const EV = {
   accepted: (d) => (d.skip ? 'Все согласились: экран не делаем' : `Все согласились: действует редакция ${d.n}`),
   rejected: (d) => `отклонена редакция ${d.n}: ${d.reason}`,
   dev: (d) => `разработка: ${DEV[d.to].toLowerCase()}`,
-  note: (d) => d.text || plural(d.files, 'файл', 'файла', 'файлов'),
+  note: (d) => (d.reply_to ? 'ответ: ' : '') + (d.text || plural(d.files, 'файл', 'файла', 'файлов')),
+  note_resolved: (d) => `решено: ${d.text || 'комментарий'}`,
+  note_reopened: (d) => `обсуждение снова открыто: ${d.text || 'комментарий'}`,
   poll: (d) => `новый опрос: ${d.question}`,
   poll_vote: (d) => `ответ на опрос «${d.question}»: ${d.answer.join(', ')}`,
   poll_closed: (d) => `опрос закрыт: ${d.question}`,
@@ -732,7 +761,7 @@ async function loadMe() {
 function jump(at) {
   const el = document.getElementById(`at-${at}`)
   if (!el) return toast('Этого места больше нет, открыт весь экран')
-  if (el.tagName === 'DETAILS') el.open = true
+  for (let d = el.closest('details'); d; d = d.parentElement.closest('details')) d.open = true
   el.scrollIntoView({ block: 'start' })
   el.classList.add('hit')
   setTimeout(() => el.classList.remove('hit'), 3000)

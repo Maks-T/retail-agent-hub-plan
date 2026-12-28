@@ -112,7 +112,7 @@ export class Core {
     const votes = new Map<number, Vote[]>()
     for (const v of this.db.prepare("SELECT v.* FROM votes v JOIN editions e ON e.id = v.edition_id WHERE e.status = 'proposed' ORDER BY v.at").all() as unknown as Vote[]) votes.set(v.edition_id, [...(votes.get(v.edition_id) ?? []), v])
     const polls = new Map((this.db.prepare('SELECT p.screen_id, count(*) c, count(*) - count(v.user_id) w FROM polls p LEFT JOIN poll_votes v ON v.poll_id = p.id AND v.user_id = ? WHERE p.closed_at IS NULL GROUP BY p.screen_id').all(me?.id ?? '') as Row[]).map((r) => [r.screen_id, r]))
-    const notes = new Map((this.db.prepare('SELECT screen_id, count(*) c FROM notes GROUP BY screen_id').all() as Row[]).map((r) => [r.screen_id, r.c]))
+    const notes = new Map((this.db.prepare("SELECT screen_id, count(*) c FROM notes WHERE text <> '' OR files <> '[]' GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r.c]))
     return (this.db.prepare('SELECT * FROM screens ORDER BY sort, id').all() as Row[]).map((s) => {
       const { actual, open } = eds.get(s.id) ?? { actual: null, open: null }
       const cur = open ?? actual
@@ -379,9 +379,20 @@ export class Core {
     })
   }
 
-  addNote(me: User, screen: string, body: string, files: string[] = []) {
+  private note(id: unknown) {
+    const n = this.db.prepare('SELECT * FROM notes WHERE id = ?').get(Number(id)) as Row | undefined
+    if (!n) throw new AppError(404, 'Комментария нет')
+    return n
+  }
+
+  /** Ответы лежат одним уровнем: ответ на ответ попадает в ту же ветку. */
+  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null) {
     return this.tx(() => {
       const s = this.screenRow(screen)
+      if (reply_to !== undefined && reply_to !== null && !Number.isInteger(reply_to)) throw new AppError(400, 'reply_to: номер комментария')
+      const up = reply_to ? this.note(reply_to) : null
+      if (up && up.screen_id !== s.id) throw new AppError(400, 'Этот комментарий с другого экрана')
+      const root = up ? (up.parent_id ? this.note(up.parent_id) : up) : null
       if (!Array.isArray(files) || files.length > 20) throw new AppError(400, 'Не больше 20 файлов')
       const refs = files.map((sha) => {
         const f = this.db.prepare('SELECT sha, name, mime, size FROM files WHERE sha = ?').get(String(sha)) as unknown as FileRef | undefined
@@ -390,19 +401,37 @@ export class Core {
       })
       const t = text(body, 'Комментарий', 10000, !refs.length)
       const id = this.nextId('notes', 'note_id')
-      this.db.prepare('INSERT INTO notes(id, screen_id, text, author, at, files) VALUES (?,?,?,?,?,?)').run(id, s.id, t, me.id, this.now(), JSON.stringify(refs))
-      // ответил на экране: обращения к нему здесь закрыты
-      this.db.prepare('UPDATE mentions SET done_at = ? WHERE user_id = ? AND done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE screen_id = ?)').run(this.now(), me.id, s.id)
+      this.db.prepare('INSERT INTO notes(id, screen_id, text, author, at, files, parent_id) VALUES (?,?,?,?,?,?,?)').run(id, s.id, t, me.id, this.now(), JSON.stringify(refs), root?.id ?? null)
+      if (root) {
+        // ответил в ветке: обращения к нему здесь закрыты, а сама ветка снова открыта
+        this.db.prepare('UPDATE mentions SET done_at = ? WHERE user_id = ? AND done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), me.id, root.id, root.id)
+        this.db.prepare('UPDATE notes SET resolved_at = NULL, resolved_by = NULL WHERE id = ?').run(root.id)
+      }
       const to = this.setMentions(id, me, t)
-      this.log(me, 'note', s.id, { note_id: id, text: t.slice(0, 200), files: refs.length, to: to.length ? to : undefined })
-      return { note_id: id, mentioned: to.map((x) => this.users.get(x)!.name) }
+      this.log(me, 'note', s.id, { note_id: id, text: t.slice(0, 200), files: refs.length, to: to.length ? to : undefined, reply_to: root?.id })
+      return { note_id: id, thread_id: root?.id ?? id, mentioned: to.map((x) => this.users.get(x)!.name) }
+    })
+  }
+
+  /** «Решено» сворачивает ветку, но ничего не удаляет и ТЗ не меняет. */
+  resolveNote(me: User, id: number, resolved: unknown) {
+    if (!me.human) throw new AppError(403, 'Закрывать обсуждение могут только люди')
+    if (typeof resolved !== 'boolean') throw new AppError(400, 'resolved: true или false')
+    return this.tx(() => {
+      const n = this.note(id)
+      if (n.parent_id) throw new AppError(400, 'Отметить можно только всю ветку: возьмите первый комментарий')
+      if (!!n.resolved_at === resolved) return { unchanged: true }
+      this.db.prepare('UPDATE notes SET resolved_at = ?, resolved_by = ? WHERE id = ?').run(resolved ? this.now() : null, resolved ? me.id : null, id)
+      if (resolved) this.db.prepare('UPDATE mentions SET done_at = ? WHERE done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), id, id)
+      this.log(me, resolved ? 'note_resolved' : 'note_reopened', n.screen_id, { note_id: id, text: n.text.slice(0, 200) })
+      return { ok: true }
     })
   }
 
   editNote(me: User, id: number, body: string) {
     return this.tx(() => {
-      const n = this.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as Row | undefined
-      if (!n) throw new AppError(404, 'Комментария нет')
+      const n = this.note(id)
+      if (!n.text && n.files === '[]') throw new AppError(404, 'Комментарий удалён')
       if (n.author !== me.id) throw new AppError(403, 'Править можно только свой комментарий')
       const t = text(body, 'Комментарий', 10000)
       this.db.prepare('UPDATE notes SET text = ?, edited_at = ? WHERE id = ?').run(t, this.now(), id)
@@ -451,10 +480,18 @@ export class Core {
 
   deleteNote(me: User, id: number) {
     return this.tx(() => {
-      const n = this.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as Row | undefined
-      if (!n) throw new AppError(404, 'Комментария нет')
+      const n = this.note(id)
+      if (!n.text && n.files === '[]') throw new AppError(404, 'Комментарий удалён')
       if (!this.owns(me, n.author)) throw new AppError(403, 'Удалить можно только свой комментарий')
-      this.db.prepare('DELETE FROM notes WHERE id = ?').run(id)
+      const replies = (x: number) => (this.db.prepare('SELECT count(*) c FROM notes WHERE parent_id = ?').get(x) as Row).c as number
+      if (replies(id)) {
+        // чужие ответы остаются: от комментария сохраняем только место
+        this.db.prepare("UPDATE notes SET text = '', files = '[]', edited_at = NULL WHERE id = ?").run(id)
+        this.db.prepare('DELETE FROM mentions WHERE note_id = ?').run(id)
+      } else {
+        this.db.prepare('DELETE FROM notes WHERE id = ?').run(id)
+        if (n.parent_id && !replies(n.parent_id)) this.db.prepare("DELETE FROM notes WHERE id = ? AND text = '' AND files = '[]'").run(n.parent_id)
+      }
       this.forget(me, 'note_deleted', n.screen_id, 'note_id', id)
       return { ok: true }
     })

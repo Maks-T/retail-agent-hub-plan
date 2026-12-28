@@ -214,7 +214,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       if (k === 'GET ') return json(res, 200, via === 'token' ? withLinks(me, core.getScreen(id)) : core.getScreen(id))
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
-      if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? []); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
+      if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
       if (k === 'POST /polls') { const r = core.createPoll(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `poll-${r.poll_id}`) }) }
       if (k === 'POST /dev') return json(res, 200, core.setDev(me, id, (await body(req)).status))
     }
@@ -224,6 +224,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       return json(res, 200, m[2] === 'vote' ? core.vote(me, Number(m[1]), b.vote, b.reason) : core.reject(me, Number(m[1]), b.reason))
     }
     if (key === 'GET /mentions') return json(res, 200, core.mentions(me).map((x) => (via === 'token' ? { ...x, link: linkTo(x.screen_id, `note-${x.note_id}`) } : x)))
+    m = p.match(/^\/notes\/(\d+)\/resolve$/)
+    if (m && req.method === 'POST') return json(res, 200, core.resolveNote(me, Number(m[1]), (await body(req)).resolved))
     m = p.match(/^\/notes\/(\d+)\/done$/)
     if (m && req.method === 'POST') return json(res, 200, core.mentionDone(me, Number(m[1])))
     m = p.match(/^\/(notes|polls)\/(\d+)$/)

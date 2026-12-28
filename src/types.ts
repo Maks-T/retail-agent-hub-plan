@@ -33,7 +33,7 @@ export type Edition = {
 
 export type Vote = { edition_id: number; user_id: string; vote: 'yes' | 'no'; reason: string | null; at: string }
 export type FileRef = { sha: string; name: string; mime: string; size: number }
-export type Note = { id: number; screen_id: string; text: string; author: string; at: string; edited_at: string | null; files: FileRef[] }
+export type Note = { id: number; screen_id: string; text: string; author: string; at: string; edited_at: string | null; files: FileRef[]; parent_id: number | null; resolved_at: string | null; resolved_by: string | null }
 export type Poll = {
   id: number; screen_id: string; question: string; options: string[]; multi: boolean; author: string; at: string; closed_at: string | null; closed_by: string | null
   votes: { user_id: string; choices: number[]; at: string }[]

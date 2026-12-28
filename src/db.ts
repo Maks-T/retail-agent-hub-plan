@@ -26,7 +26,8 @@ export function openDb(path: string): Db {
     );
     CREATE TABLE IF NOT EXISTS notes (
       id INTEGER PRIMARY KEY, screen_id TEXT NOT NULL REFERENCES screens(id), text TEXT NOT NULL, author TEXT NOT NULL,
-      at TEXT NOT NULL, edited_at TEXT, files TEXT NOT NULL DEFAULT '[]'
+      at TEXT NOT NULL, edited_at TEXT, files TEXT NOT NULL DEFAULT '[]',
+      parent_id INTEGER REFERENCES notes(id), resolved_at TEXT, resolved_by TEXT
     );
     CREATE INDEX IF NOT EXISTS notes_screen ON notes(screen_id);
     CREATE TABLE IF NOT EXISTS mentions (
@@ -53,5 +54,8 @@ export function openDb(path: string): Db {
     CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created TEXT NOT NULL, used TEXT);
   `)
+  // базы, созданные до появления веток
+  const has = new Set((db.prepare('PRAGMA table_info(notes)').all() as { name: string }[]).map((c) => c.name))
+  for (const [c, type] of [['parent_id', 'INTEGER REFERENCES notes(id)'], ['resolved_at', 'TEXT'], ['resolved_by', 'TEXT']]) if (!has.has(c)) db.exec(`ALTER TABLE notes ADD COLUMN ${c} ${type}`)
   return db
 }

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { Core } from '../src/core.ts'
 import { openDb } from '../src/db.ts'
@@ -273,7 +275,9 @@ test('упоминания: кого позвали, ответ закрывае
   const a = core.addNote(u('maxim'), '41', '@Виталий, посмотрите. И @агент виталия, @andrey! Почта a@maxim, @Максим, @Виталийх, @Агентство')
   assert.deepEqual(a.mentioned.sort(), ['Агент Виталия', 'Андрей', 'Виталий'])
   assert.deepEqual([who('vitaly'), who('andrey'), who('agent-vitaly'), who('maxim')], [[1], [1], [1], []])
-  core.addNote(u('vitaly'), '41', 'Посмотрел')
+  core.addNote(u('vitaly'), '41', 'Другая тема')
+  assert.deepEqual(who('vitaly'), [1])
+  core.addNote(u('vitaly'), '41', 'Посмотрел', [], 1)
   assert.deepEqual([who('vitaly'), who('andrey')], [[], [1]])
   core.mentionDone(u('andrey'), 1)
   assert.deepEqual(who('andrey'), [])
@@ -318,4 +322,49 @@ test('правка и удаление опроса: пока не ответи�
   core.deletePoll(u('maxim'), two)
   assert.equal(core.getScreen('41').polls.length, 1)
   assert.doesNotMatch(JSON.stringify(core.events(0)), /Лишний/)
+})
+
+test('ветки: ответы одним уровнем, решено, новый ответ открывает, удаление не рвёт', () => {
+  const { core, u } = make()
+  core.createScreen(u('andrey'), { id: '42', title: 'Другой', group: 'Заказы' })
+  const a = core.addNote(u('vitaly'), '41', 'Тема, @Андрей').note_id
+  const b = core.addNote(u('maxim'), '41', 'Ответ', [], a)
+  const c = core.addNote(u('agent-vitaly'), '41', 'Ответ на ответ', [], b.note_id)
+  assert.deepEqual([b.thread_id, c.thread_id], [a, a])
+  const at = (id: number) => core.getScreen('41').notes.find((n) => n.id === id)
+  assert.equal(at(c.note_id)!.parent_id, a)
+  assert.throws(() => core.addNote(u('maxim'), '42', 'x', [], a), err(400, /другого экрана/))
+  assert.throws(() => core.addNote(u('maxim'), '41', 'x', [], 99), err(404, /нет/))
+  assert.throws(() => core.addNote(u('maxim'), '41', 'x', [], '1' as any), err(400, /reply_to/))
+  assert.throws(() => core.resolveNote(u('agent-vitaly'), a, true), err(403, /только люди/))
+  assert.throws(() => core.resolveNote(u('maxim'), b.note_id, true), err(400, /ветку/))
+  assert.equal(core.mentions(u('andrey')).length, 1)
+  core.resolveNote(u('maxim'), a, true)
+  assert.equal(core.mentions(u('andrey')).length, 0)
+  assert.equal(at(a)!.resolved_by, 'maxim')
+  const d = core.addNote(u('andrey'), '41', 'Ещё вопрос', [], a).note_id
+  assert.equal(at(a)!.resolved_at, null)
+  core.deleteNote(u('vitaly'), a)
+  assert.equal(at(a)!.text, '')
+  assert.throws(() => core.editNote(u('vitaly'), a, 'вернуть'), err(404, /удалён/))
+  assert.throws(() => core.deleteNote(u('vitaly'), a), err(404, /удалён/))
+  assert.doesNotMatch(JSON.stringify(core.events(0)), /Тема/)
+  core.deleteNote(u('maxim'), b.note_id)
+  core.deleteNote(u('vitaly'), c.note_id)
+  assert.equal(core.getScreen('41').notes.length, 2)
+  core.deleteNote(u('andrey'), d)
+  assert.equal(core.getScreen('41').notes.length, 0)
+})
+
+test('старая база получает поля веток, комментарии целы', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'plan-')), 'old.db')
+  const old = openDb(file)
+  old.exec("PRAGMA foreign_keys = OFF; DROP TABLE mentions; DROP TABLE notes; CREATE TABLE notes (id INTEGER PRIMARY KEY, screen_id TEXT NOT NULL REFERENCES screens(id), text TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL, edited_at TEXT, files TEXT NOT NULL DEFAULT '[]')")
+  old.prepare('INSERT INTO screens(id, title, grp, sort) VALUES (?,?,?,?)').run('41', 'Старый', 'Г', 1)
+  old.prepare('INSERT INTO notes(screen_id, text, author, at) VALUES (?,?,?,?)').run('41', 'было раньше', 'vitaly', '2026-12-28T00:00:00.000Z')
+  old.close()
+  openDb(file).close()
+  const core = new Core(openDb(file), USERS)
+  core.addNote(core.users.get('maxim')!, '41', 'ответ', [], 1)
+  assert.deepEqual(core.getScreen('41').notes.map((n) => [n.text, n.parent_id]), [['было раньше', null], ['ответ', 1]])
 })
