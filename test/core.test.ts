@@ -712,3 +712,16 @@ test('доска: согласованные экраны и ошибки, дв�
   assert.deepEqual([board(core, u('maxim')).cards.length, board(core, u('maxim')).hidden], [0, 2])
   core.now = real
 })
+
+test('место на снимке: храним координаты, чужой снимок и выход за край не принимаем', () => {
+  const { core, u, e } = make()
+  core.db.prepare('UPDATE editions SET phone_sha = ? WHERE id = ?').run('a'.repeat(64), e)
+  const spot = { side: 'phone', sha: 'a'.repeat(64), x: 0.123456, y: 0.2, w: 0.3, h: 0.1, r: 0.46 }
+  const { note_id } = core.addNote(u('vitaly'), '41', 'Кнопка мелкая', [], null, undefined, spot)
+  assert.deepEqual(core.notes('41').at(-1)!.spot, { ...spot, x: 0.1235 })
+  assert.equal(core.topics().find((t) => t.id === note_id)!.spot!.side, 'phone')
+  assert.throws(() => core.addNote(u('vitaly'), '41', 'x', [], null, undefined, { ...spot, sha: 'b'.repeat(64) }), /снимка/)
+  assert.throws(() => core.addNote(u('vitaly'), '41', 'x', [], null, undefined, { ...spot, x: 0.9 }), /за край/)
+  assert.throws(() => core.addNote(u('vitaly'), '41', 'x', [], null, undefined, { ...spot, w: 'много' }), /spot/)
+  assert.throws(() => core.addNote(u('andrey'), '41', 'x', [], note_id, undefined, spot), /новой темы/)
+})

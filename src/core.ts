@@ -4,7 +4,7 @@ import { Tables } from './tables.ts'
 import { LISTS, cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
 import { Drafts } from './drafts.ts'
 import { Issues } from './issues.ts'
-import { AppError, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Decision } from './types.ts'
+import { AppError, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Spot, type Decision } from './types.ts'
 
 type Row = Record<string, any>
 type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
@@ -202,7 +202,7 @@ export class Core {
   }
 
   notes(screen: string): Note[] {
-    return (this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((n) => ({ ...n, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), decision: this.decision(n) }) as Note)
+    return (this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((n) => ({ ...n, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), decision: this.decision(n) }) as Note)
   }
   private decision(n: Row): Decision | null {
     if (!n.decision) return null
@@ -263,7 +263,7 @@ export class Core {
     const notes = all.filter((n) => !n.parent_id).map((n) => {
       const list = [n, ...(kids.get(n.id) ?? [])]
       const last = list.at(-1)!
-      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, decision: !!n.decision, voted: [] as string[] }
+      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, voted: [] as string[] }
     })
     const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).map((p) => {
       const votes = this.pollVotes(p.id)
@@ -309,7 +309,7 @@ export class Core {
         const root = n?.parent_id ? (this.db.prepare('SELECT * FROM notes WHERE id = ?').get(n.parent_id) as Row) : n
         if (!root) return e
         const last = this.decision(root)
-        return { ...e, about: { ref: JSON.parse(root.ref ?? 'null') as SpecRef | null, topic: n!.parent_id ? (root.text as string).slice(0, 200) : null, decision: e.kind === 'note_resolved' && last ? last.text : null } }
+        return { ...e, about: { ref: JSON.parse(root.ref ?? 'null') as SpecRef | null, spot: JSON.parse(root.spot ?? 'null') as Spot | null, topic: n!.parent_id ? (root.text as string).slice(0, 200) : null, decision: e.kind === 'note_resolved' && last ? last.text : null } }
       }
       const ed = Number.isInteger(d.n) ? all(e.screen_id).find((x) => x.n === d.n) : undefined
       if (!ed) return e
@@ -601,13 +601,27 @@ export class Core {
   }
 
   /** Ответы лежат одним уровнем: ответ на ответ попадает в ту же ветку. */
-  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown) {
+  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown, spot?: unknown) {
     return this.tx(() => {
       const ref = about === undefined || about === null ? null : this.refTo(screen, about, reply_to)
+      const place = spot === undefined || spot === null ? null : this.spotOn(screen, spot, reply_to)
       const { to: _, ...r } = this.noteIn(me, screen, body, files, reply_to)
+      if (place) this.db.prepare('UPDATE notes SET spot = ? WHERE id = ?').run(JSON.stringify(place), r.note_id)
       if (ref) this.db.prepare('UPDATE notes SET ref = ? WHERE id = ?').run(JSON.stringify(ref), r.note_id)
       return r
     })
+  }
+  /** Место на снимке этого экрана. Храним только координаты: кусочек показывают из самого снимка. */
+  private spotOn(screen: string, v: unknown, reply_to?: number | null): Spot {
+    const p = v as Spot
+    if (reply_to) throw new AppError(400, 'Место на снимке указывают у новой темы, а не у ответа')
+    const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x)
+    if (typeof p !== 'object' || !['phone', 'tablet'].includes(p.side) || ![p.x, p.y, p.w, p.h, p.r].every(num)) throw new AppError(400, 'spot: side (phone или tablet), sha снимка, x, y, w, h долями от 0 до 1 и r, отношение ширины снимка к высоте')
+    if (p.x < 0 || p.y < 0 || p.w < 0.005 || p.h < 0.005 || p.x + p.w > 1.001 || p.y + p.h > 1.001 || p.r < 0.05 || p.r > 20) throw new AppError(400, 'Место выходит за край снимка')
+    const id = this.screenRow(screen).id
+    if (!this.db.prepare(`SELECT 1 FROM editions WHERE screen_id = ? AND ${p.side}_sha = ?`).get(id, String(p.sha))) throw new AppError(409, 'Такого снимка у экрана нет: откройте экран заново')
+    const cut = (x: number) => Math.round(x * 1e4) / 1e4
+    return { side: p.side, sha: p.sha, x: cut(p.x), y: cut(p.y), w: cut(p.w), h: cut(p.h), r: cut(p.r) }
   }
   private refTo(screen: string, v: unknown, reply_to?: number | null): SpecRef {
     const r = v as SpecRef

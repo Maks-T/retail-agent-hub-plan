@@ -263,6 +263,95 @@ const zoom = (src, alt) => {
 }
 const shot = (sha, alt) => h('button', { 'aria-label': `Увеличить: ${alt}`, cls: 'plain', onclick: () => zoom(`/files/${sha}`, alt) }, h('img', { src: `/files/${sha}`, alt }))
 
+// ---------- место на снимке ----------
+const SHOT = { phone: 'Телефон', tablet: 'Планшет' }
+/** Кусочек снимка: показываем нужную часть целой картинки, отдельного файла нет. */
+function spotCrop(p) {
+  const ar = (p.w * p.r) / p.h
+  const img = h('img', { src: `/files/${p.sha}`, alt: '', draggable: 'false' })
+  Object.assign(img.style, { width: `${100 / p.w}%`, left: `${(-p.x / p.w) * 100}%`, top: `${(-p.y / p.h) * 100}%` })
+  const box = h('span', { cls: 'crop' }, img)
+  Object.assign(box.style, { aspectRatio: String(ar), width: `${Math.round(Math.min(260, 150 * ar))}px` })
+  return box
+}
+const spotLive = (s, p) => [s.proposal, s.actual].some((e) => e?.[`${p.side}_sha`] === p.sha)
+/** Над веткой: кусочек снимка. Щелчок показывает место на снимке, а если снимок заменили, открывает прежний. */
+function spotQuote(s, p, no, extra) {
+  const go = () => {
+    const el = document.querySelector(no ? `[data-pin="${no.id}"]` : '.spotbox.mine')
+    if (!el) return zoom(`/files/${p.sha}`, `${SHOT[p.side]}, прежний снимок`)
+    el.scrollIntoView({ block: 'center', inline: 'center' }); el.classList.add('hit'); setTimeout(() => el.classList.remove('hit'), 3000)
+  }
+  return h('div', { cls: 'quote spotq' }, h('button', { type: 'button', onclick: go, 'aria-label': `Показать место на снимке: ${SHOT[p.side]}` }, h('small', null, ic(SIDE[SHOT[p.side]]), `Место на снимке: ${SHOT[p.side].toLowerCase()}`, no?.k && h('b', { cls: 'pinno' }, String(no.k)), !spotLive(s, p) && ', снимок с тех пор заменён'), spotCrop(p)), extra)
+}
+const spotNotes = (s) => s.notes.filter((n) => n.spot && !n.parent_id && !n.resolved_at && !n.issue && spotLive(s, n.spot))
+const spotNo = (s, n) => { const k = spotNotes(s).indexOf(n) + 1; return { id: n.id, k: k || null } }
+/** Снимок, на котором можно отметить место: рамкой, правой кнопкой мыши или касанием. */
+function spotShot(s, side, sha, label) {
+  const btn = shot(sha, label), img = btn.querySelector('img')
+  const over = h('div', { cls: 'spots' })
+  const wrap = h('div', { cls: 'spotwrap' }, btn, over)
+  const place = (el, p) => { Object.assign(el.style, { left: `${p.x * 100}%`, top: `${p.y * 100}%`, width: `${p.w * 100}%`, height: `${p.h * 100}%` }); return el }
+  spotNotes(s).forEach((n, i) => { if (n.spot.sha === sha && n.spot.side === side) over.append(place(h('button', { type: 'button', cls: 'spotbox', 'data-pin': String(n.id), 'aria-label': `Комментарий ${i + 1} к месту на снимке: ${n.text.slice(0, 80)}`, title: `${name(n.author)}: ${n.text.slice(0, 120)}`, onclick: () => jump(`note-${n.id}`) }, h('b', { cls: 'pinno' }, String(i + 1))), n.spot)) })
+  const mine = S.drafts[`note:${s.id}:spot`]
+  if (mine?.sha === sha && mine.side === side) over.append(place(h('div', { cls: 'spotbox mine' }), mine))
+  // картинка вписана в рамку с сохранением пропорций: слой точно по видимой части
+  const fit = () => { if (!img.naturalWidth) return; const k = Math.min(img.clientWidth / img.naturalWidth, img.clientHeight / img.naturalHeight); over.style.width = `${img.naturalWidth * k}px`; over.style.height = `${img.naturalHeight * k}px`; over.classList.add('on') }
+  img.addEventListener('load', fit); new ResizeObserver(fit).observe(img)
+  const at = (e) => { const b = over.getBoundingClientRect(); return [Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)), Math.max(0, Math.min(1, (e.clientY - b.top) / b.height))] }
+  const box = (a, b) => ({ x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) })
+  const near = (a) => { const r = img.naturalWidth / img.naturalHeight, w = r < 1 ? 0.3 : 0.2, t = Math.min(0.5, w * r * 0.6); return { x: Math.max(0, Math.min(1 - w, a[0] - w / 2)), y: Math.max(0, Math.min(1 - t, a[1] - t / 2)), w, h: t } }
+  const take = (p) => {
+    const key = `note:${s.id}`
+    delete S.drafts[`${key}:ref`]
+    S.drafts[`${key}:spot`] = { side, sha, ...p, r: img.naturalWidth / img.naturalHeight }
+    view.render()
+    const el = document.querySelector(`[data-draft="${key}"]`)
+    el?.scrollIntoView({ block: 'center' }); el?.focus({ preventScroll: true })
+  }
+  let touch = false
+  over.addEventListener('click', (e) => { if (touch && wrap.closest('.marking')) take(near(at(e))) })
+  over.addEventListener('pointerdown', (e) => {
+    if (!wrap.closest('.marking') || e.button) return
+    // пальцем прокручивают, поэтому касание отмечает место вокруг точки: см. click ниже
+    touch = e.pointerType === 'touch'
+    if (touch) return
+    e.preventDefault()
+    const a = at(e)
+    const el = h('div', { cls: 'spotbox mine' }); let b = a
+    over.querySelector('.spotbox.mine')?.remove(); over.append(el); over.setPointerCapture(e.pointerId)
+    const move = (x) => { b = at(x); place(el, box(a, b)) }
+    const end = (x) => {
+      over.removeEventListener('pointermove', move); over.removeEventListener('pointerup', end); over.removeEventListener('pointercancel', end)
+      if (x.type === 'pointercancel') return el.remove()
+      const p = box(a, b)
+      take(p.w < 0.02 || p.h < 0.01 ? near(a) : p)
+    }
+    over.addEventListener('pointermove', move); over.addEventListener('pointerup', end); over.addEventListener('pointercancel', end)
+  })
+  wrap.addEventListener('contextmenu', (e) => {
+    const a = at(e)
+    e.preventDefault()
+    const dot = h('button', { cls: 'atcur', tabindex: '-1', 'aria-hidden': 'true' })
+    dot.style.left = `${e.clientX}px`; dot.style.top = `${e.clientY}px`
+    const [, layer] = menu(dot, [['pin', 'Комментировать это место', () => take(near(a))], ['spot', 'Выделить рамкой', () => marking(true)], '-', ['image', 'Открыть крупно', () => zoom(`/files/${sha}`, label)]])
+    layer.addEventListener('toggle', (x) => { if (x.newState === 'closed') setTimeout(() => { dot.remove(); layer.remove() }) })
+    document.body.append(dot, layer); layer.showPopover()
+  })
+  return wrap
+}
+/** Режим отметки: следующая рамка или касание на снимке станет местом для комментария. */
+function marking(on) {
+  const p = document.getElementById('at-shots')
+  if (!p) return
+  p.classList.toggle('marking', on)
+  const b = p.querySelector('.markbtn')
+  b?.setAttribute('aria-pressed', String(on))
+  const t = p.querySelector('.markhint')
+  if (t) t.hidden = !on
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') marking(false) })
+
 // ---------- вход ----------
 function login() {
   const err = h('p', { cls: 'nope', role: 'alert' })
@@ -283,15 +372,13 @@ function login() {
 
 // ---------- каркас ----------
 let view = null // { key, render }
-/** Фото участников: public/ava-<логин>.webp. У остальных первая буква имени. Агент: робот в квадрате, в углу фото хозяина. */
+/** Фото участников: public/ava-<логин>.webp. У остальных первая буква имени. Агент: «ИИ» в квадрате, цвет у каждого свой. */
 const PHOTOS = new Set(['anastasia', 'andrey', 'maxim', 'vitaly'])
 const avatar = (id, cls = '') => {
   const u = S.users[id]
   const owner = u && !u.human ? id.replace(/^agent-/, '') : id
   const n = Math.max(0, Object.values(S.users).filter((x) => x.human).findIndex((x) => x.id === owner))
-  const face = () => (PHOTOS.has(owner) ? h('img', { src: `/ava-${owner}.webp`, alt: '' }) : name(owner)[0])
-  const bot = u && !u.human
-  return h('span', { cls: `ava c${n % 4} ${bot ? 'bot' : ''} ${cls}`, 'aria-hidden': 'true' }, bot ? [h('img', { src: `/bot${PHOTOS.has(owner) ? `-${owner}` : ''}.svg`, alt: '' }), S.users[owner] && h('i', null, face())] : face())
+  return h('span', { cls: `ava c${n % 4} ${u && !u.human ? 'bot' : ''} ${cls}`, 'aria-hidden': 'true' }, u && !u.human ? 'ИИ' : PHOTOS.has(id) ? h('img', { src: `/ava-${id}.webp`, alt: '' }) : name(id)[0])
 }
 const role = (id) => (S.users[id]?.human ? S.users[id].role : 'ИИ-агент')
 /** Ширина боковой панели: тянуть за край, стрелки с клавиатуры, двойное нажатие сворачивает до значков. */
@@ -446,6 +533,7 @@ function talkBtn(s, field, text) {
   return h('button', { type: 'button', cls: `itemtalk ${count ? 'has' : ''}`, 'aria-label': `${label}: ${text.slice(0, 80)}`, 'data-tip': label, onclick: () => {
     if (open.length) return jump(`note-${open[0].id}`)
     S.drafts[`note:${s.id}:ref`] = { field, text: flat(text) }
+    delete S.drafts[`note:${s.id}:spot`]
     view.render()
     const el = document.querySelector(`[data-draft="note:${s.id}"]`)
     el?.scrollIntoView({ block: 'center' }); el?.focus({ preventScroll: true })
@@ -522,7 +610,7 @@ async function screenPage(id) {
       const cur = ed?.[`${side}_sha`]
       const old = before?.[`${side}_sha`]
       if (before && old !== cur && old) shots.push(h('figure', null, h('figcaption', null, ic(SIDE[label]), `${label}: было`), shot(old, `${label}, было`)))
-      if (cur) shots.push(h('figure', null, h('figcaption', null, ic(SIDE[label]), before && old !== cur ? `${label}: стало` : label), shot(cur, label)))
+      if (cur) shots.push(h('figure', null, h('figcaption', null, ic(SIDE[label]), before && old !== cur ? `${label}: стало` : label), spotShot(s, side, cur, label)))
     }
     const choice = both && h('div', { cls: 'seg', role: 'group', 'aria-label': 'Редакция' }, [['new', 'Предложение'], ['now', 'Действует сейчас']].map(([t, l]) => h('button', { 'aria-pressed': String(tab === t), onclick: () => { S.tab[id] = t; view.render() } }, l)))
     const live = id === KIT && kitPage(ed, before)
@@ -536,6 +624,8 @@ async function screenPage(id) {
       h('div', { cls: `screen ${live ? 'kit' : ''}` },
         !live && h('div', { cls: 'shotcol' }, choice,
           h('div', { cls: 'panel', id: 'at-shots' }, shots.length ? h('div', { cls: 'shots' }, shots) : h('p', { cls: 'mute' }, 'Снимков нет'),
+            shots.length > 0 && h('p', { cls: 'markhint small', role: 'status', hidden: true }, matchMedia('(pointer: coarse)').matches ? 'Коснитесь нужного места на снимке' : 'Обведите место на снимке мышью. Отменить: Esc'),
+            shots.length > 0 && h('button', { cls: 'btn ghost sm markbtn', 'aria-pressed': 'false', onclick: (e) => marking(e.currentTarget.getAttribute('aria-pressed') !== 'true') }, ic('spot'), 'Отметить место'),
             id !== KIT && S.me.canVote && h('button', { cls: 'btn ghost sm', onclick: () => metaDialog(s, true) }, ic('image'), shots.length ? 'Заменить снимки' : 'Добавить снимки'))),
         h('div', null,
           s.draft && h('a', { cls: `panel aibar ${s.draft.status === 'waiting' ? 'wait' : 'ready'}`, href: `${url(id)}/edit` }, s.draft.status === 'waiting' ? h('span', { cls: 'spin' }) : h('span', { cls: 'media' }, ic('ai')), h('span', { cls: 'grow' }, h('b', null, s.draft.status === 'waiting' ? 'Ждём агента' : 'Агент заполнил черновик'), h('p', { cls: 'mute small' }, s.draft.status === 'waiting' ? 'Он заполняет поля ТЗ' : 'Прочитайте поля и предложите ТЗ. Черновик видите только вы')), s.draft.status === 'waiting' ? ic('right') : h('span', { cls: 'btn pri' }, 'Проверить', ic('right'))),
@@ -686,7 +776,7 @@ function threadView(s, n) {
   const x = n.issue && S.issues.find((i) => i.id === n.id)
   const mark = (resolved) => act(async () => { await api('POST', `/notes/${n.id}/resolve`, { resolved }); S.open.delete(n.id); await refresh() })
   const can = n.ref && !n.resolved_at && !x && S.me.canVote && [].concat((s.proposal ?? s.actual)?.spec[n.ref.field] ?? []).some((t) => flat(t) === n.ref.text)
-  const body = [x && issueBar(s, x), n.ref && quote(s, n.ref), noteView(s, n), h('div', { cls: 'replies' }, replies.map((r) => noteView(s, r)),
+  const body = [x && issueBar(s, x), n.ref && quote(s, n.ref), n.spot && spotQuote(s, n.spot, spotNo(s, n)), noteView(s, n), h('div', { cls: 'replies' }, replies.map((r) => noteView(s, r)),
     S.reply === n.id ? noteForm(s, n.id) : h('div', { cls: 'row' }, h('button', { cls: 'btn ghost sm', onclick: act(reply) }, ic('reply'), 'Ответить'), can && h('button', { cls: 'btn sm', onclick: () => decideDialog(s, n) }, ic(n.ref.field === 'ask' ? 'review' : 'edit'), n.ref.field === 'ask' ? 'Записать ответ' : 'Изменить пункт'), S.me.canVote && !x && h('button', { cls: 'btn ghost sm', onclick: mark(!n.resolved_at) }, ic(n.resolved_at ? 'undo' : 'check'), n.resolved_at ? 'Открыть снова' : can && n.ref.field !== 'ask' ? 'Оставить как есть' : n.ref ? 'Закрыть обсуждение' : 'Решено'))),
     n.decision && h('div', { cls: 'outcome' }, h('div', { cls: 'row small' }, h('b', null, 'Решение'), decidedTag(n.decision)), h('p', null, n.decision.text))]
   if (!n.resolved_at) return h('div', { cls: `thread ${x ? 'issue' : ''}` }, body)
@@ -779,14 +869,15 @@ function noteForm(s, parent = null) {
   const label = parent ? 'Ответ' : 'Новая тема'
   const area = draft(key, h('textarea', { placeholder: `${label}. Напишите @, чтобы позвать участника`, 'aria-label': label, rows: parent ? 2 : 3, maxLength: 10000 }))
   const ref = !parent && S.drafts[`${key}:ref`]
-  const clear = () => { delete S.drafts[key]; delete S.drafts[`${key}:ref`]; delete S.drafts[`${key}:files`]; if (parent) S.reply = null }
+  const spot = !parent && S.drafts[`${key}:spot`]
+  const clear = () => { delete S.drafts[key]; delete S.drafts[`${key}:ref`]; delete S.drafts[`${key}:spot`]; delete S.drafts[`${key}:files`]; if (parent) S.reply = null }
   return h('form', { cls: 'composer', onsubmit: act(async () => {
     if (up.busy) return toast('Подождите, файл ещё загружается')
     if (!area.value.trim() && !files.length) return area.focus()
-    await api('POST', `/screens/${encodeURIComponent(s.id)}/notes`, { text: area.value, files: files.map((f) => f.sha), reply_to: parent, about: ref || undefined })
+    await api('POST', `/screens/${encodeURIComponent(s.id)}/notes`, { text: area.value, files: files.map((f) => f.sha), reply_to: parent, about: ref || undefined, spot: spot || undefined })
     clear()
     await refresh()
-  }) }, ref && quote(s, ref, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать ссылку на пункт', onclick: () => { delete S.drafts[`${key}:ref`]; view.render() } }, ic('x'))), withNames(area), list, h('div', { cls: 'composebar' }, iconBtn('clip', 'Приложить файл', () => pick.click()), iconBtn('at', 'Позвать участника', () => { area.focus(); area.setRangeText(/(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '@' : ' @', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')) }), !parent && iconBtn('poll', 'Создать опрос', () => pollDialog(s)),
+  }) }, spot && spotQuote(s, spot, null, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать место', onclick: () => { delete S.drafts[`${key}:spot`]; view.render() } }, ic('x'))), ref && quote(s, ref, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать ссылку на пункт', onclick: () => { delete S.drafts[`${key}:ref`]; view.render() } }, ic('x'))), withNames(area), list, h('div', { cls: 'composebar' }, iconBtn('clip', 'Приложить файл', () => pick.click()), iconBtn('at', 'Позвать участника', () => { area.focus(); area.setRangeText(/(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '@' : ' @', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')) }), !parent && iconBtn('poll', 'Создать опрос', () => pollDialog(s)),
     h('span', { cls: 'grow' }), parent && h('button', { cls: 'btn ghost sm', type: 'button', onclick: act(async () => { clear(); await refresh() }) }, 'Отмена'), h('button', { cls: 'btn pri sm', type: 'submit' }, ic('send'), parent ? 'Ответить' : 'Отправить'), pick))
 }
 function notesBox(s) {
@@ -1223,7 +1314,7 @@ const topicRow = (t) => {
   const word = t.kind === 'poll' ? ['голос', 'голоса', 'голосов'] : ['ответ', 'ответа', 'ответов']
   return h('a', { cls: 'topic', href: `${url(t.screen_id)}/${t.kind}-${t.id}` }, avatar(t.author),
     h('div', { cls: 'grow' }, h('b', { cls: 'subj' }, t.text || (t.files ? plural(t.files, 'файл', 'файла', 'файлов') : 'Комментарий удалён')),
-      h('div', { cls: 'row small mute' }, h('span', { cls: 'where' }, full({ id: t.screen_id, title: t.title })), t.ref && h('span', { cls: 'where cut about' }, `${fieldsOf(t.screen_id)[t.ref.field]}: ${t.ref.text}`), t.kind === 'poll' && h('span', { cls: 'tag new' }, ic('poll'), 'Опрос'), wait && h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вас'), t.closed && h('span', { cls: 'tag ok' }, ic('check'), t.kind === 'poll' ? 'Закрыт' : ended(t)))),
+      h('div', { cls: 'row small mute' }, h('span', { cls: 'where' }, full({ id: t.screen_id, title: t.title })), t.ref && h('span', { cls: 'where cut about' }, `${fieldsOf(t.screen_id)[t.ref.field]}: ${t.ref.text}`), t.spot && h('span', { cls: 'where about' }, `Место на снимке: ${SHOT[t.spot.side].toLowerCase()}`), t.kind === 'poll' && h('span', { cls: 'tag new' }, ic('poll'), 'Опрос'), wait && h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вас'), t.closed && h('span', { cls: 'tag ok' }, ic('check'), t.kind === 'poll' ? 'Закрыт' : ended(t)))),
     h('div', { cls: 'faces', 'aria-hidden': 'true' }, t.people.slice(0, 4).map((id) => avatar(id, 's'))),
     h('div', { cls: 'last small' }, h('b', null, plural(t.replies, ...word)), h('span', { cls: 'mute' }, t.replies ? `${name(t.last_by)}, ${when(t.last_at)}` : when(t.at))))
 }
@@ -1249,7 +1340,7 @@ function newsMore(e) {
   const line = (cls, sign, t) => h('li', { cls }, h('span', { 'aria-label': sign === '+' ? 'добавлено' : 'убрано' }, sign), h('span', null, t))
   const link = (at, t) => h('a', { cls: 'small', href: `${url(e.screen_id)}/${at}` }, t)
   if ('topic' in a) return [
-    a.ref ? h('div', { cls: 'evq' }, h('small', null, ic(SPEC[a.ref.field]), f[a.ref.field]), a.ref.text) : a.topic && h('div', { cls: 'evq' }, h('small', null, ic('reply'), 'В теме'), a.topic),
+    a.ref ? h('div', { cls: 'evq' }, h('small', null, ic(SPEC[a.ref.field]), f[a.ref.field]), a.ref.text) : a.spot ? h('div', { cls: 'evq' }, h('small', null, ic('spot'), `Место на снимке: ${SHOT[a.spot.side].toLowerCase()}`), spotCrop(a.spot)) : a.topic && h('div', { cls: 'evq' }, h('small', null, ic('reply'), 'В теме'), a.topic),
     e.kind === 'note_resolved' && a.ref && h('p', { cls: 'small' }, a.decision ? ['Решили: ', h('b', null, a.decision)] : 'Пункт оставили как есть'),
     link(`note-${e.data.note_id}`, 'Открыть обсуждение')]
   const rows = (a.diff ?? []).flatMap((d) => [...d.removed.map((t) => [d.field, 'del', '−', t]), ...d.added.map((t) => [d.field, 'add', '+', t]), ...(d.moved ? [[d.field, '', '', 'изменён порядок']] : [])])
@@ -1700,7 +1791,7 @@ function connect() {
       if (view?.editing && view.key.startsWith(`/s/${encodeURIComponent(e.screen_id)}/`) && ['proposed', 'accepted', 'rejected'].includes(e.kind)) toast(`${name(e.actor)}: ТЗ этого экрана изменилось. Скопируйте свой текст и откройте экран заново`)
     }
     clearTimeout(liveTimer)
-    liveTimer = setTimeout(() => { if (!document.querySelector('dialog[open],:popover-open,.bcard.drag') && !S.busyFiles && ![...document.querySelectorAll('video')].some((v) => !v.paused)) refresh().catch(() => {}); else liveTimer = setTimeout(() => refresh().catch(() => {}), 5000) }, 300)
+    liveTimer = setTimeout(() => { if (!document.querySelector('dialog[open],:popover-open,.bcard.drag,.marking') && !S.busyFiles && ![...document.querySelectorAll('video')].some((v) => !v.paused)) refresh().catch(() => {}); else liveTimer = setTimeout(() => refresh().catch(() => {}), 5000) }, 300)
   }
 }
 let oldHash = location.hash
