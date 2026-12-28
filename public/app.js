@@ -521,17 +521,49 @@ function editionHead(s, ed, tab) {
     ed.kit_n && h('p', { cls: 'small' }, h('a', { href: url(KIT) }, `Нарисован по UI kit, редакция ${ed.kit_n}`), s.kit && s.kit.n > ed.kit_n && [' ', h('span', { cls: 'tag ask' }, `UI kit обновился до ${s.kit.n}`)]),
     ed.skip && h('p', null, h('span', { cls: 'tag no' }, tab === 'new' ? 'Предлагают не делать этот экран' : 'Решено не делать'))]
 }
+/** «Не согласен»: выбираем разделы и к каждому пишем, что не так. Замечания становятся ветками. */
+function objectDialog(s, p) {
+  const ids = Object.entries(fieldsOf(s.id)).filter(([k]) => k !== 'ask').map(([k, l]) => [k, l, SPEC[k]]).concat([['shots', 'Снимки', 'image'], ['other', 'Другое', 'talk']])
+  const rows = new Map()
+  const box = h('div', { cls: 'objs' })
+  const hint = h('p', { cls: 'mute small' }, 'Нажмите раздел, с которым не согласны. Можно несколько.')
+  const send = h('button', { cls: 'btn pri', type: 'submit', disabled: true }, 'Отправить')
+  const sync = () => { hint.hidden = rows.size > 0; send.disabled = !rows.size; send.textContent = rows.size > 1 ? `Отправить (${rows.size})` : 'Отправить' }
+  const add = (k, label, icon) => {
+    const items = [].concat(p.spec[k] ?? []).filter(Boolean)
+    const area = h('textarea', { rows: 2, required: true, maxLength: 1000, placeholder: 'Что не так и как должно быть', 'aria-label': `${label}: что не так` })
+    // один пункт выбран сразу, из нескольких выбирает человек
+    let item = items.length === 1 ? items[0] : null
+    const pick = items.length > 1 ? h('div', { cls: 'objitems', role: 'group', 'aria-label': `${label}: какой пункт` }, [null, ...items].map((x) => h('button', { type: 'button', 'aria-pressed': String(x === item), onclick: (e) => { item = x; for (const b of pick.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); area.focus() } }, x ?? 'Весь раздел'))) : items.length === 1 && h('p', { cls: 'mute small' }, items[0])
+    const el = h('div', { cls: 'obj' }, h('b', null, ic(icon), label), pick, area)
+    rows.set(k, { el, value: () => ({ field: k, item: item ?? undefined, text: area.value }) })
+    box.append(el); area.focus()
+  }
+  const chips = h('div', { cls: 'objchips', role: 'group', 'aria-label': 'Разделы' }, ids.map(([k, l, i]) => h('button', { type: 'button', 'aria-pressed': 'false', onclick: async (e) => {
+    const b = e.currentTarget
+    if (rows.has(k)) {
+      if (rows.get(k).value().text.trim() && !(await ask('Убрать замечание?', `К разделу «${l}» уже написан текст.`, { label: 'Убрать', danger: true }))) return
+      rows.get(k).el.remove(); rows.delete(k); b.setAttribute('aria-pressed', 'false')
+    } else { add(k, l, i); b.setAttribute('aria-pressed', 'true') }
+    sync()
+  } }, ic(i), l)))
+  const d = h('dialog', { cls: 'wide', onclose: () => d.remove() }, h('form', { onsubmit: act(async () => {
+    await api('POST', `/editions/${p.id}/vote`, { vote: 'no', objections: [...rows.values()].map((x) => x.value()) })
+    d.close(); toast('Возражение записано, замечания добавлены в обсуждение'); await refresh()
+  }) }, h('h2', null, 'С чем не согласны?'), chips, hint, box, h('div', { cls: 'row dlgend' }, send, h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена'))))
+  document.body.append(d); openDialog(d)
+}
 function voteBox(s, p) {
   const mine = p.votes.find((v) => v.user_id === S.me.id)
   const send = (vote, reason) => api('POST', `/editions/${p.id}/vote`, { vote, reason }).then((r) => toast(r.accepted ? 'Согласовали все: ТЗ действует' : vote === 'yes' ? 'Ваше согласие записано' : 'Возражение записано'))
   return [h('h3', { cls: 'votes-h' }, ic('users'), 'Согласование'), h('div', { cls: 'votes' }, Object.values(S.users).filter((u) => u.canVote).map((u) => {
     const v = p.votes.find((x) => x.user_id === u.id)
-    return h('div', null, avatar(u.id, v ? (v.vote === 'yes' ? 'ok' : 'bad') : ''), h('span', null, h('b', null, u.name), v ? `: ${v.vote === 'yes' ? 'согласие' : 'против'}, ${when(v.at)}` : ': ответа ещё нет', v?.reason && h('p', null, v.reason)))
+    return h('div', null, avatar(u.id, v ? (v.vote === 'yes' ? 'ok' : 'bad') : ''), h('span', null, h('b', null, u.name), v ? `: ${v.vote === 'yes' ? 'согласие' : 'против'}, ${when(v.at)}` : ': ответа ещё нет', v?.reason && h('p', { cls: 'why' }, v.reason)))
   })),
   S.me.canVote && h('div', { cls: 'votebar' },
     p.blocked && h('p', { cls: 'small mute' }, p.spec.ask.length ? 'Согласовать нельзя, пока в ТЗ есть вопросы. Обсудите вопрос значком рядом с ним и запишите решение.' : 'ТЗ пустое, согласовать пока нечего. Заполните его сами или попросите агента.'),
     mine?.vote !== 'yes' && h('button', { cls: 'btn pri', disabled: p.blocked, onclick: act(async () => { await send('yes'); await refresh() }) }, ic('check'), 'Прочитал и согласен'),
-    mine?.vote !== 'no' && h('button', { cls: 'btn danger', onclick: act(async () => { const r = await ask('Что не так?', 'Причину увидят все участники.', { label: 'Отправить', reason: 'Что нужно изменить' }); if (r) { await send('no', r); await refresh() } }) }, ic('x'), 'Не согласен'),
+    mine?.vote !== 'no' && h('button', { cls: 'btn danger', onclick: () => objectDialog(s, p) }, ic('x'), 'Не согласен'),
     mine && h('button', { cls: 'btn', onclick: act(async () => { await api('DELETE', `/editions/${p.id}/vote`); toast('Голос отозван'); await refresh() }) }, ic('undo'), 'Отозвать голос'),
     h('a', { cls: 'btn', href: `${url(s.id)}/edit` }, ic('edit'), s.id === KIT ? 'Изменить UI kit' : 'Изменить ТЗ'),
     h('button', { cls: 'link small', onclick: act(async () => { const r = await ask('Отклонить предложение?', s.actual ? 'Продолжит действовать прежняя редакция.' : 'Экран останется без ТЗ, пока не предложат новое.', { label: 'Отклонить', reason: 'Причина', danger: true }); if (r) { await api('POST', `/editions/${p.id}/reject`, { reason: r }); await refresh() } }) }, ic('ban'), 'Отклонить предложение'))]

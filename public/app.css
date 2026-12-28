@@ -381,3 +381,9 @@ a.aibar{text-decoration:none}.aibar.ready,.aibar.wait{background:var(--bluebg);b
 .decisions ul{margin:0;padding:0;list-style:none}.decisions li{padding:12px 0;border-top:1px solid var(--line)}.decisions li:first-child{border:0}.decisions small,.decisions b{display:block;overflow-wrap:anywhere}.decisions b{margin:3px 0 6px;color:var(--ink)}
 .about{max-width:340px;color:var(--blue)}@media(pointer:coarse){.itemtalk{min-width:40px;height:36px;justify-content:center}}
 @media(hover:hover){.itemtalk[data-tip]::after{left:auto;right:0;transform:none}}
+
+/* не согласен */
+.objchips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.objchips button{display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:0 13px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;font-size:14px;cursor:pointer}.objchips button:hover{border-color:var(--blue)}.objchips button[aria-pressed=true]{border-color:var(--red);background:var(--redbg);color:var(--red);font-weight:600}
+.obj{display:grid;gap:8px;padding:14px 0;border-top:1px solid var(--line)}.obj>b{display:flex;align-items:center;gap:7px;color:var(--ink)}.obj p{margin:0}
+.objitems{display:grid;gap:4px}.objitems button{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:none;color:var(--ink);font:inherit;font-size:13.5px;text-align:left;overflow-wrap:anywhere;cursor:pointer}.objitems button:hover{background:var(--soft)}.objitems button[aria-pressed=true]{border-color:var(--blue);background:var(--bluebg)}
+.votes .why{white-space:pre-line}@media(pointer:coarse){.objchips button,.objitems button{min-height:44px}}

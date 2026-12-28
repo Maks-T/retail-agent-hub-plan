@@ -241,7 +241,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     m = p.match(/^\/editions\/(\d+)\/(vote|reject)$/)
     if (m && req.method === 'POST') {
       const b = await body(req)
-      return json(res, 200, m[2] === 'vote' ? core.vote(me, Number(m[1]), b.vote, b.reason) : core.reject(me, Number(m[1]), b.reason))
+      return json(res, 200, m[2] === 'vote' ? b.vote === 'no' && b.objections ? core.object(me, Number(m[1]), b.objections) : core.vote(me, Number(m[1]), b.vote, b.reason) : core.reject(me, Number(m[1]), b.reason))
     }
     m = p.match(/^\/editions\/(\d+)\/vote$/)
     if (m && req.method === 'DELETE') return json(res, 200, core.unvote(me, Number(m[1])))

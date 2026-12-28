@@ -603,3 +603,18 @@ test('ветка о пункте ТЗ заканчивается решение�
   core.decide(u('vitaly'), c, { text: 'Иначе', base_n: 5 })
   assert.equal(core.getScreen('41').notes.find((n) => n.id === c)!.decision!.state, 'waiting')
 })
+
+test('не согласен по разделам: голос против и ветки у пунктов', () => {
+  const { core, u, e } = make()
+  const old = core.addNote(u('andrey'), '41', 'Уже спорим', [], null, { field: 'rules', text: 'Возврат уменьшает кассу' }).note_id
+  assert.throws(() => core.object(u('agent-maxim'), e, [{ field: 'goal', text: 'x' }]), err(403, /люди/))
+  assert.throws(() => core.object(u('maxim'), e, []), err(400, /от 1/))
+  assert.throws(() => core.object(u('maxim'), e, [{ field: 'goal', text: 'Ок' }, { field: 'rules', item: 'Нет', text: 'x' }]), err(409, /пункта/))
+  assert.throws(() => core.object(u('maxim'), e, [{ field: 'constructor', text: 'x' }]), err(400, /field/))
+  assert.equal(core.getScreen('41').proposal!.votes.length, 0)
+  const r = core.object(u('maxim'), e, [{ field: 'goal', item: 'Закрыть заказ', text: 'Нет про депозит' }, { field: 'rules', item: 'Возврат уменьшает кассу', text: 'Только наличными' }, { field: 'shots', text: 'Старая кнопка' }])
+  const s = core.getScreen('41')
+  assert.equal(s.proposal!.votes[0].reason, 'Цель: Нет про депозит\nПравила: Только наличными\nСнимки: Старая кнопка')
+  const n = r.note_ids.map((id) => s.notes.find((x) => x.id === id)!)
+  assert.deepEqual(n.map((x) => [x.ref?.field ?? null, x.parent_id, x.text]), [['goal', null, 'Нет про депозит'], [null, old, 'Только наличными'], [null, null, 'Снимки: Старая кнопка']])
+})

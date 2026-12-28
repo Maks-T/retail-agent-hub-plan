@@ -4,7 +4,7 @@ import { Tables } from './tables.ts'
 import { LISTS, cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
 import { Drafts } from './drafts.ts'
 import { Issues } from './issues.ts'
-import { AppError, DEV_LABELS, KIT, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Decision } from './types.ts'
+import { AppError, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Decision } from './types.ts'
 
 type Row = Record<string, any>
 type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
@@ -399,6 +399,36 @@ export class Core {
 
   vote(me: User, edition: number, vote: 'yes' | 'no', reason?: string) {
     return this.tx(() => this.voteIn(me, edition, vote, reason))
+  }
+
+  /**
+   * «Не согласен» по разделам: голос против, а каждое замечание становится веткой.
+   * Замечание к пункту привязано к нему; если ветка о пункте уже открыта, пишем в неё.
+   */
+  object(me: User, edition: number, list: unknown) {
+    this.mustVote(me)
+    if (!Array.isArray(list) || !list.length || list.length > 20) throw new AppError(400, 'Напишите, с чем не согласны: от 1 до 20 замечаний')
+    return this.tx(() => {
+      const e = this.edition(this.db.prepare('SELECT * FROM editions WHERE id = ?').get(edition) as Row)
+      if (!e) throw new AppError(404, 'Редакции нет')
+      const labels: Record<string, string> = { ...labelsFor(e.screen_id), shots: 'Снимки', other: 'Другое' }
+      const rows = list.map((x: any) => {
+        if (typeof x !== 'object' || !x || !Object.hasOwn(labels, x.field)) throw new AppError(400, 'field: goal, screen, rules, access, accept, ask, shots или other')
+        const t = text(x.text, labels[x.field], 1000)
+        const ref = x.item === undefined || x.item === null ? null : { field: x.field as keyof Spec, text: String(x.item) }
+        if (ref && (!SPEC_KEYS.includes(ref.field) || this.specItem(e, ref) < 0)) throw new AppError(409, 'Такого пункта в ТЗ нет: прочитайте экран заново')
+        return { label: labels[x.field], text: t, ref }
+      })
+      const r = this.voteIn(me, edition, 'no', rows.map((x) => `${x.label}: ${x.text}`).join('\n').slice(0, 2000))
+      const notes = rows.map((x) => {
+        const flat = x.ref && x.ref.text.replace(/\s+/g, ' ').trim()
+        const open = x.ref && this.notes(e.screen_id).find((n) => n.ref?.field === x.ref!.field && n.ref.text === flat && !n.resolved_at && !n.issue)
+        const { note_id } = this.noteIn(me, e.screen_id, x.ref ? x.text : `${x.label}: ${x.text}`, [], open ? open.id : null, true)
+        if (x.ref && !open) this.db.prepare('UPDATE notes SET ref = ? WHERE id = ?').run(JSON.stringify({ field: x.ref.field, text: flat }), note_id)
+        return note_id
+      })
+      return { ...r, note_ids: notes }
+    })
   }
 
   /** Согласование блоком: одни приняты, для остальных возвращается причина. */
