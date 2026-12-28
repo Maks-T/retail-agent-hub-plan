@@ -297,6 +297,6 @@ for u in "https://$PLAN_HOST/health" "https://$MCP_HOST/health"; do
   if curl -fs -m 10 --retry 5 --retry-delay 1 --retry-all-errors "$u" >/dev/null; then echo "Работает: $u"; else warn "Не отвечает: $u"; ok=0; fi
 done
 ((ok)) || die 'службы работают, но по домену не открываются. Проверьте DNS и порт 443'
-echo "Версия платформы: $(sed -n 's/.*"version": "\([0-9]*\.[0-9]*\).*/\1/p' $APP/package.json)"
+echo "Версия платформы: $(sed -n 's/.*"version": "\([0-9.]*\)".*/\1/p' $APP/package.json)"
 printf '\n\033[1;32mГотово: https://%s\033[0m\nMCP: https://%s/mcp\n' "$PLAN_HOST" "$MCP_HOST"
 [[ ! -d $ACCESS ]] || echo "Отправьте файлы из $ACCESS участникам лично, затем удалите папку: rm -r $ACCESS"

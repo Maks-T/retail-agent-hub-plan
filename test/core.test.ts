@@ -741,3 +741,13 @@ test('ответ на вопрос сразу решением: вопрос у�
   assert.deepEqual([p.spec.ask, p.spec.rules, p.spec.access, p.blocked], [[], ['Скидка до 10%'], 'Все сотрудники', false])
   assert.equal(core.notes('42').filter((n) => n.decision && n.resolved_at).length, 2)
 })
+
+test('короткий ответ записывается вместе с вопросом, решение хранит сам ответ', () => {
+  const { core, u } = make()
+  core.createScreen(u('andrey'), { id: '42', title: 'Х', group: 'Г', spec: { goal: 'Ц', ask: ['Свой штрихкод размеру?', 'Д'.repeat(995)] } })
+  const { note_id } = core.addNote(u('vitaly'), '42', 'обязательно', [], null, { field: 'ask', text: 'Свой штрихкод размеру?' })
+  core.decide(u('maxim'), note_id, { text: 'обязательно', with_question: true, base_n: 1 })
+  assert.deepEqual(core.getScreen('42').proposal!.spec.rules, ['Свой штрихкод размеру? Ответ: обязательно'])
+  assert.equal(core.notes('42')[0].decision!.text, 'обязательно')
+  assert.throws(() => core.answer(u('maxim'), '42', { question: 'Д'.repeat(995), text: 'да', with_question: true, base_n: 2 }), /1000/)
+})

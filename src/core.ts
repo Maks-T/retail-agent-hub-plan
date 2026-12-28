@@ -227,12 +227,12 @@ export class Core {
    * Итог ветки о пункте ТЗ. Вопрос уходит из «Решить», ответ добавляется в выбранный раздел; обычный пункт заменяется новым текстом.
    * Это новая редакция: действовать она начнёт, когда согласятся все.
    */
-  decide(me: User, id: number, p: { text?: unknown; field?: unknown; base_n?: number }) {
+  decide(me: User, id: number, p: { text?: unknown; field?: unknown; with_question?: unknown; base_n?: number }) {
     this.mustVote(me)
     return this.tx(() => this.decideIn(me, id, p))
   }
   /** Ответ на вопрос из «Решить» сразу решением: ветка о вопросе берётся открытая, а если её нет, создаётся. */
-  answer(me: User, screen: string, p: { question?: unknown; text?: unknown; field?: unknown; base_n?: number }) {
+  answer(me: User, screen: string, p: { question?: unknown; text?: unknown; field?: unknown; with_question?: unknown; base_n?: number }) {
     this.mustVote(me)
     return this.tx(() => {
       const id = this.screenRow(screen).id
@@ -247,7 +247,7 @@ export class Core {
       return { ...this.decideIn(me, note, { ...p, text: t }), note_id: note, left: this.base(id)!.spec.ask.length }
     })
   }
-  private decideIn(me: User, id: number, p: { text?: unknown; field?: unknown; base_n?: number }) {
+  private decideIn(me: User, id: number, p: { text?: unknown; field?: unknown; with_question?: unknown; base_n?: number }) {
     const n = this.note(id)
     if (!n.ref) throw new AppError(400, 'Ветка не связана с пунктом ТЗ')
     const ref = JSON.parse(n.ref) as SpecRef
@@ -259,9 +259,12 @@ export class Core {
     if (ref.field === 'ask' && !['screen', 'rules', 'access', 'accept'].includes(to)) throw new AppError(400, 'field: screen, rules, access или accept')
     const spec: Partial<Spec> = {}
     if (ref.field === 'ask') {
+      // короткое «да» без вопроса никто не поймёт: по просьбе пишем вопрос вместе с ответом
+      const line = p.with_question === true ? `${ref.text} Ответ: ${t}` : t
+      if (line.length > 1000) throw new AppError(400, 'Вместе с вопросом длиннее 1000 знаков: сократите ответ или запишите его без вопроса')
       spec.ask = from.spec.ask.filter((_, k) => k !== i)
-      if (to === 'access') spec.access = [from.spec.access, t].filter(Boolean).join('\n')
-      else (spec as Row)[to] = [...(from.spec[to] as string[]), t]
+      if (to === 'access') spec.access = [from.spec.access, line].filter(Boolean).join('\n')
+      else (spec as Row)[to] = [...(from.spec[to] as string[]), line]
     } else if (LISTS.has(to)) (spec as Row)[to] = (from.spec[to] as string[]).map((x, k) => (k === i ? t : x))
     else (spec as Row)[to] = t
     const r = this.proposeIn(me, n.screen_id, { base_n: p.base_n, spec, why: `Решение по обсуждению «${ref.text.slice(0, 200)}»` })
