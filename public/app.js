@@ -460,7 +460,7 @@ async function screenPage(id) {
         !live && h('div', { cls: 'shotcol' }, choice,
           h('div', { cls: 'panel', id: 'at-shots' }, shots.length ? h('div', { cls: 'shots' }, shots) : h('p', { cls: 'mute' }, 'Снимков нет'))),
         h('div', null,
-          s.draft && h('a', { cls: 'panel aibar', href: `${url(id)}/edit` }, s.draft.status === 'waiting' ? h('span', { cls: 'spin' }) : h('span', { cls: 'media' }, ic('ai')), h('b', { cls: 'grow' }, s.draft.status === 'waiting' ? 'Ждём агента: он заполняет черновик' : 'Агент заполнил черновик, проверьте его'), ic('right')),
+          s.draft && h('a', { cls: `panel aibar ${s.draft.status === 'waiting' ? 'wait' : 'ready'}`, href: `${url(id)}/edit` }, s.draft.status === 'waiting' ? h('span', { cls: 'spin' }) : h('span', { cls: 'media' }, ic('ai')), h('span', { cls: 'grow' }, h('b', null, s.draft.status === 'waiting' ? 'Ждём агента' : 'Агент заполнил черновик'), h('p', { cls: 'mute small' }, s.draft.status === 'waiting' ? 'Он заполняет поля ТЗ' : 'Прочитайте поля и предложите ТЗ. Черновик видите только вы')), s.draft.status === 'waiting' ? ic('right') : h('span', { cls: 'btn pri' }, 'Проверить', ic('right'))),
           h('section', { cls: 'panel', id: 'at-spec' }, editionHead(s, ed, tab), ed ? specView(ed.spec, before?.spec, fieldsOf(id), s) : null,
             tab === 'new' ? voteBox(s, proposal) : null,
             tab !== 'new' && S.me.canVote && h('p', null, h('a', { cls: 'btn', href: `${url(id)}/edit` }, ic('edit'), ed ? 'Предложить изменение' : 'Написать ТЗ'))),
@@ -894,6 +894,7 @@ function aiBar(s, form, lines) {
   const drop = act2(async () => { await api('DELETE', `/drafts/${d.draft_id}`).catch(() => {}); d = null; before = null; draw() })
   const draw = () => {
     box.classList.toggle('wait', d?.status === 'waiting')
+    box.classList.toggle('ready', d?.status === 'filled')
     box.replaceChildren(...(!d ? [h('div', { cls: 'grow' }, h('b', null, 'Помощь агента'), h('p', { cls: 'mute small' }, 'Он посмотрит снимки и заполнит поля. Сохранять или нет, решаете вы.')), h('button', { type: 'button', cls: 'btn', onclick: dialog }, ic('ai'), 'Попросить агента')]
       : d.status === 'waiting' ? [h('span', { cls: 'spin', 'aria-hidden': 'true' }), h('div', { cls: 'grow' }, h('b', null, 'Ждём агента'), h('p', { cls: 'mute small' }, 'Вставьте просьбу в чат своего агента. Поля заполнятся здесь сами.')), h('button', { type: 'button', cls: 'btn', onclick: copy }, ic('clip'), 'Скопировать ещё раз'), h('button', { type: 'button', cls: 'btn ghost', onclick: drop }, 'Отменить')]
       : [h('span', { cls: 'media' }, ic('ai')), h('div', { cls: 'grow' }, h('b', null, filled.length ? `${name(d.agent)} заполнил поля. Проверьте и нажмите «Предложить»` : `${name(d.agent)}: новых правок нет`), filled.length > 0 && h('p', { cls: 'small' }, names(filled)), kept.length > 0 && h('p', { cls: 'small' }, `Не тронуты, вы их меняли: ${names(kept)}`), d.note && h('p', { cls: 'mute small' }, linkify(d.note))),
