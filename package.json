@@ -1,13 +1,16 @@
 {
   "name": "retail-agent-hub-plan",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Актуальные ТЗ по экранам: редакции, обсуждение, согласование",
   "type": "module",
-  "engines": { "node": ">=22.18 <25" },
+  "engines": {
+    "node": ">=22.18 <25"
+  },
   "scripts": {
     "start": "node src/index.ts",
     "cli": "node src/cli.ts",
     "test": "node --test test/*.test.ts"
-  }
+  },
+  "released": "2026-12-28T14:34:43.808Z"
 }

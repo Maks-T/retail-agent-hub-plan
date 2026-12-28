@@ -11,6 +11,7 @@ import { guide, guideText } from './guide.ts'
 import { Hub } from './hub.ts'
 import { Push } from './push.ts'
 import { board } from './board.ts'
+import { appVersion } from './version.ts'
 import { toCsv, toTsv } from './tables.ts'
 import { AppError, isGuest, type User } from './types.ts'
 
@@ -29,6 +30,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const hub = new Hub(core, cfg.hubDir, cfg.gitPush)
   const push = new Push(core, cfg.publicUrl)
   const live = new Set<ServerResponse>()
+  const app = appVersion(cfg.root)
   const secure = cfg.publicUrl.startsWith('https:')
   const COOKIE = secure ? '__Host-plan' : 'plan'
   const origin = new URL(cfg.publicUrl).origin
@@ -165,7 +167,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       setCookie(res, '', 0)
       return json(res, 200, { ok: true })
     }
-    if (key === 'GET /me') return json(res, 200, { me, users: [...core.users.values()], seen: core.seen(me), last_event: core.events(0, 1).at(-1)?.id ?? 0, storage: hub.state })
+    if (key === 'GET /me') return json(res, 200, { me, users: [...core.users.values()], seen: core.seen(me), last_event: core.events(0, 1).at(-1)?.id ?? 0, storage: hub.state, app })
     if (key === 'GET /plan') return json(res, 200, core.plan.view(me))
     if (key === 'POST /plan') { const b = await body(req); return json(res, 200, core.plan.update(me, b.ops, b.why, b.dry_run === true)) }
     if (key === 'GET /tables') return json(res, 200, core.tables.list())

@@ -70,6 +70,7 @@ function pop(trigger, layer, wide) {
 function menu(trigger, items) {
   const layer = h('div', { role: 'menu' }, items.filter(Boolean).map((x) => {
     if (x === '-') return h('hr')
+    if (x instanceof Node) return x
     const [icon, label, go, kind] = x
     const p = { role: 'menuitem', cls: kind ?? '' }
     return typeof go === 'string' ? h('a', { ...p, href: go, download: go.startsWith('/api') ? true : null, onclick: () => layer.hidePopover() }, ic(icon), label) : h('button', { ...p, type: 'button', onclick: (e) => { layer.hidePopover(); return go(e) } }, ic(icon), label)
@@ -414,7 +415,7 @@ function shell(tab, ...content) {
       h('div', { cls: 'user' }, menu(h('button', { type: 'button', cls: 'userbtn', 'aria-label': `Меню, ${S.me.name}` }, avatar(S.me.id), h('span', { cls: 'who' }, h('b', null, S.me.name), h('small', null, S.me.role)), ic('updown')), [
         ['plan', 'План', '#/plan', 'only-s'], ['proto', 'Прототип', '#/proto', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], S.me.canVote && ['plus', 'Добавить экран', '#/new', 'only-s'],
         ['zip', 'Скачать ТЗ и снимки, ZIP', '/api/export?format=zip'], ['file', 'Скачать ТЗ текстом', '/api/export?format=md'], '-',
-        ['settings', 'Профиль и уведомления', '#/settings'], ['book', 'Как пользоваться', '#/guide'], ['logout', 'Выйти', act(async () => { await pushOff().catch(() => {}); await api('POST', '/logout'); location.reload() })]])), grip()),
+        ['settings', 'Профиль и уведомления', '#/settings'], ['book', 'Как пользоваться', '#/guide'], ['logout', 'Выйти', act(async () => { await pushOff().catch(() => {}); await api('POST', '/logout'); location.reload() })], verLine()]), verLine()), grip()),
     S.storage?.error ? h('div', { cls: 'warn', role: 'status' }, ic('alert'), S.storage.error) : '',
     h('main', { cls: tab === 'map' && !location.hash.startsWith('#/s/') ? 'wide' : null }, content)]
   // страницу UI kit при живом обновлении не трогаем: иначе она перезагрузится под рукой
@@ -575,10 +576,13 @@ function answerDialog(s, question, thread) {
     h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn ghost', type: 'button', onclick: () => d.close() }, 'Отмена'))))
   document.body.append(d); openDialog(d); area.focus()
 }
-function decideDialog(s, n) {
+/** Вопрос этой ветки ещё стоит в ТЗ, и человек может записать на него ответ. */
+const openAsk = (s, root) => root?.ref?.field === 'ask' && !root.resolved_at && !root.issue && S.me.canVote && (s.proposal ?? s.actual)?.spec.ask.some((t) => flat(t) === root.ref.text)
+/** said: сообщение из ветки, текст которого берём за основу ответа. */
+function decideDialog(s, n, said) {
   const ask = n.ref.field === 'ask'
   const area = h('textarea', { required: true, rows: 3, maxLength: ['goal', 'access'].includes(n.ref.field) ? 4000 : 1000, placeholder: ask ? 'Готовым правилом, чтобы было понятно без вопроса' : '' })
-  if (!ask) area.value = n.ref.text
+  area.value = ask ? (said ?? '').slice(0, 1000) : n.ref.text
   const to = ask && h('select', null, ['rules', 'screen', 'access', 'accept'].map((k) => h('option', { value: k }, fieldsOf(s.id)[k])))
   const votes = s.proposal?.votes.length
   const d = h('dialog', { onclose: () => d.remove() }, h('form', { onsubmit: act(async () => {
@@ -586,6 +590,7 @@ function decideDialog(s, n) {
     d.close(); S.tab[s.id] = 'new'; S.open.delete(n.id); toast(ask ? 'Ответ записан, ждём согласия всех' : 'Пункт изменён, ждём согласия всех'); await refresh()
   }) }, h('h2', null, ask ? 'Записать ответ' : 'Изменить пункт'), h('div', { cls: `quote ${ask ? 'q' : ''}` }, h('div', null, h('small', null, ic(SPEC[n.ref.field]), fieldsOf(s.id)[n.ref.field]), h('span', null, n.ref.text))),
     h('label', { cls: 'f' }, h('span', null, ask ? 'Ответ' : 'Новый текст пункта'), area), to && h('label', { cls: 'f' }, h('span', null, 'В какой раздел ТЗ записать'), to),
+    said && h('p', { cls: 'small' }, said.length > 1000 ? 'Сообщение длиннее 1000 знаков, взято начало. Оставьте только итог.' : 'Текст взят из сообщения. Оставьте только итог, чтобы было понятно без вопроса.'),
     h('p', { cls: 'mute small' }, `Получится новая редакция ТЗ, её согласуют все.${votes ? ` Прежние голоса сбросятся: ${votes}.` : ''}`),
     h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Записать'), h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена'))))
   document.body.append(d); openDialog(d); area.focus()
@@ -802,9 +807,10 @@ const who = (id, at, extra) => h('div', { cls: 'msghead' }, h('b', null, name(id
 function noteView(s, n) {
   if (gone(n)) return h('article', { cls: 'msg', id: `at-note-${n.id}` }, h('span', { cls: 'ava none', 'aria-hidden': 'true' }), h('div', { cls: 'msgbody' }, h('p', { cls: 'mute small' }, 'Комментарий удалён')))
   const what = `комментарий, ${name(n.author)}`
+  const root = n.parent_id ? s.notes.find((x) => x.id === n.parent_id) : n
   const del = act(async () => { if (await ask('Удалить комментарий?', s.notes.some((x) => x.parent_id === n.id) ? 'Текст исчезнет у всех, вернуть его будет нельзя. Ответы останутся.' : 'Он исчезнет у всех, вернуть его будет нельзя.', { label: 'Удалить', danger: true })) { await api('DELETE', `/notes/${n.id}`); await refresh() } })
   return h('article', { cls: `msg ${n.author === S.me.id ? 'my' : S.users[n.author]?.human ? '' : 'bot'}`, id: `at-note-${n.id}` }, avatar(n.author), h('div', { cls: 'msgbody' },
-    h('div', { cls: 'msgtop' }, who(n.author, n.at, n.edited_at ? ', изменён' : ''), menu(iconBtn('more', 'Действия'), [['link', 'Скопировать ссылку', () => shareLink(s, `note-${n.id}`, what)], n.author === S.me.id && n.text && ['edit', 'Править', () => editNote(n)], mine(n.author) && '-', mine(n.author) && ['trash', 'Удалить', del, 'red']])),
+    h('div', { cls: 'msgtop' }, who(n.author, n.at, n.edited_at ? ', изменён' : ''), menu(iconBtn('more', 'Действия'), [n.text && openAsk(s, root) && ['review', 'Записать как решение', () => decideDialog(s, root, n.text)], ['link', 'Скопировать ссылку', () => shareLink(s, `note-${n.id}`, what)], n.author === S.me.id && n.text && ['edit', 'Править', () => editNote(n)], mine(n.author) && '-', mine(n.author) && ['trash', 'Удалить', del, 'red']])),
     n.text && h('p', { cls: 'bubble' }, linkify(n.text)), n.files.length > 0 && h('div', { cls: 'files' }, n.files.map(fileLink)), reacts(n),
     S.mentions.some((x) => x.note_id === n.id) && h('div', { cls: 'row small' }, h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вашего ответа'), doneBtn(n.id))))
 }
@@ -817,7 +823,7 @@ function threadView(s, n) {
   const mark = (resolved) => act(async () => { await api('POST', `/notes/${n.id}/resolve`, { resolved }); S.open.delete(n.id); await refresh() })
   const can = n.ref && !n.resolved_at && !x && S.me.canVote && [].concat((s.proposal ?? s.actual)?.spec[n.ref.field] ?? []).some((t) => flat(t) === n.ref.text)
   const body = [x && issueBar(s, x), n.ref && quote(s, n.ref), n.spot && spotQuote(s, n.spot, spotNo(s, n)), noteView(s, n), h('div', { cls: 'replies' }, replies.map((r) => noteView(s, r)),
-    S.reply === n.id ? noteForm(s, n.id) : h('div', { cls: 'row' }, h('button', { cls: 'btn ghost sm', onclick: act(reply) }, ic('reply'), 'Ответить'), can && h('button', { cls: 'btn sm', onclick: () => decideDialog(s, n) }, ic(n.ref.field === 'ask' ? 'review' : 'edit'), n.ref.field === 'ask' ? 'Записать ответ' : 'Изменить пункт'), S.me.canVote && !x && h('button', { cls: 'btn ghost sm', onclick: mark(!n.resolved_at) }, ic(n.resolved_at ? 'undo' : 'check'), n.resolved_at ? 'Открыть снова' : can && n.ref.field !== 'ask' ? 'Оставить как есть' : n.ref ? 'Закрыть обсуждение' : 'Решено'))),
+    S.reply === n.id ? noteForm(s, n.id) : h('div', { cls: 'row' }, h('button', { cls: 'btn ghost sm', onclick: act(reply) }, ic('reply'), 'Ответить'), can && h('button', { cls: 'btn sm', onclick: () => decideDialog(s, n) }, ic(n.ref.field === 'ask' ? 'review' : 'edit'), n.ref.field === 'ask' ? 'Записать ответ' : 'Изменить пункт'), S.me.canVote && !x && !openAsk(s, n) && h('button', { cls: 'btn ghost sm', onclick: mark(!n.resolved_at) }, ic(n.resolved_at ? 'undo' : 'check'), n.resolved_at ? 'Открыть снова' : can && n.ref.field !== 'ask' ? 'Оставить как есть' : n.ref ? 'Закрыть обсуждение' : 'Решено'))),
     n.decision && h('div', { cls: 'outcome' }, h('div', { cls: 'row small' }, h('b', null, 'Решение'), decidedTag(n.decision)), h('p', null, n.decision.text))]
   if (!n.resolved_at) return h('div', { cls: `thread ${x ? 'issue' : ''}` }, body)
   const d = h('details', { cls: 'thread solved', ontoggle: () => (d.open ? S.open.add(n.id) : S.open.delete(n.id)) },
@@ -1753,9 +1759,31 @@ async function guidePage() {
 
 // ---------- маршруты и обновления ----------
 async function loadList() { [S.list, S.mentions, S.issues] = await Promise.all([api('GET', '/screens'), api('GET', '/mentions'), api('GET', '/issues')]) }
+const verName = (a) => `Версия ${a.version.split('.').slice(0, 2).join('.')}`
+const verLine = () => S.app && h('p', { cls: 'ver', title: `Сборка ${S.app.build}` }, verName(S.app), S.app.released && `, ${when(S.app.released)}`)
+/** Сервер обновили, а вкладка открыта на прежней версии. Набранные комментарии переживут обновление, форма ТЗ нет. */
+function freshBar(a) {
+  if (document.getElementById('fresh')) return
+  const go = async () => {
+    if (formDirty && !(await ask('Обновить страницу?', 'В форме есть несохранённый текст, он пропадёт. Можно сначала сохранить, а потом обновить.', { label: 'Обновить', danger: true }))) return
+    try { sessionStorage.setItem('drafts', JSON.stringify({ me: S.me.id, at: Date.now(), drafts: S.drafts })) } catch {}
+    formDirty = false
+    location.reload()
+  }
+  const bar = h('div', { id: 'fresh', role: 'status' }, ic('news'), h('span', null, h('b', null, 'Платформа обновилась'), h('small', null, verName(a))), h('button', { type: 'button', cls: 'btn pri sm', onclick: go }, 'Обновить'), h('button', { type: 'button', cls: 'icon', 'aria-label': 'Позже', onclick: () => bar.remove() }, ic('x')))
+  document.body.append(bar)
+}
+function keptDrafts() {
+  try {
+    const k = JSON.parse(sessionStorage.getItem('drafts'))
+    sessionStorage.removeItem('drafts')
+    if (k?.me === S.me.id && Date.now() - k.at < 6e5) S.drafts = k.drafts
+  } catch {}
+}
 async function loadMe() {
   const d = await api('GET', '/me')
   Object.assign(S, { me: d.me, users: Object.fromEntries(d.users.map((u) => [u.id, u])), seen: d.seen, storage: d.storage })
+  if (!S.app) { S.app = d.app; keptDrafts() } else if (d.app && S.app.build !== d.app.build) freshBar(d.app)
   S.unread = (await api('GET', `/events?after=${d.seen}`)).filter((e) => e.actor !== d.me.id).length
 }
 /** Переход к месту экрана из ссылки. */
