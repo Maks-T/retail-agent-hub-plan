@@ -151,9 +151,9 @@ async function shareLink(s, at, what) {
   const text = `${full(s)}${what ? `: ${what}` : ''}`
   // на телефоне открываем системное окно «Поделиться», на компьютере копируем
   if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-    try { return await navigator.share({ title: text, text, url: link }) } catch (x) { if (x.name === 'AbortError') return }
+    try { return await navigator.share({ title: text, url: link }) } catch (x) { if (x.name === 'AbortError') return }
   }
-  try { await navigator.clipboard.writeText(`${text}\n${link}`); toast('Ссылка скопирована') } catch {
+  try { await navigator.clipboard.writeText(link); toast('Ссылка скопирована') } catch {
     const f = h('input', { readonly: true, 'aria-label': 'Ссылка', value: link })
     const d = h('dialog', { onclose: () => d.remove() }, h('h2', null, 'Скопируйте ссылку'), h('label', { cls: 'f' }, f), h('p', null, h('button', { cls: 'btn pri', onclick: () => d.close() }, 'Готово')))
     document.body.append(d); openDialog(d); f.select()
