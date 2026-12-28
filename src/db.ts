@@ -57,6 +57,9 @@ export function openDb(path: string): Db {
     CREATE TABLE IF NOT EXISTS seen (user_id TEXT PRIMARY KEY, event_id INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS passwords (user_id TEXT PRIMARY KEY, hash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS prefs (user_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, label TEXT NOT NULL, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created TEXT NOT NULL, used TEXT);
   `)
   // базы, созданные до появления веток и замечаний. issue: вид замечания, у обычных комментариев пусто

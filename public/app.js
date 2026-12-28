@@ -121,12 +121,12 @@ function openDialog(d) {
   d.showModal()
 }
 let toastTimer
-const toast = (t) => {
+const toast = (t, more) => {
   const el = document.getElementById('toast')
-  el.textContent = t
+  el.replaceChildren(t, ...(more ? [h('button', { cls: 'link', onclick: () => { el.classList.remove('on'); more[1]() } }, more[0])] : []))
   el.classList.add('on')
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => el.classList.remove('on'), 4000)
+  toastTimer = setTimeout(() => el.classList.remove('on'), more ? 7000 : 4000)
 }
 /** Кнопка с защитой от двойного нажатия. */
 const act = (fn) => async (e) => {
@@ -146,28 +146,53 @@ const day = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('ru', { day: 'nu
 const plural = (n, a, b, c) => `${n} ${n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? b : c}`
 const url = (id) => `#/s/${encodeURIComponent(id)}`
 /** Ссылка на место экрана: at = shots, spec, spec-rules, dev, talk, note-12, poll-3, ed-2. */
+const shareUrl = (s, at) => `${location.origin}/${url(s.id)}${at ? `/${at}` : ''}`
+/** Описание к ссылке: зависит от того, куда она ведёт. */
+function shareText(s, at, what) {
+  const cut = (t, n = 300) => { const x = String(t ?? '').trim(); return x.length > n ? `${x.slice(0, n - 1).trimEnd()}…` : x }
+  const now = s.proposal ?? s.actual
+  const [kind, id] = [at.split('-')[0], at.slice(at.indexOf('-') + 1)]
+  const out = [`${full(s)}${what ? `: ${what}` : ''}`]
+  if (!at && now) {
+    if (now.spec.goal) out.push(cut(now.spec.goal))
+    out.push(`${s.proposal ? 'Ждёт согласования' : 'Действует'}, редакция ${now.n}${now.spec.ask.length ? `. Открытых вопросов: ${now.spec.ask.length}` : ''}`)
+  }
+  if (kind === 'spec' && id !== at) {
+    const ed = S.tab[s.id] === 'now' && s.actual ? s.actual : now
+    const v = [].concat(ed?.spec[id] ?? []).filter(Boolean)
+    out.push(...(Array.isArray(ed?.spec[id]) ? [...v.slice(0, 5).map((x) => `• ${cut(x, 160)}`), v.length > 5 && `и ещё ${v.length - 5}`] : v.map((x) => cut(x))))
+  }
+  if (kind === 'note') { const n = s.notes?.find((x) => String(x.id) === id); if (n) out.push(n.ref && `О пункте: ${cut(n.ref.text, 160)}`, n.text ? `«${cut(n.text)}»` : plural(n.files.length, 'файл', 'файла', 'файлов')) }
+  if (kind === 'poll') { const p = s.polls?.find((x) => String(x.id) === id); if (p) out.push(cut(p.question), ...p.options.map((o) => `• ${cut(o, 100)}`)) }
+  if (kind === 'ed') { const e = s.history?.find((x) => String(x.n) === id); if (e) out.push(`${name(e.author)}, ${when(e.at)}`, e.why && `Почему: ${cut(e.why)}`) }
+  return out.filter(Boolean).join('\n')
+}
+const shareFull = (s, at, what) => copyText(`${shareText(s, at, what)}\n${shareUrl(s, at)}`, 'Скопировано с описанием')
+/** Быстрое копирование: сразу ссылка, а описание одним нажатием в подсказке. */
 async function shareLink(s, at, what) {
-  const link = `${location.origin}/${url(s.id)}${at ? `/${at}` : ''}`
-  const text = `${full(s)}${what ? `: ${what}` : ''}`
-  // на телефоне открываем системное окно «Поделиться», на компьютере копируем
-  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-    try { return await navigator.share({ title: text, url: link }) } catch (x) { if (x.name === 'AbortError') return }
-  }
-  try { await navigator.clipboard.writeText(link); toast('Ссылка скопирована') } catch {
-    const f = h('input', { readonly: true, 'aria-label': 'Ссылка', value: link })
-    const d = h('dialog', { onclose: () => d.remove() }, h('h2', null, 'Скопируйте ссылку'), h('label', { cls: 'f' }, f), h('p', null, h('button', { cls: 'btn pri', onclick: () => d.close() }, 'Готово')))
-    document.body.append(d); openDialog(d); f.select()
-  }
+  if (await copyText(shareUrl(s, at), 'Ссылка скопирована')) toast('Ссылка скопирована', ['С описанием', () => shareFull(s, at, what)])
+}
+/** Окошко «Поделиться»: видно, что именно скопируется. */
+function sharePop(s, at, what, btn) {
+  const line = (icon, label, view, go) => h('button', { type: 'button', role: 'menuitem', cls: 'shareopt', onclick: () => { layer.hidePopover(); return go() } }, h('span', { cls: 'media' }, ic(icon)), h('span', null, h('b', null, label), h('small', null, view)))
+  const text = shareText(s, at, what), link = shareUrl(s, at)
+  const layer = h('div', { role: 'menu', cls: 'sharepop' }, line('link', 'Только ссылка', link, () => copyText(link, 'Ссылка скопирована')), line('file', 'С описанием', text, () => shareFull(s, at, what)),
+    navigator.share && matchMedia('(pointer: coarse)').matches && line('send', 'Отправить', 'Выбрать приложение на телефоне', async () => { try { await navigator.share({ title: full(s), text, url: link }) } catch (e) { if (e.name !== 'AbortError') toast('Не получилось открыть список приложений') } }))
+  btn.setAttribute('aria-haspopup', 'menu')
+  return pop(btn, layer)
 }
 /** Копирует текст, а если браузер не дал, показывает его для копирования вручную. */
 async function copyText(t, done) {
-  try { await navigator.clipboard.writeText(t); toast(done) } catch {
-    const f = h('textarea', { readonly: true, rows: 8, 'aria-label': 'Просьба агенту' }); f.value = t
-    const d = h('dialog', { onclose: () => d.remove() }, h('h2', null, 'Скопируйте просьбу'), f, h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn pri', onclick: () => { f.select(); if (document.execCommand('copy')) { toast(done); d.close() } } }, 'Скопировать'), h('button', { cls: 'btn', onclick: () => d.close() }, 'Закрыть')))
+  try { await navigator.clipboard.writeText(t); toast(done); return true } catch {
+    const f = h('textarea', { readonly: true, rows: 8, 'aria-label': 'Текст для копирования' }); f.value = t
+    const d = h('dialog', { onclose: () => d.remove() }, h('h2', null, 'Скопируйте текст'), f, h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn pri', onclick: () => { f.select(); if (document.execCommand('copy')) { toast(done); d.close() } } }, 'Скопировать'), h('button', { cls: 'btn', onclick: () => d.close() }, 'Закрыть')))
     document.body.append(d); openDialog(d); f.select()
   }
 }
-const shareBtn = (s, at, what, label) => h('button', { type: 'button', cls: label ? 'btn' : 'icon share', 'aria-label': `Поделиться ссылкой: ${what || full(s)}`, 'data-tip': label ? null : 'Скопировать ссылку', onclick: (e) => { e.preventDefault(); shareLink(s, at, what) } }, ic('link'), label)
+const shareBtn = (s, at, what, label) => {
+  const b = h('button', { type: 'button', cls: label ? 'btn' : 'icon share', 'aria-label': `Поделиться ссылкой: ${what || full(s)}`, 'data-tip': label ? null : 'Скопировать ссылку', onclick: label ? null : () => shareLink(s, at, what) }, ic('link'), label)
+  return label ? sharePop(s, at, what, b) : b
+}
 /** Адреса в тексте становятся ссылками, остальное остаётся текстом. */
 const linkify = (t) => links(t).map((x) => (typeof x === 'string' ? atNames(x) : x))
 /** Имена после @ выделяем, если такой участник есть. */
@@ -300,7 +325,7 @@ function shell(tab, ...content) {
       h('div', { cls: 'user' }, menu(h('button', { type: 'button', cls: 'userbtn', 'aria-label': `Меню, ${S.me.name}` }, avatar(S.me.id), h('span', { cls: 'who' }, h('b', null, S.me.name), h('small', null, S.me.role)), ic('updown')), [
         ['plan', 'План', '#/plan', 'only-s'], ['proto', 'Прототип', '#/proto', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], S.me.canVote && ['plus', 'Добавить экран', '#/new', 'only-s'],
         ['zip', 'Скачать ТЗ и снимки, ZIP', '/api/export?format=zip'], ['file', 'Скачать ТЗ текстом', '/api/export?format=md'], '-',
-        ['book', 'Как пользоваться', '#/guide'], ['logout', 'Выйти', act(async () => { await api('POST', '/logout'); location.reload() })]])), grip()),
+        ['settings', 'Профиль и уведомления', '#/settings'], ['book', 'Как пользоваться', '#/guide'], ['logout', 'Выйти', act(async () => { await pushOff().catch(() => {}); await api('POST', '/logout'); location.reload() })]])), grip()),
     S.storage?.error ? h('div', { cls: 'warn', role: 'status' }, ic('alert'), S.storage.error) : '',
     h('main', { cls: tab === 'map' && !location.hash.startsWith('#/s/') ? 'wide' : null }, content)]
   // страницу UI kit при живом обновлении не трогаем: иначе она перезагрузится под рукой
@@ -1468,6 +1493,69 @@ async function tablePage(id) {
 }
 
 // ---------- инструкция ----------
+// ---------- профиль и уведомления ----------
+const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
+const isIos = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+const device = () => {
+  const a = navigator.userAgent
+  const os = /iPhone/.test(a) ? 'iPhone' : isIos ? 'iPad' : /Android/.test(a) ? 'Android' : /Windows/.test(a) ? 'Windows' : /Mac/.test(a) ? 'Mac' : 'Linux'
+  const br = /YaBrowser/.test(a) ? 'Яндекс Браузер' : /Edg/.test(a) ? 'Edge' : /OPR/.test(a) ? 'Opera' : /Firefox|FxiOS/.test(a) ? 'Firefox' : /Chrome|CriOS/.test(a) ? 'Chrome' : 'Safari'
+  return `${br}, ${os}`
+}
+const keyBytes = (k) => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+const pushSub = async () => (canPush ? (await (await navigator.serviceWorker.getRegistration('/'))?.pushManager.getSubscription()) ?? null : null)
+async function pushOn(key) {
+  await navigator.serviceWorker.register('/sw.js')
+  const reg = await navigator.serviceWorker.ready
+  let sub = await reg.pushManager.getSubscription()
+  const want = keyBytes(key)
+  // ключ сервера сменился: старая подписка больше не подойдёт
+  if (sub && String(new Uint8Array(sub.options.applicationServerKey ?? [])) !== String(want)) { await sub.unsubscribe(); sub = null }
+  sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want })
+  await api('POST', '/push', { sub: sub.toJSON(), label: device() })
+  return sub
+}
+async function pushOff() {
+  const sub = await pushSub()
+  if (!sub) return
+  await api('DELETE', '/push', { endpoint: sub.endpoint }).catch(() => {})
+  await sub.unsubscribe()
+}
+/** При входе обновляем подписку: в этом браузере мог войти другой человек. */
+async function pushSync() {
+  if (canPush && Notification.permission === 'granted' && (await pushSub())) await pushOn((await api('GET', '/push')).key)
+}
+if (canPush) navigator.serviceWorker.addEventListener('message', (e) => { if (typeof e.data?.go === 'string' && e.data.go.startsWith('#/')) location.hash = e.data.go })
+async function settingsPage() {
+  let p = await api('GET', '/push')
+  let sub = await pushSub().catch(() => null)
+  return () => {
+    const dev = h('section', { cls: 'panel' }), list = h('section', { cls: 'panel' })
+    const again = async () => { p = await api('GET', '/push'); sub = await pushSub().catch(() => null); draw() }
+    const on = act(async () => {
+      const ok = await Notification.requestPermission()
+      if (ok !== 'granted') { draw(); return toast(ok === 'denied' ? 'Браузер запретил уведомления' : 'Разрешение не выдано') }
+      try { await pushOn(p.key) } catch (e) { throw new Error(e.status ? e.message : 'Браузер не смог подключиться к своей службе уведомлений. Проверьте сеть, VPN или попробуйте другой браузер') }
+      await again(); toast('Уведомления включены')
+    })
+    const draw = () => {
+      const denied = canPush && Notification.permission === 'denied'
+      const state = !canPush ? [isIos ? 'Добавьте сайт на экран «Домой»: кнопка «Поделиться», затем «На экран „Домой“». Откройте его оттуда и вернитесь сюда.' : 'Этот браузер не умеет показывать уведомления. Откройте сайт в Chrome, Edge, Firefox или Safari.', null]
+        : denied ? ['Уведомления запрещены в браузере. Нажмите значок слева от адреса сайта, разрешите уведомления и обновите страницу.', null]
+        : sub && p.devices.length ? ['Приходят и когда вкладка закрыта.', [h('button', { cls: 'btn', onclick: act(async () => { await api('POST', '/push/test'); toast('Отправлено. Если не пришло, проверьте уведомления в настройках компьютера или телефона') }) }, ic('news'), 'Проверить'), h('button', { cls: 'btn ghost', onclick: act(async () => { await pushOff(); await again(); toast('На этом устройстве выключены') }) }, 'Выключить')]]
+        : ['Браузер спросит разрешение. Включать нужно на каждом устройстве отдельно.', [h('button', { cls: 'btn pri', onclick: on }, ic('news'), 'Включить уведомления')]]
+      dev.replaceChildren(h('h2', null, ic('news'), 'Это устройство'), h('div', { cls: 'setrow' }, h('div', { cls: 'grow' }, h('b', null, sub && p.devices.length ? 'Уведомления включены' : 'Уведомления выключены'), h('p', { cls: 'mute small' }, state[0])), state[1]),
+        ...(p.devices.length ? [h('h3', null, 'Подключённые устройства'), h('ul', { cls: 'devs' }, p.devices.map((d) => h('li', null, h('span', { cls: 'grow' }, d.label, h('small', { cls: 'mute' }, ` с ${when(d.at)}`)), h('button', { cls: 'link small', onclick: act(async () => { await api('DELETE', '/push', { id: d.id }); await again() }) }, 'Отключить'))))] : []))
+      list.replaceChildren(h('h2', null, ic('settings'), 'О чём уведомлять'), h('p', { cls: 'mute small' }, 'Настройка общая для всех ваших устройств и сохраняется сразу.'),
+        ...[...new Set(p.types.map((t) => t.group))].map((g) => h('fieldset', null, h('legend', null, g), p.types.filter((t) => t.group === g).map((t) => {
+          const box = h('input', { type: 'checkbox', checked: t.on, onchange: async () => { box.disabled = true; try { p = await api('PUT', '/push', { types: { [t.id]: box.checked } }) } catch (e) { box.checked = !box.checked; toast(e.message) } finally { box.disabled = false } } })
+          return h('label', { cls: 'setline' }, box, h('span', null, h('b', null, t.label), h('small', { cls: 'mute' }, t.hint)))
+        }))))
+    }
+    draw()
+    shell('', h('h1', null, 'Профиль и уведомления'), h('section', { cls: 'panel setrow' }, avatar(S.me.id), h('div', { cls: 'grow' }, h('b', null, S.me.name), h('p', { cls: 'mute small' }, `${S.me.role}. Логин: ${S.me.id}. ${S.me.canVote ? 'Согласует ТЗ' : 'Участник обсуждений'}`))), dev, list)
+  }
+}
 async function guidePage() {
   const { sections } = await api('GET', '/guide')
   return () => shell('', h('h1', null, 'Как пользоваться'), h('div', { cls: 'panel spec guide' }, sections.map((s) => [h('h2', null, s.title), s.text && h('p', null, linkify(s.text)), s.steps && h('ol', null, s.steps.map((t) => h('li', null, t)))])))
@@ -1508,6 +1596,7 @@ async function route(keep = false) {
     else if (path === '/tables') render = await tablesPage()
     else if (/^\/tables\/[a-z0-9-]+$/.test(path)) render = await tablePage(path.slice(8))
     else if (path === '/guide') render = await guidePage()
+    else if (path === '/settings') render = await settingsPage()
     else if (path === '/proto') render = await protoPage()
     else if (path === '/talk') render = await talkPage()
     else if (path === '/news') render = await newsPage()
@@ -1573,6 +1662,7 @@ async function start() {
   await loadList()
   await route()
   connect()
+  pushSync().catch(() => {})
 }
 /** Заставка держится, пока грузятся данные, а при первом открытии вкладки не меньше секунды. */
 function hideSplash() {

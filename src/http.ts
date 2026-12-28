@@ -9,6 +9,7 @@ import { collect, toMarkdown, toZip } from './export.ts'
 import { Files } from './files.ts'
 import { guide, guideText } from './guide.ts'
 import { Hub } from './hub.ts'
+import { Push } from './push.ts'
 import { toCsv, toTsv } from './tables.ts'
 import { AppError, isGuest, type User } from './types.ts'
 
@@ -16,7 +17,7 @@ const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js
 const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 // прототипы открываются в изоляции: без доступа к платформе, вместо localStorage даём временную память
 /** Что может менять участник обсуждений. Новое действие закрыто для него, пока его не добавят сюда. */
-const GUEST = /^(POST \/(logout|seen|links|issues|screens\/[^/]+\/(notes|polls)|notes\/\d+\/(done|reaction)|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues)\/\d+|DELETE \/(notes|polls)\/\d+)$/
+const GUEST = /^((PUT|POST|DELETE) \/push|POST \/(logout|seen|push\/test|links|issues|screens\/[^/]+\/(notes|polls)|notes\/\d+\/(done|reaction)|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues)\/\d+|DELETE \/(notes|polls)\/\d+)$/
 
 const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
 
@@ -25,6 +26,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const auth = new Auth(db, core.users)
   const files = new Files(cfg.hubDir)
   const hub = new Hub(core, cfg.hubDir, cfg.gitPush)
+  const push = new Push(core, cfg.publicUrl)
   const live = new Set<ServerResponse>()
   const secure = cfg.publicUrl.startsWith('https:')
   const COOKIE = secure ? '__Host-plan' : 'plan'
@@ -42,9 +44,10 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (e.kind.endsWith('_deleted')) hub.markAll()
     hub.touch(e.screen_id, e.at, e.kind === 'accepted' || e.kind === 'plan')
     say({ type: 'event', event: e })
+    push.event(e)
   }
   // содержимое черновика не рассылаем: форма владельца запросит его сама
-  core.drafts.onChange = (d) => say({ type: 'draft', ...d })
+  core.drafts.onChange = (d) => { say({ type: 'draft', ...d }); push.draft(d) }
   hub.onState = () => say({ type: 'storage', storage: hub.state })
   const beat = setInterval(() => { for (const r of live) r.write(': ok\n\n') }, 25_000)
   beat.unref()
@@ -249,6 +252,11 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (m && req.method === 'POST') return json(res, 200, core.react(me, Number(m[1]), (await body(req)).reaction ?? null))
     m = p.match(/^\/notes\/(\d+)\/decide$/)
     if (m && req.method === 'POST') return json(res, 201, core.decide(me, Number(m[1]), await body(req)))
+    if (key === 'GET /push') return json(res, 200, push.view(me))
+    if (key === 'PUT /push') return json(res, 200, push.set(me, (await body(req)).types))
+    if (key === 'POST /push') { const b = await body(req); return json(res, 200, push.add(me, b.sub, b.label)) }
+    if (key === 'DELETE /push') return json(res, 200, push.remove(me, await body(req)))
+    if (key === 'POST /push/test') return json(res, 200, await push.test(me))
     if (key === 'GET /drafts') return json(res, 200, core.drafts.list(me, q.get('id') ? int(q.get('id'), 'id') : undefined))
     if (key === 'POST /drafts') return json(res, 201, core.drafts.ask(me, await body(req)))
     m = p.match(/^\/drafts\/(\d+)(\/fill)?$/)
@@ -312,10 +320,11 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   // видео с телефона по слабой связи грузится долго
   server.requestTimeout = 1_800_000
   const close = async () => {
+    push.close()
     clearInterval(beat)
     for (const r of live) r.end()
     await new Promise((r) => { server.close(r); server.closeIdleConnections() })
     await hub.close()
   }
-  return { server, core, auth, files, hub, close }
+  return { server, core, auth, files, hub, push, close }
 }

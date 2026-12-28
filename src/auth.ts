@@ -26,6 +26,7 @@ export class Auth {
     const key = await scryptAsync(password, salt, 32)
     this.db.prepare('INSERT INTO passwords VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET hash = excluded.hash').run(id, `${salt.toString('hex')}:${key.toString('hex')}`)
     this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id)
+    this.db.prepare('DELETE FROM push_subs WHERE user_id = ?').run(id)
   }
 
   async login(id: string, password: string, ip: string) {

@@ -69,6 +69,7 @@ try {
     if (u.canVote) throw new Error(`Сначала заберите право голоса: plan user vote ${arg} off`)
     db.prepare('DELETE FROM passwords WHERE user_id = ?').run(arg)
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(arg)
+    db.prepare('DELETE FROM push_subs WHERE user_id = ?').run(arg)
     auth.revoke(`agent-${arg}`)
     console.log(`Вход закрыт, агент отключён: ${u.name}. Комментарии остались. Вернуть: plan password ${arg}`)
   } else if (cmd === 'token' && sub === 'add' && arg) {

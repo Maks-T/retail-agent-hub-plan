@@ -398,3 +398,13 @@ a.aibar{text-decoration:none}.aibar.ready,.aibar.wait{background:var(--bluebg);b
 /* лента: фильтры и продолжение */
 .newsbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}.newsbar .chips{margin:0}.newsbar>select{width:auto;flex:0 1 190px}.more{display:flex;justify-content:center;min-height:20px;padding:14px 0}
 @media(max-width:559px){.newsbar>select,.newsbar .find{flex:1 1 100%}}
+
+/* профиль и уведомления */
+.setrow{display:flex;flex-wrap:wrap;align-items:center;gap:12px}.setrow .grow{flex:1 1 240px}.setrow p{margin:2px 0 0}
+.devs{margin:0;padding:0;list-style:none}.devs li{display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+fieldset{margin:14px 0 0;padding:0;border:0}legend{padding:0;color:var(--mute);font-size:13px;font-weight:600}
+.setline{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-top:1px solid var(--line);cursor:pointer}legend+.setline{border-top:0}.setline input{flex:none;margin-top:3px}.setline b,.setline small{display:block}.setline b{color:var(--ink);font-weight:500}
+
+/* поделиться */
+#toast{pointer-events:none}#toast.on{pointer-events:auto}#toast .link{margin-left:12px}
+.sharepop{width:min(400px,calc(100vw - 16px))}.sharepop .shareopt{display:flex;align-items:flex-start;gap:12px;width:100%;height:auto;padding:12px;text-align:left;white-space:normal}.shareopt>span:last-child{min-width:0}.shareopt b,.shareopt small{display:block}.shareopt b{color:var(--ink)}.shareopt small{margin-top:3px;color:var(--mute);font-size:12.5px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere;max-height:150px;overflow:hidden}
