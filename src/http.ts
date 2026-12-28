@@ -19,7 +19,7 @@ const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js
 const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 // прототипы открываются в изоляции: без доступа к платформе, вместо localStorage даём временную память
 /** Что может менять участник обсуждений. Новое действие закрыто для него, пока его не добавят сюда. */
-const GUEST = /^((PUT|POST|DELETE) \/push|POST \/(logout|seen|push\/test|links|issues|screens\/[^/]+\/(notes|polls)|notes\/\d+\/(done|reaction)|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues)\/\d+|DELETE \/(notes|polls)\/\d+)$/
+const GUEST = /^((PUT|POST|DELETE) \/push|POST \/(logout|seen|push\/test|links|issues|screens\/[^/]+\/(notes|polls|shots)|notes\/\d+\/(done|reaction)|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues)\/\d+|DELETE \/(notes|polls)\/\d+)$/
 
 const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
 
@@ -140,7 +140,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const withLinks = (user: User, screen: any) => {
     const link = (sha: string | null) => (sha ? cfg.publicUrl + auth.sign('GET', `/files/${sha}`, user) : null)
     const ed = (e: any) => e && { ...e, phone_url: link(e.phone_sha), tablet_url: link(e.tablet_sha), page_url: link(e.page_sha), page_download_url: e.page_sha ? cfg.publicUrl + auth.sign('GET', `/files/${e.page_sha}/raw`, user) : null }
-    return { ...screen, link: linkTo(screen.id), polls: screen.polls.map((p: any) => ({ ...p, link: linkTo(screen.id, `poll-${p.id}`) })), actual: ed(screen.actual), proposal: ed(screen.proposal), notes: screen.notes.map((n: any) => ({ ...n, link: linkTo(screen.id, `note-${n.id}`), files: n.files.map((f: any) => ({ ...f, url: link(f.sha) })) })) }
+    return { ...screen, link: linkTo(screen.id), polls: screen.polls.map((p: any) => ({ ...p, link: linkTo(screen.id, `poll-${p.id}`) })), actual: ed(screen.actual), proposal: ed(screen.proposal), notes: screen.notes.map((n: any) => ({ ...n, link: linkTo(screen.id, `note-${n.id}`), shots: n.shots && { ...n.shots, phone_url: link(n.shots.phone ?? null), tablet_url: link(n.shots.tablet ?? null) }, files: n.files.map((f: any) => ({ ...f, url: link(f.sha) })) })) }
   }
 
   const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
@@ -167,7 +167,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       setCookie(res, '', 0)
       return json(res, 200, { ok: true })
     }
-    if (key === 'GET /me') return json(res, 200, { me, users: [...core.users.values()], seen: core.seen(me), last_event: core.events(0, 1).at(-1)?.id ?? 0, storage: hub.state, app })
+    if (key === 'GET /me') return json(res, 200, { me, users: [...core.users.values()], shot_owners: core.shotOwners().map((u) => u.id), seen: core.seen(me), last_event: core.events(0, 1).at(-1)?.id ?? 0, storage: hub.state, app })
     if (key === 'GET /plan') return json(res, 200, core.plan.view(me))
     if (key === 'POST /plan') { const b = await body(req); return json(res, 200, core.plan.update(me, b.ops, b.why, b.dry_run === true)) }
     if (key === 'GET /tables') return json(res, 200, core.tables.list())
@@ -232,7 +232,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       throw new AppError(400, 'format: md, json или zip')
     }
 
-    let m = p.match(/^\/screens\/([^/]+)(\/editions|\/answer|\/notes|\/polls|\/dev)?$/)
+    let m = p.match(/^\/screens\/([^/]+)(\/editions|\/answer|\/notes|\/polls|\/dev|\/shots)?$/)
     if (m) {
       let id: string
       try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
@@ -242,6 +242,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
       if (k === 'POST /answer') { const r = core.answer(me, id, await body(req)); return json(res, 200, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
       if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to, b.about, b.spot); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
+      if (k === 'POST /shots') { const r = core.suggestShots(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
       if (k === 'POST /polls') { const r = core.createPoll(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `poll-${r.poll_id}`) }) }
       if (k === 'POST /dev') return json(res, 200, core.setDev(me, id, (await body(req)).status))
     }
@@ -256,6 +257,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (m && req.method === 'POST') return json(res, 200, core.react(me, Number(m[1]), (await body(req)).reaction ?? null))
     m = p.match(/^\/notes\/(\d+)\/decide$/)
     if (m && req.method === 'POST') return json(res, 201, core.decide(me, Number(m[1]), await body(req)))
+    m = p.match(/^\/notes\/(\d+)\/shots$/)
+    if (m && req.method === 'POST') return json(res, 200, core.decideShots(me, Number(m[1]), await body(req)))
     if (key === 'GET /board') return json(res, 200, board(core, me))
     if (key === 'GET /push') return json(res, 200, push.view(me))
     if (key === 'PUT /push') return json(res, 200, push.set(me, (await body(req)).types))

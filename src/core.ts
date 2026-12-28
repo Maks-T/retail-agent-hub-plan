@@ -4,7 +4,7 @@ import { Tables } from './tables.ts'
 import { LISTS, cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
 import { Drafts } from './drafts.ts'
 import { Issues } from './issues.ts'
-import { AppError, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Spot, type Decision } from './types.ts'
+import { AppError, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Spot, type Decision, type ShotsOffer } from './types.ts'
 
 type Row = Record<string, any>
 type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
@@ -22,7 +22,7 @@ const text = (v: unknown, name: string, max: number, required = true) => {
 
 /** Все правила платформы. Страницы, API и MCP меняют данные только через этот класс. */
 /** Виды событий в фильтре ленты. */
-const NEWS: Record<string, RegExp> = { spec: /^(screen|screen_deleted|proposed|accepted|rejected|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk)/, other: /^(plan|table|prototype|dev)$/ }
+const NEWS: Record<string, RegExp> = { spec: /^(screen|screen_deleted|proposed|accepted|rejected|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk|shots)/, other: /^(plan|table|prototype|dev)$/ }
 
 export class Core {
   db: Db
@@ -47,6 +47,16 @@ export class Core {
 
   voters() {
     return [...this.users.values()].filter((u) => u.canVote)
+  }
+
+  /** Кто решает о снимках: заказчик, он ведёт прототип. Если его в списке нет, решают все, кто согласует. */
+  shotOwners() {
+    const v = this.voters()
+    const own = v.filter((u) => u.ownsShots ?? /заказчик/i.test(u.role))
+    return own.length ? own : v
+  }
+  private ownsShots(me: User) {
+    return this.shotOwners().some((u) => u.id === me.id || me.id === `agent-${u.id}`)
   }
 
   tx<T>(fn: () => T): T {
@@ -202,7 +212,14 @@ export class Core {
   }
 
   notes(screen: string): Note[] {
-    return (this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((n) => ({ ...n, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), decision: this.decision(n) }) as Note)
+    return (this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((n) => ({ ...n, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), decision: this.decision(n), shots: this.offer(n) }) as Note)
+  }
+  private offer(n: Row): ShotsOffer | null {
+    if (!n.shots) return null
+    const x = JSON.parse(n.shots) as ShotsOffer
+    if (x.state !== 'waiting') return x
+    const cur = this.base(n.screen_id)
+    return { ...x, changed: (['phone', 'tablet'] as const).some((k) => x[k] && (cur?.[`${k}_sha`] ?? null) !== x.old[k]) }
   }
   private decision(n: Row): Decision | null {
     if (!n.decision) return null
@@ -283,7 +300,7 @@ export class Core {
     const notes = all.filter((n) => !n.parent_id).map((n) => {
       const list = [n, ...(kids.get(n.id) ?? [])]
       const last = list.at(-1)!
-      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, voted: [] as string[] }
+      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, shots: n.shots ? (JSON.parse(n.shots) as ShotsOffer).state : null, voted: [] as string[] }
     })
     const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).map((p) => {
       const votes = this.pollVotes(p.id)
@@ -329,7 +346,7 @@ export class Core {
         const root = n?.parent_id ? (this.db.prepare('SELECT * FROM notes WHERE id = ?').get(n.parent_id) as Row) : n
         if (!root) return e
         const last = this.decision(root)
-        return { ...e, about: { ref: JSON.parse(root.ref ?? 'null') as SpecRef | null, spot: JSON.parse(root.spot ?? 'null') as Spot | null, topic: n!.parent_id ? (root.text as string).slice(0, 200) : null, decision: e.kind === 'note_resolved' && last ? last.text : null } }
+        return { ...e, about: { ref: JSON.parse(root.ref ?? 'null') as SpecRef | null, spot: JSON.parse(root.spot ?? 'null') as Spot | null, topic: n!.parent_id ? (root.text as string).slice(0, 200) : null, decision: e.kind === 'note_resolved' && last ? last.text : null, offer: e.kind.startsWith('shots') && root.shots ? (JSON.parse(root.shots) as ShotsOffer) : null } }
       }
       const ed = Number.isInteger(d.n) ? all(e.screen_id).find((x) => x.n === d.n) : undefined
       if (!ed) return e
@@ -440,10 +457,7 @@ export class Core {
     const shot = (v: unknown, old: string | null | undefined) => {
       if (v === undefined) return old ?? null
       if (v === null) return null
-      const f = this.db.prepare('SELECT mime FROM files WHERE sha = ?').get(String(v)) as Row | undefined
-      if (!f) throw new AppError(400, 'Снимок не найден: сначала загрузите файл')
-      if (!f.mime.startsWith('image/')) throw new AppError(400, 'Снимок должен быть картинкой JPG, PNG, WebP или GIF')
-      return String(v)
+      return this.picture(v)
     }
     const page = (v: unknown, old: string | null | undefined) => {
       if (v === undefined) return old ?? null
@@ -456,21 +470,89 @@ export class Core {
     }
     const next = { spec, page_sha: page(p.page_sha, from?.page_sha), phone_sha: shot(p.phone_sha, from?.phone_sha), tablet_sha: shot(p.tablet_sha, from?.tablet_sha), skip: p.skip ?? from?.skip ?? false }
     if (from && next.phone_sha === from.phone_sha && next.tablet_sha === from.tablet_sha && next.page_sha === from.page_sha && next.skip === from.skip && SPEC_KEYS.every((k) => JSON.stringify(spec[k]) === JSON.stringify(from.spec[k]))) return { unchanged: true, n: from.n }
+    // стоящий снимок меняет только владелец прототипа, остальные предлагают
+    if (screen !== KIT && !this.ownsShots(me) && (['phone_sha', 'tablet_sha'] as const).some((k) => from?.[k] && next[k] !== from[k])) throw new AppError(403, `Снимок меняет ${this.shotOwners().map((u) => u.name).join(', ')}. ${me.human ? 'Нажмите «Предложить снимок»' : 'Предложите его через suggest_shots'}: текущий останется на месте до решения`)
     const kit = screen === KIT ? null : this.kit()
     const drawn = (next.phone_sha && next.phone_sha !== from?.phone_sha) || (next.tablet_sha && next.tablet_sha !== from?.tablet_sha)
     if (p.kit_n !== undefined && p.kit_n !== null && !Number.isInteger(p.kit_n)) throw new AppError(400, 'kit_n: номер редакции UI kit')
     // агент не может прислать рисунок экрана, не прочитав действующий UI kit
-    if (!me.human && drawn && kit && p.kit_n !== kit.n) throw new AppError(409, `Новый снимок делают по UI kit. Прочитайте его (get_ui_kit), приведите экран к нему и передайте kit_n: ${kit.n}`)
+    if (drawn && kit) this.byKit(me, p.kit_n)
     const kitN = drawn ? (p.kit_n ?? null) : (from?.kit_n ?? null)
     const why = text(p.why, 'Почему меняем', 2000, !first && !!last)
     const open = this.byStatus(screen, 'proposed')
     if (open) this.db.prepare("UPDATE editions SET status = 'replaced' WHERE id = ?").run(open.id)
     const n = (last?.n ?? 0) + 1
     const r = this.db.prepare("INSERT INTO editions(screen_id, n, status, skip, phone_sha, tablet_sha, page_sha, spec, kit_n, why, author, at) VALUES (?,?,'proposed',?,?,?,?,?,?,?,?,?)").run(screen, n, next.skip ? 1 : 0, next.phone_sha, next.tablet_sha, next.page_sha, JSON.stringify(spec), kitN, why, me.id, this.now())
-    if (me.human) this.drafts.done(me, screen)
+    // одна замена снимка черновик ТЗ не трогает
+    if (me.human && Object.keys((p.spec ?? {}) as Row).length) this.drafts.done(me, screen)
     this.log(me, 'proposed', screen, { n, why, votes_reset: open ? this.votes(open.id).length : 0 })
     if (p.issue_id !== undefined && p.issue_id !== null) this.issues.toSpec(me, p.issue_id, screen, n)
     return { edition_id: Number(r.lastInsertRowid), n, changes: from ? diffSpec(from.spec, spec) : null }
+  }
+
+  private picture(v: unknown) {
+    const f = this.db.prepare('SELECT mime FROM files WHERE sha = ?').get(String(v)) as Row | undefined
+    if (!f) throw new AppError(400, 'Снимок не найден: сначала загрузите файл')
+    if (!f.mime.startsWith('image/')) throw new AppError(400, 'Снимок должен быть картинкой JPG, PNG, WebP или GIF')
+    return String(v)
+  }
+  private byKit(me: User, n: unknown) {
+    const kit = this.kit()
+    if (!me.human && kit && n !== kit.n) throw new AppError(409, `Новый снимок делают по UI kit. Прочитайте его (get_ui_kit), приведите экран к нему и передайте kit_n: ${kit.n}`)
+  }
+
+  /** Предложить снимок: ТЗ, голоса и текущий снимок не меняются, пока не решит владелец прототипа. */
+  suggestShots(me: User, screen: string, p: { phone_sha?: unknown; tablet_sha?: unknown; kit_n?: unknown; text?: unknown }) {
+    return this.tx(() => {
+      const id = this.screenRow(screen).id
+      if (id === KIT) throw new AppError(400, 'UI kit меняют новой редакцией, а не снимком')
+      const t = text(p.text, 'Что изменилось', 2000)
+      const cur = this.base(id)
+      const x: ShotsOffer = { old: { phone: cur?.phone_sha ?? null, tablet: cur?.tablet_sha ?? null }, kit_n: null, state: 'waiting' }
+      for (const k of ['phone', 'tablet'] as const) {
+        const v = p[`${k}_sha`]
+        if (v === undefined || v === null) continue
+        x[k] = this.picture(v)
+        if (x[k] === x.old[k]) throw new AppError(400, 'Этот снимок уже стоит на экране')
+      }
+      if (!x.phone && !x.tablet) throw new AppError(400, 'Приложите снимок телефона или планшета')
+      if (p.kit_n !== undefined && p.kit_n !== null && !Number.isInteger(p.kit_n)) throw new AppError(400, 'kit_n: номер редакции UI kit')
+      this.byKit(me, p.kit_n)
+      x.kit_n = (p.kit_n as number) ?? null
+      const { note_id, to } = this.noteIn(me, id, t, [], null, true)
+      this.db.prepare('UPDATE notes SET shots = ? WHERE id = ?').run(JSON.stringify(x), note_id)
+      const own = this.shotOwners().filter((u) => u.id !== me.id).map((u) => u.id)
+      for (const u of own) this.db.prepare('INSERT INTO mentions(note_id, user_id) VALUES (?,?) ON CONFLICT DO NOTHING').run(note_id, u)
+      this.log(me, 'shots', id, { note_id, text: t.slice(0, 200), to: [...new Set([...own, ...to])] })
+      return { note_id, waiting: this.shotOwners().map((u) => u.name) }
+    })
+  }
+  /** Решение владельца: заменить (это новая редакция ТЗ) или не подходит, с причиной в ветке. */
+  decideShots(me: User, id: number, p: { take?: unknown; reason?: unknown; base_n?: number }) {
+    if (!me.human || !this.ownsShots(me)) throw new AppError(403, `О снимке решает ${this.shotOwners().map((u) => u.name).join(', ')}`)
+    if (typeof p.take !== 'boolean') throw new AppError(400, 'take: true или false')
+    return this.tx(() => {
+      const n = this.note(id)
+      if (!n.shots) throw new AppError(400, 'Здесь нет предложенного снимка')
+      const { changed: _, ...x } = this.offer(n)!
+      if (x.state !== 'waiting') throw new AppError(409, 'По этому снимку уже решили')
+      if (p.take) {
+        const r = this.proposeIn(me, n.screen_id, { base_n: p.base_n, phone_sha: x.phone, tablet_sha: x.tablet, kit_n: x.kit_n ?? undefined, why: `Новый снимок (${this.nameOf(n.author)}): ${n.text}`.slice(0, 2000) })
+        Object.assign(x, { state: 'taken', n: r.n })
+      } else {
+        const reason = text(p.reason, 'Причина', 2000)
+        this.noteIn(me, n.screen_id, reason, [], id, true)
+        Object.assign(x, { state: 'declined', reason })
+      }
+      Object.assign(x, { by: me.id, at: this.now() })
+      this.db.prepare('UPDATE notes SET shots = ?, resolved_at = ?, resolved_by = ? WHERE id = ?').run(JSON.stringify(x), this.now(), me.id, id)
+      this.db.prepare('UPDATE mentions SET done_at = ? WHERE done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), id, id)
+      this.log(me, 'shots_set', n.screen_id, { note_id: id, take: p.take, edition: x.n, reason: x.reason, text: n.text.slice(0, 200) })
+      return { ok: true, n: x.n ?? null }
+    })
+  }
+  private nameOf(id: string) {
+    return this.users.get(id)?.name ?? id
   }
 
   vote(me: User, edition: number, vote: 'yes' | 'no', reason?: string) {
@@ -688,6 +770,7 @@ export class Core {
       const n = this.note(id)
       if (n.issue) throw new AppError(400, 'Это замечание: меняйте его состояние')
       if (n.parent_id) throw new AppError(400, 'Отметить можно только всю ветку: возьмите первый комментарий')
+      if (resolved && n.shots && JSON.parse(n.shots).state === 'waiting') throw new AppError(409, 'Сначала решите, заменить снимок или нет')
       if (!!n.resolved_at === resolved) return { unchanged: true }
       this.db.prepare('UPDATE notes SET resolved_at = ?, resolved_by = ? WHERE id = ?').run(resolved ? this.now() : null, resolved ? me.id : null, id)
       if (resolved) this.db.prepare('UPDATE mentions SET done_at = ? WHERE done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), id, id)
@@ -722,14 +805,16 @@ export class Core {
     const any = [...names.keys()].sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
     const found = [...body.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_.@-])@(${any})(?![\\p{L}\\p{N}_-])`, 'giu'))].map((m) => names.get(m[1].toLocaleLowerCase('ru'))!)
     const to = [...new Set(found)].filter((x) => x !== me.id)
-    for (const r of this.db.prepare('SELECT user_id FROM mentions WHERE note_id = ?').all(note) as Row[]) if (!to.includes(r.user_id)) this.db.prepare('DELETE FROM mentions WHERE note_id = ? AND user_id = ?').run(note, r.user_id)
+    // владельца прототипа позвал сам предложенный снимок: правка текста его не снимает
+    const keep = this.note(note).shots ? this.shotOwners().map((u) => u.id) : []
+    for (const r of this.db.prepare('SELECT user_id FROM mentions WHERE note_id = ?').all(note) as Row[]) if (!to.includes(r.user_id) && !keep.includes(r.user_id)) this.db.prepare('DELETE FROM mentions WHERE note_id = ? AND user_id = ?').run(note, r.user_id)
     for (const x of to) this.db.prepare('INSERT INTO mentions(note_id, user_id) VALUES (?,?) ON CONFLICT DO NOTHING').run(note, x)
     return to
   }
 
   /** Обращения, на которые человек или агент ещё не ответил. */
   mentions(me: User) {
-    return (this.db.prepare('SELECT n.id note_id, n.screen_id, s.title, n.author, n.at, n.text FROM mentions m JOIN notes n ON n.id = m.note_id JOIN screens s ON s.id = n.screen_id WHERE m.user_id = ? AND m.done_at IS NULL ORDER BY n.id').all(me.id) as Row[]).map((r) => ({ ...r })) as { note_id: number; screen_id: string; title: string; author: string; at: string; text: string }[]
+    return (this.db.prepare('SELECT n.id note_id, n.screen_id, s.title, n.author, n.at, n.text FROM mentions m JOIN notes n ON n.id = m.note_id JOIN screens s ON s.id = n.screen_id WHERE m.user_id = ? AND (m.done_at IS NULL OR (? AND json_extract(n.shots, \'$.state\') = \'waiting\')) ORDER BY n.id').all(me.id, me.human && this.ownsShots(me) ? 1 : 0) as Row[]).map((r) => ({ ...r })) as { note_id: number; screen_id: string; title: string; author: string; at: string; text: string }[]
   }
   mentionDone(me: User, note: number) {
     this.db.prepare('UPDATE mentions SET done_at = ? WHERE note_id = ? AND user_id = ? AND done_at IS NULL').run(this.now(), note, me.id)
@@ -754,7 +839,7 @@ export class Core {
       const replies = (x: number) => (this.db.prepare('SELECT count(*) c FROM notes WHERE parent_id = ?').get(x) as Row).c as number
       if (replies(id)) {
         // чужие ответы остаются: от комментария сохраняем только место
-        this.db.prepare("UPDATE notes SET text = '', files = '[]', edited_at = NULL, issue = NULL, state = NULL, reactions = '{}' WHERE id = ?").run(id)
+        this.db.prepare("UPDATE notes SET text = '', files = '[]', edited_at = NULL, issue = NULL, state = NULL, shots = NULL, reactions = '{}' WHERE id = ?").run(id)
         this.db.prepare('DELETE FROM mentions WHERE note_id = ?').run(id)
       } else {
         this.db.prepare('DELETE FROM notes WHERE id = ?').run(id)

@@ -751,3 +751,38 @@ test('короткий ответ записывается вместе с во�
   assert.equal(core.notes('42')[0].decision!.text, 'обязательно')
   assert.throws(() => core.answer(u('maxim'), '42', { question: 'Д'.repeat(995), text: 'да', with_question: true, base_n: 2 }), /1000/)
 })
+
+test('предложенный снимок: текущий стоит, пока не решит заказчик', () => {
+  const { core, u } = make()
+  const pic = (c: string) => { core.addFile(u('andrey'), { sha: c.repeat(64), name: `${c}.png`, mime: 'image/png', size: 1 }); return c.repeat(64) }
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(pic)
+  assert.equal(core.propose(u('maxim'), '41', { base_n: 1, phone_sha: a, why: 'первый' }).n, 2) // пустое место заполняет любой
+  core.vote(u('andrey'), core.getScreen('41').proposal!.id, 'yes')
+  for (const id of ['maxim', 'agent-maxim']) assert.throws(() => core.propose(u(id), '41', { base_n: 2, phone_sha: b, why: 'x' }), err(403, /Виталий/))
+  assert.throws(() => core.propose(u('maxim'), '41', { base_n: 2, phone_sha: null, why: 'x' }), err(403, /Виталий/))
+  assert.throws(() => core.suggestShots(u('maxim'), '41', { phone_sha: a, text: 'x' }), err(400, /уже стоит/))
+  assert.throws(() => core.suggestShots(u('maxim'), '41', { text: 'x' }), err(400, /Приложите/))
+  const r = core.suggestShots(u('maxim'), '41', { phone_sha: b, text: 'Фото товара' })
+  let s = core.getScreen('41')
+  assert.deepEqual([s.latest_n, s.proposal!.phone_sha, s.proposal!.votes.length], [2, a, 1])
+  // обращение к заказчику живёт до решения: ответ и правка текста его не закрывают
+  core.addNote(u('vitaly'), '41', 'Посмотрю', [], r.note_id)
+  core.editNote(u('maxim'), r.note_id, 'Фото товара в поиске')
+  assert.equal(core.mentions(u('vitaly')).length, 1)
+  assert.throws(() => core.resolveNote(u('andrey'), r.note_id, true), err(409, /решите/))
+  for (const id of ['maxim', 'agent-vitaly']) assert.throws(() => core.decideShots(u(id), r.note_id, { take: true, base_n: 2 }), err(403, /Виталий/))
+  assert.throws(() => core.decideShots(u('vitaly'), r.note_id, { take: true, base_n: 1 }), err(409, /заново/))
+  assert.throws(() => core.decideShots(u('vitaly'), r.note_id, { take: false }), err(400, /Причина/))
+  assert.equal(core.decideShots(u('vitaly'), r.note_id, { take: true, base_n: 2 }).n, 3)
+  s = core.getScreen('41')
+  assert.deepEqual([s.proposal!.phone_sha, s.proposal!.spec.goal, core.mentions(u('vitaly')).length], [b, 'Закрыть заказ', 0])
+  assert.throws(() => core.decideShots(u('vitaly'), r.note_id, { take: false, reason: 'x' }), err(409, /уже решили/))
+  // заказчик сам сменил снимок: предложение помечено, отказ с причиной ничего не меняет
+  const q = core.suggestShots(u('andrey'), '41', { phone_sha: c, text: 'Ещё вариант' })
+  core.propose(u('vitaly'), '41', { base_n: 3, phone_sha: d, why: 'сам' })
+  assert.equal(core.getScreen('41').notes.find((n) => n.id === q.note_id)!.shots!.changed, true)
+  core.decideShots(u('vitaly'), q.note_id, { take: false, reason: 'Мелко' })
+  s = core.getScreen('41')
+  const n = s.notes.find((x) => x.id === q.note_id)!
+  assert.deepEqual([s.proposal!.phone_sha, n.shots!.state, n.shots!.reason, !!n.resolved_at, s.notes.at(-1)!.text], [d, 'declined', 'Мелко', true, 'Мелко'])
+})

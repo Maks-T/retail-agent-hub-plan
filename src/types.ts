@@ -1,4 +1,4 @@
-export type User = { id: string; name: string; role: string; human: boolean; canVote: boolean; canDev: boolean; guest?: boolean }
+export type User = { id: string; name: string; role: string; human: boolean; canVote: boolean; canDev: boolean; guest?: boolean; ownsShots?: boolean }
 /** Участник обсуждений: человек без права голоса или его агент (guest). Читает и пишет комментарии, но ничего не решает, и его ответа никто не ждёт. */
 export const isGuest = (u: User) => !!u.guest || (u.human && !u.canVote)
 
@@ -37,7 +37,9 @@ export type Edition = {
 
 export type Vote = { edition_id: number; user_id: string; vote: 'yes' | 'no'; reason: string | null; at: string }
 export type FileRef = { sha: string; name: string; mime: string; size: number }
-export type Note = { id: number; spot: Spot | null; screen_id: string; text: string; author: string; at: string; edited_at: string | null; files: FileRef[]; parent_id: number | null; resolved_at: string | null; resolved_by: string | null; issue: string | null; state: string | null; urgent: number | null; doer: string | null; ed_n: number | null; reactions: Record<string, string>; ref: SpecRef | null; decision: Decision | null }
+export type Note = { id: number; spot: Spot | null; screen_id: string; text: string; author: string; at: string; edited_at: string | null; files: FileRef[]; parent_id: number | null; resolved_at: string | null; resolved_by: string | null; issue: string | null; state: string | null; urgent: number | null; doer: string | null; ed_n: number | null; reactions: Record<string, string>; ref: SpecRef | null; decision: Decision | null; shots: ShotsOffer | null }
+/** Предложенный снимок: текущий остаётся на месте, пока не решит владелец прототипа. phone и tablet: только те стороны, что меняют; old: что стояло тогда. */
+export type ShotsOffer = { phone?: string; tablet?: string; old: { phone: string | null; tablet: string | null }; kit_n: number | null; state: 'waiting' | 'taken' | 'declined'; by?: string; at?: string; n?: number; reason?: string; changed?: boolean }
 /** Пункт ТЗ, о котором идёт ветка: текст запоминаем таким, каким его видели. */
 /** Место на снимке: доли от ширины и высоты, r отношение сторон. Сама картинка не копируется. */
 export type Spot = { side: 'phone' | 'tablet'; sha: string; x: number; y: number; w: number; h: number; r: number }

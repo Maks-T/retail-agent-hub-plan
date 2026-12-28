@@ -68,6 +68,7 @@ const TEXT: Record<string, (d: any) => string> = {
   note: (d) => d.text || 'приложены файлы', note_edit: () => 'комментарий исправлен', note_deleted: () => 'комментарий удалён', talk_deleted: () => 'обсуждения экрана очищены',
   note_resolved: (d) => `обсуждение закрыто: ${d.text || 'комментарий'}`, note_reopened: (d) => `обсуждение снова открыто: ${d.text || 'комментарий'}`,
   react: (d) => (d.reaction ? `${{ yes: 'согласен', no: 'не согласен', seen: 'принято к сведению' }[d.reaction as string]}: «${d.text}»` : 'реакция убрана'),
+  shots: (d) => `предложен новый снимок: ${d.text}`, shots_set: (d) => (d.take ? `снимок заменён: ${d.text}` : `снимок не подошёл: ${d.reason}`),
   poll: (d) => `опрос: ${d.question}`, poll_vote: (d) => `ответ на опрос «${d.question}»`, poll_closed: (d) => `опрос закрыт: ${d.question}`, poll_edit: (d) => `опрос исправлен: ${d.question}`, poll_deleted: () => 'опрос удалён',
   issue: (d) => `${d.urgent ? 'срочное замечание' : 'замечание'}: ${d.text}`, issue_set: (d) => `замечание «${d.text}»: ${[...d.changes, d.comment].filter(Boolean).join(', ')}`, issue_moved: () => 'замечание перенесено',
   dev: (d) => `разработка: ${DEV_LABELS[d.to as keyof typeof DEV_LABELS]?.toLowerCase()}`,
@@ -158,11 +159,11 @@ export class Push {
     const out: string[] = []
     const k = e.kind
     if (d.to?.includes?.(u.id)) out.push('mention')
-    if (d.note_id && !k.endsWith('_deleted') && /^(note|react|issue)/.test(k) && k !== 'note_edit') {
+    if (d.note_id && !k.endsWith('_deleted') && /^(note|react|issue|shots)/.test(k) && k !== 'note_edit') {
       const n = this.db.prepare('SELECT author, parent_id FROM notes WHERE id = ?').get(d.note_id) as Row | undefined
       const mine = (x: string) => x === u.id || x === `agent-${u.id}`
       const root = n?.parent_id ?? d.note_id
-      if (k === 'react' ? n && mine(n.author) : (k !== 'note' || n?.parent_id) && k !== 'issue' && (this.db.prepare('SELECT author FROM notes WHERE (id = ? OR parent_id = ?) AND id <> ?').all(root, root, k === 'note' ? d.note_id : 0) as Row[]).some((r) => mine(r.author))) out.push('reply')
+      if (k === 'react' ? n && mine(n.author) : (k !== 'note' || n?.parent_id) && k !== 'issue' && k !== 'shots' && (this.db.prepare('SELECT author FROM notes WHERE (id = ? OR parent_id = ?) AND id <> ?').all(root, root, k === 'note' ? d.note_id : 0) as Row[]).some((r) => mine(r.author))) out.push('reply')
     }
     if (k === 'proposed') out.push('spec', 'approve')
     else if (k === 'vote' || k === 'vote_back') out.push('vote')
@@ -170,7 +171,7 @@ export class Push {
     else if (/^(screen|screen_deleted|meta)$/.test(k)) out.push('screens')
     else if (k.startsWith('issue')) out.push('issue')
     else if (k === 'poll') out.push('poll', 'talk')
-    else if (/^(note|react|poll|talk)/.test(k)) out.push('talk')
+    else if (/^(note|react|poll|talk|shots)/.test(k)) out.push('talk')
     else if (k === 'dev') out.push('dev')
     else if (/^(plan|table|prototype)$/.test(k)) out.push('plan')
     return out
