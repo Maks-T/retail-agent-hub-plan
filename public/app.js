@@ -530,14 +530,14 @@ function talkBtn(s, field, text) {
   const open = list.filter((n) => !n.resolved_at)
   const count = open.reduce((a, n) => a + 1 + s.notes.filter((x) => x.parent_id === n.id).length, 0)
   const label = count ? `Обсуждение пункта: ${plural(count, 'сообщение', 'сообщения', 'сообщений')}` : 'Обсудить пункт'
-  return h('button', { type: 'button', cls: `itemtalk ${count ? 'has' : ''}`, 'aria-label': `${label}: ${text.slice(0, 80)}`, 'data-tip': label, onclick: () => {
+  return h('button', { type: 'button', cls: `itemtalk ${count ? 'has' : ''} ${field === 'ask' ? 'askbtn' : ''}`, 'aria-label': `${label}: ${text.slice(0, 80)}`, 'data-tip': field === 'ask' ? null : label, onclick: () => {
     if (open.length) return jump(`note-${open[0].id}`)
     S.drafts[`note:${s.id}:ref`] = { field, text: flat(text) }
     delete S.drafts[`note:${s.id}:spot`]
     view.render()
     const el = document.querySelector(`[data-draft="note:${s.id}"]`)
     el?.scrollIntoView({ block: 'center' }); el?.focus({ preventScroll: true })
-  } }, ic('talk'), count > 0 && String(count))
+  } }, ic('talk'), field === 'ask' ? (count ? `Обсуждение: ${count}` : 'Ответить') : count > 0 && String(count))
 }
 /** Цитата пункта над веткой. Щелчок показывает пункт в ТЗ. */
 function quote(s, ref, extra) {
@@ -578,7 +578,7 @@ function specView(spec, before, fields = FIELDS, s = null, ed = null) {
     const mark = (x) => [was && !was.includes(x) ? h('span', { cls: 'add' }, swatch(x)) : swatch(x), s && talkBtn(s, k, x), s && ed && by(s, ed, k, x)]
     const items = [...now.map(mark), ...gone.map((x) => h('span', { cls: 'del' }, x))]
     const body = Array.isArray(spec[k]) ? h('ul', null, items.map((x, i) => h('li', { 'data-item': now[i] && `${k}:${flat(now[i])}` }, x))) : items.map((x, i) => h('p', { 'data-item': now[i] && `${k}:${flat(now[i])}` }, x))
-    out.push(k === 'ask' && now.length ? h('div', { cls: 'questions', id: s && `at-spec-${k}` }, h('h3', null, ic('help'), 'Решить до согласования', s && shareBtn(s, `spec-${k}`, 'Решить')), body) : h('div', { id: s && `at-spec-${k}` }, h('h3', null, ic(SPEC[k] ?? 'file'), label, s && shareBtn(s, `spec-${k}`, label)), body))
+    out.push(k === 'ask' && now.length ? h('div', { cls: 'questions', id: s && `at-spec-${k}` }, h('h3', null, ic('help'), 'Решить до согласования', s && shareBtn(s, `spec-${k}`, 'Решить')), body, s && S.me.canVote && h('p', { cls: 'small askhow' }, 'Нажмите «Ответить» и напишите своё мнение. Когда договорились, нажмите в обсуждении «Записать ответ»: вопрос уйдёт, а ответ попадёт в ТЗ.')) : h('div', { id: s && `at-spec-${k}` }, h('h3', null, ic(SPEC[k] ?? 'file'), label, s && shareBtn(s, `spec-${k}`, label)), body))
   }
   return h('div', { cls: 'spec' }, out.length ? out : h('p', { cls: 'mute' }, 'ТЗ ещё не написано'))
 }
@@ -676,6 +676,15 @@ function objectDialog(s, p) {
   }) }, h('h2', null, 'С чем не согласны?'), chips, hint, box, h('div', { cls: 'row dlgend' }, send, h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена'))))
   document.body.append(d); openDialog(d)
 }
+/** Показывает вопросы, которые мешают согласовать, и подсвечивает их. */
+function showAsk() {
+  const el = document.getElementById('at-spec-ask')
+  if (!el) return
+  el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash')
+  setTimeout(() => el.classList.remove('flash'), 3500)
+  el.querySelector('.itemtalk')?.focus({ preventScroll: true })
+}
 function voteBox(s, p) {
   const mine = p.votes.find((v) => v.user_id === S.me.id)
   const send = (vote, reason) => api('POST', `/editions/${p.id}/vote`, { vote, reason }).then((r) => toast(r.accepted ? 'Согласовали все: ТЗ действует' : vote === 'yes' ? 'Ваше согласие записано' : 'Возражение записано'))
@@ -684,8 +693,11 @@ function voteBox(s, p) {
     return h('div', null, avatar(u.id, v ? (v.vote === 'yes' ? 'ok' : 'bad') : ''), h('span', null, h('b', null, u.name), v ? `: ${v.vote === 'yes' ? 'согласие' : 'против'}, ${when(v.at)}` : ': ответа ещё нет', v?.reason && h('p', { cls: 'why' }, v.reason)))
   })),
   S.me.canVote && h('div', { cls: 'votebar' },
-    p.blocked && h('p', { cls: 'small mute' }, p.spec.ask.length ? 'Согласовать нельзя, пока в ТЗ есть вопросы. Обсудите вопрос значком рядом с ним и запишите ответ.' : 'ТЗ пустое, согласовать пока нечего. Заполните его сами или попросите агента.'),
-    mine?.vote !== 'yes' && h('button', { cls: 'btn pri', disabled: p.blocked, onclick: act(async () => { await send('yes'); await refresh() }) }, ic('check'), 'Прочитал и согласен'),
+    // вместо серой кнопки, на которую жмут без толку: что мешает и переход туда
+    p.blocked && (p.spec.ask.length
+      ? h('button', { type: 'button', cls: 'btn todo', onclick: showAsk }, ic('help'), h('span', null, h('b', null, `Сначала ответьте на ${plural(p.spec.ask.length, 'вопрос', 'вопроса', 'вопросов')}`), h('small', null, 'Потом ТЗ можно согласовать. Показать вопросы')), ic('up'))
+      : h('a', { cls: 'btn todo', href: `${url(s.id)}/edit` }, ic('edit'), h('span', null, h('b', null, 'Сначала заполните ТЗ'), h('small', null, 'Сейчас оно пустое, согласовать нечего')), ic('right'))),
+    !p.blocked && mine?.vote !== 'yes' && h('button', { cls: 'btn pri', onclick: act(async () => { await send('yes'); await refresh() }) }, ic('check'), 'Прочитал и согласен'),
     mine?.vote !== 'no' && h('button', { cls: 'btn danger', onclick: () => objectDialog(s, p) }, ic('x'), 'Не согласен'),
     mine && h('button', { cls: 'btn', onclick: act(async () => { await api('DELETE', `/editions/${p.id}/vote`); toast('Голос отозван'); await refresh() }) }, ic('undo'), 'Отозвать голос'),
     h('a', { cls: 'btn', href: `${url(s.id)}/edit` }, ic('edit'), s.id === KIT ? 'Изменить UI kit' : 'Изменить ТЗ'),
