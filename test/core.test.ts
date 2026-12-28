@@ -725,3 +725,19 @@ test('место на снимке: храним координаты, чужо�
   assert.throws(() => core.addNote(u('vitaly'), '41', 'x', [], null, undefined, { ...spot, w: 'много' }), /spot/)
   assert.throws(() => core.addNote(u('andrey'), '41', 'x', [], note_id, undefined, spot), /новой темы/)
 })
+
+test('ответ на вопрос сразу решением: вопрос уходит, ответ в ТЗ, начатая ветка закрывается', () => {
+  const { core, u } = make()
+  core.createScreen(u('andrey'), { id: '42', title: 'Х', group: 'Г', spec: { goal: 'Ц', ask: ['Какая скидка?', 'Кто видит?'] } })
+  assert.throws(() => core.answer(u('agent-maxim'), '42', { question: 'Какая скидка?', text: 'x', base_n: 1 }), /люди/)
+  assert.throws(() => core.answer(u('vitaly'), '42', { question: 'Нет такого', text: 'x', base_n: 1 }), /нет/)
+  const a = core.answer(u('vitaly'), '42', { question: 'Какая скидка?', text: 'Скидка до 10%', base_n: 1 })
+  assert.deepEqual([a.n, a.left], [2, 1])
+  const { note_id } = core.addNote(u('maxim'), '42', 'Думаю, все', [], null, { field: 'ask', text: 'Кто видит?' })
+  assert.throws(() => core.answer(u('vitaly'), '42', { question: 'Кто видит?', text: 'Все', field: 'access', base_n: 1 }), /изменили/)
+  const b = core.answer(u('vitaly'), '42', { question: 'Кто видит?', text: 'Все сотрудники', field: 'access', base_n: 2 })
+  assert.deepEqual([b.note_id, b.left], [note_id, 0])
+  const p = core.getScreen('42').proposal!
+  assert.deepEqual([p.spec.ask, p.spec.rules, p.spec.access, p.blocked], [[], ['Скидка до 10%'], 'Все сотрудники', false])
+  assert.equal(core.notes('42').filter((n) => n.decision && n.resolved_at).length, 2)
+})

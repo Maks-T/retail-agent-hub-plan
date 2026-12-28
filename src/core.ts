@@ -229,30 +229,47 @@ export class Core {
    */
   decide(me: User, id: number, p: { text?: unknown; field?: unknown; base_n?: number }) {
     this.mustVote(me)
+    return this.tx(() => this.decideIn(me, id, p))
+  }
+  /** Ответ на вопрос из «Решить» сразу решением: ветка о вопросе берётся открытая, а если её нет, создаётся. */
+  answer(me: User, screen: string, p: { question?: unknown; text?: unknown; field?: unknown; base_n?: number }) {
+    this.mustVote(me)
     return this.tx(() => {
-      const n = this.note(id)
-      if (!n.ref) throw new AppError(400, 'Ветка не связана с пунктом ТЗ')
-      const ref = JSON.parse(n.ref) as SpecRef
-      const from = this.base(n.screen_id)
-      const i = this.specItem(from, ref)
-      if (!from || i < 0) throw new AppError(409, 'Этого пункта в ТЗ уже нет: его успели изменить')
-      const t = text(p.text, 'Решение', LISTS.has(ref.field) || ref.field === 'ask' ? 1000 : 4000)
-      const to = (ref.field === 'ask' ? (p.field ?? 'rules') : ref.field) as keyof Spec
-      if (ref.field === 'ask' && !['screen', 'rules', 'access', 'accept'].includes(to)) throw new AppError(400, 'field: screen, rules, access или accept')
-      const spec: Partial<Spec> = {}
-      if (ref.field === 'ask') {
-        spec.ask = from.spec.ask.filter((_, k) => k !== i)
-        if (to === 'access') spec.access = [from.spec.access, t].filter(Boolean).join('\n')
-        else (spec as Row)[to] = [...(from.spec[to] as string[]), t]
-      } else if (LISTS.has(to)) (spec as Row)[to] = (from.spec[to] as string[]).map((x, k) => (k === i ? t : x))
-      else (spec as Row)[to] = t
-      const r = this.proposeIn(me, n.screen_id, { base_n: p.base_n, spec, why: `Решение по обсуждению «${ref.text.slice(0, 200)}»` })
-      if ('unchanged' in r) throw new AppError(400, 'Текст пункта не изменился')
-      const d: Decision = { text: t, field: to, n: r.n, by: me.id, at: this.now() }
-      this.db.prepare('UPDATE notes SET decision = ?, resolved_at = ?, resolved_by = ? WHERE id = ?').run(JSON.stringify(d), this.now(), me.id, id)
-      this.db.prepare('UPDATE mentions SET done_at = ? WHERE done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), id, id)
-      return { ok: true, n: r.n }
+      const id = this.screenRow(screen).id
+      const ref = this.refTo(id, { field: 'ask', text: p.question })
+      const t = text(p.text, 'Ответ', 1000)
+      const open = (this.db.prepare('SELECT id, ref FROM notes WHERE screen_id = ? AND parent_id IS NULL AND ref IS NOT NULL AND resolved_at IS NULL ORDER BY id').all(id) as Row[]).find((n) => { const r = JSON.parse(n.ref) as SpecRef; return r.field === 'ask' && r.text === ref.text })
+      let note = open?.id as number | undefined
+      if (!note) {
+        note = this.noteIn(me, id, t, [], null, true).note_id
+        this.db.prepare('UPDATE notes SET ref = ? WHERE id = ?').run(JSON.stringify(ref), note)
+      }
+      return { ...this.decideIn(me, note, { ...p, text: t }), note_id: note, left: this.base(id)!.spec.ask.length }
     })
+  }
+  private decideIn(me: User, id: number, p: { text?: unknown; field?: unknown; base_n?: number }) {
+    const n = this.note(id)
+    if (!n.ref) throw new AppError(400, 'Ветка не связана с пунктом ТЗ')
+    const ref = JSON.parse(n.ref) as SpecRef
+    const from = this.base(n.screen_id)
+    const i = this.specItem(from, ref)
+    if (!from || i < 0) throw new AppError(409, 'Этого пункта в ТЗ уже нет: его успели изменить')
+    const t = text(p.text, 'Решение', LISTS.has(ref.field) || ref.field === 'ask' ? 1000 : 4000)
+    const to = (ref.field === 'ask' ? (p.field ?? 'rules') : ref.field) as keyof Spec
+    if (ref.field === 'ask' && !['screen', 'rules', 'access', 'accept'].includes(to)) throw new AppError(400, 'field: screen, rules, access или accept')
+    const spec: Partial<Spec> = {}
+    if (ref.field === 'ask') {
+      spec.ask = from.spec.ask.filter((_, k) => k !== i)
+      if (to === 'access') spec.access = [from.spec.access, t].filter(Boolean).join('\n')
+      else (spec as Row)[to] = [...(from.spec[to] as string[]), t]
+    } else if (LISTS.has(to)) (spec as Row)[to] = (from.spec[to] as string[]).map((x, k) => (k === i ? t : x))
+    else (spec as Row)[to] = t
+    const r = this.proposeIn(me, n.screen_id, { base_n: p.base_n, spec, why: `Решение по обсуждению «${ref.text.slice(0, 200)}»` })
+    if ('unchanged' in r) throw new AppError(400, 'Текст пункта не изменился')
+    const d: Decision = { text: t, field: to, n: r.n, by: me.id, at: this.now() }
+    this.db.prepare('UPDATE notes SET decision = ?, resolved_at = ?, resolved_by = ? WHERE id = ?').run(JSON.stringify(d), this.now(), me.id, id)
+    this.db.prepare('UPDATE mentions SET done_at = ? WHERE done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), id, id)
+    return { ok: true, n: r.n }
   }
 
   /** Все темы по всем экранам: ветки и опросы, новые ответы сверху. */

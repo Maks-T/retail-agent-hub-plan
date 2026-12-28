@@ -529,6 +529,8 @@ function talkBtn(s, field, text) {
   const list = aboutItem(s, field, text)
   const open = list.filter((n) => !n.resolved_at)
   const count = open.reduce((a, n) => a + 1 + s.notes.filter((x) => x.parent_id === n.id).length, 0)
+  // вопрос: ответ в отдельном окне, рядом счётчик уже начатого обсуждения
+  if (field === 'ask' && S.me.canVote) return [h('button', { type: 'button', cls: 'itemtalk askbtn', 'aria-label': `Ответить на вопрос: ${text.slice(0, 80)}`, onclick: () => answerDialog(s, text, open[0]) }, ic('edit'), 'Ответить'), count > 0 && h('button', { type: 'button', cls: 'itemtalk askbtn has', onclick: () => jump(`note-${open[0].id}`) }, ic('talk'), `Обсуждение: ${count}`)]
   const label = count ? `Обсуждение пункта: ${plural(count, 'сообщение', 'сообщения', 'сообщений')}` : 'Обсудить пункт'
   return h('button', { type: 'button', cls: `itemtalk ${count ? 'has' : ''} ${field === 'ask' ? 'askbtn' : ''}`, 'aria-label': `${label}: ${text.slice(0, 80)}`, 'data-tip': field === 'ask' ? null : label, onclick: () => {
     if (open.length) return jump(`note-${open[0].id}`)
@@ -547,6 +549,32 @@ function quote(s, ref, extra) {
 }
 const DECIDED = { waiting: ['Ждёт согласия всех', 'new'], accepted: ['Действует', 'ok'], rejected: ['Не принято', 'no'] }
 const decidedTag = (d) => h('span', { cls: `tag ${DECIDED[d.state][1]}` }, DECIDED[d.state][0])
+/** Ответ на вопрос из «Решить»: сразу решением или комментарием, если ещё не договорились. */
+function answerDialog(s, question, thread) {
+  const key = `answer:${s.id}:${flat(question)}`
+  const area = draft(key, h('textarea', { required: true, rows: 4, maxLength: 1000, placeholder: 'Напишите так, чтобы было понятно без вопроса' }))
+  const to = h('select', null, ['rules', 'screen', 'access', 'accept'].map((k) => h('option', { value: k }, fieldsOf(s.id)[k])))
+  const done = async (text) => { delete S.drafts[key]; d.close(); toast(text); await refresh() }
+  const talk = act(async () => {
+    if (!area.reportValidity()) return
+    await api('POST', `/screens/${encodeURIComponent(s.id)}/notes`, thread ? { text: area.value, reply_to: thread.id } : { text: area.value, about: { field: 'ask', text: flat(question) } })
+    await done('Ответ в обсуждении. Вопрос останется, пока не запишете решение')
+  })
+  const votes = s.proposal?.votes.length
+  const d = h('dialog', { onclose: () => d.remove() }, h('form', { onsubmit: act(async () => {
+    const r = await api('POST', `/screens/${encodeURIComponent(s.id)}/answer`, { question, text: area.value, field: to.value, base_n: s.latest_n })
+    S.tab[s.id] = 'new'
+    await done(r.left ? `Решение записано. Осталось: ${plural(r.left, 'вопрос', 'вопроса', 'вопросов')}` : 'Решение записано. Вопросов больше нет, ТЗ можно согласовать')
+  }) }, h('h2', null, 'Ответ на вопрос'), h('div', { cls: 'quote q' }, h('div', null, h('span', null, question))),
+    h('label', { cls: 'f' }, h('span', null, 'Ваш ответ'), area),
+    h('label', { cls: 'f' }, h('span', null, 'Куда записать решение'), to),
+    h('div', { cls: 'pick2' },
+      h('button', { cls: 'btn pri', type: 'submit' }, ic('check'), h('span', null, h('b', null, 'Это решение'), h('small', null, 'Записать в ТЗ, вопрос уйдёт'))),
+      h('button', { cls: 'btn', type: 'button', onclick: talk }, ic('talk'), h('span', null, h('b', null, 'Сначала обсудить'), h('small', null, 'Отправить комментарием, вопрос останется')))),
+    h('p', { cls: 'mute small' }, `Решение начнёт действовать, когда ТЗ согласуют все.${votes ? ` Прежние голоса сбросятся: ${votes}.` : ''}`),
+    h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn ghost', type: 'button', onclick: () => d.close() }, 'Отмена'))))
+  document.body.append(d); openDialog(d); area.focus()
+}
 function decideDialog(s, n) {
   const ask = n.ref.field === 'ask'
   const area = h('textarea', { required: true, rows: 3, maxLength: ['goal', 'access'].includes(n.ref.field) ? 4000 : 1000, placeholder: ask ? 'Готовым правилом, чтобы было понятно без вопроса' : '' })
@@ -578,7 +606,7 @@ function specView(spec, before, fields = FIELDS, s = null, ed = null) {
     const mark = (x) => [was && !was.includes(x) ? h('span', { cls: 'add' }, swatch(x)) : swatch(x), s && talkBtn(s, k, x), s && ed && by(s, ed, k, x)]
     const items = [...now.map(mark), ...gone.map((x) => h('span', { cls: 'del' }, x))]
     const body = Array.isArray(spec[k]) ? h('ul', null, items.map((x, i) => h('li', { 'data-item': now[i] && `${k}:${flat(now[i])}` }, x))) : items.map((x, i) => h('p', { 'data-item': now[i] && `${k}:${flat(now[i])}` }, x))
-    out.push(k === 'ask' && now.length ? h('div', { cls: 'questions', id: s && `at-spec-${k}` }, h('h3', null, ic('help'), 'Решить до согласования', s && shareBtn(s, `spec-${k}`, 'Решить')), body, s && S.me.canVote && h('p', { cls: 'small askhow' }, 'Нажмите «Ответить» и напишите своё мнение. Когда договорились, нажмите в обсуждении «Записать ответ»: вопрос уйдёт, а ответ попадёт в ТЗ.')) : h('div', { id: s && `at-spec-${k}` }, h('h3', null, ic(SPEC[k] ?? 'file'), label, s && shareBtn(s, `spec-${k}`, label)), body))
+    out.push(k === 'ask' && now.length ? h('div', { cls: 'questions', id: s && `at-spec-${k}` }, h('h3', null, ic('help'), 'Решить до согласования', s && shareBtn(s, `spec-${k}`, 'Решить')), body, s && S.me.canVote && h('p', { cls: 'small askhow' }, 'Ответ можно сразу записать в ТЗ как решение или сначала обсудить.')) : h('div', { id: s && `at-spec-${k}` }, h('h3', null, ic(SPEC[k] ?? 'file'), label, s && shareBtn(s, `spec-${k}`, label)), body))
   }
   return h('div', { cls: 'spec' }, out.length ? out : h('p', { cls: 'mute' }, 'ТЗ ещё не написано'))
 }
