@@ -29,6 +29,9 @@ export function openDb(path: string): Db {
       at TEXT NOT NULL, edited_at TEXT, files TEXT NOT NULL DEFAULT '[]'
     );
     CREATE INDEX IF NOT EXISTS notes_screen ON notes(screen_id);
+    CREATE TABLE IF NOT EXISTS mentions (
+      note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE, user_id TEXT NOT NULL, done_at TEXT, PRIMARY KEY (note_id, user_id)
+    );
     CREATE TABLE IF NOT EXISTS polls (
       id INTEGER PRIMARY KEY, screen_id TEXT NOT NULL REFERENCES screens(id), question TEXT NOT NULL, options TEXT NOT NULL, multi INTEGER NOT NULL,
       author TEXT NOT NULL, at TEXT NOT NULL, closed_at TEXT, closed_by TEXT

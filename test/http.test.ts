@@ -167,6 +167,24 @@ test('таблица по сети: создать, скачать', async () =>
   assert.equal((await call(null, 'GET', '/api/tables')).status, 401)
 })
 
+test('GitHub: удалённое исчезает из файлов, обращения видны агенту', async () => {
+  const file = (dir: string) => execFileSync('git', ['--git-dir', bare, 'ls-tree', '--name-only', 'main', dir + '/']).toString()
+  app.core.createScreen(app.core.users.get('maxim')!, { id: '77', title: 'Для удаления', group: 'Проверка' })
+  const { note_id } = app.core.addNote(app.core.users.get('maxim')!, '77', '@Агент Виталия лишнее-слово')
+  const { poll_id } = app.core.createPoll(app.core.users.get('maxim')!, '77', { question: 'лишний-опрос', options: ['1', '2'] })
+  app.hub.write()
+  await app.hub.sync()
+  assert.match(file('threads') + file('polls'), /threads\/077[^]*polls\/077/)
+  assert.equal(app.core.mentions(app.core.users.get('agent-vitaly')!).length, 1)
+  app.core.deleteNote(app.core.users.get('maxim')!, note_id)
+  app.core.deletePoll(app.core.users.get('maxim')!, poll_id)
+  app.hub.write()
+  await app.hub.sync()
+  assert.equal(app.hub.state.ok, true, app.hub.state.error ?? '')
+  assert.doesNotMatch(file('threads') + file('polls'), /077/)
+  assert.throws(() => execFileSync('git', ['--git-dir', bare, 'grep', '-l', 'лишн', 'main'], { stdio: 'pipe' }))
+})
+
 test('GitHub: данные дошли, база восстановилась точь-в-точь', async () => {
   app.hub.write()
   await app.hub.sync()

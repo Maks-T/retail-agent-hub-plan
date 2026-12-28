@@ -34,6 +34,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   core.onEvent = (e) => {
     // правка плана меняет приоритеты сразу у многих экранов
     if (e.kind === 'plan') hub.markAll()
+    // текст удалённого уходит и из прошлых месяцев журнала
+    if (e.kind.endsWith('_deleted')) hub.markAll()
     hub.touch(e.screen_id, e.at, e.kind === 'accepted' || e.kind === 'plan')
     say({ type: 'event', event: e })
   }
@@ -221,6 +223,12 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       const b = await body(req)
       return json(res, 200, m[2] === 'vote' ? core.vote(me, Number(m[1]), b.vote, b.reason) : core.reject(me, Number(m[1]), b.reason))
     }
+    if (key === 'GET /mentions') return json(res, 200, core.mentions(me).map((x) => (via === 'token' ? { ...x, link: linkTo(x.screen_id, `note-${x.note_id}`) } : x)))
+    m = p.match(/^\/notes\/(\d+)\/done$/)
+    if (m && req.method === 'POST') return json(res, 200, core.mentionDone(me, Number(m[1])))
+    m = p.match(/^\/(notes|polls)\/(\d+)$/)
+    if (m && req.method === 'DELETE') return json(res, 200, m[1] === 'notes' ? core.deleteNote(me, Number(m[2])) : core.deletePoll(me, Number(m[2])))
+    if (m && m[1] === 'polls' && req.method === 'PATCH') return json(res, 200, core.editPoll(me, Number(m[2]), await body(req)))
     m = p.match(/^\/polls\/(\d+)\/(vote|close)$/)
     if (m && req.method === 'POST') {
       const b = await body(req)

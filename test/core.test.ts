@@ -266,3 +266,56 @@ test('ошибка откатывает всё и не попадает в жу�
   assert.deepEqual(seen, [])
   assert.throws(() => core.createScreen(u('andrey'), { id: '41', title: 'Дубль', group: 'X' }), err(409, /уже есть/))
 })
+
+test('упоминания: кого позвали, ответ закрывает, правка меняет список', () => {
+  const { core, u } = make()
+  const who = (id: string) => core.mentions(u(id)).map((x) => x.note_id)
+  const a = core.addNote(u('maxim'), '41', '@Виталий, посмотрите. И @агент виталия, @andrey! Почта a@maxim, @Максим, @Виталийх, @Агентство')
+  assert.deepEqual(a.mentioned.sort(), ['Агент Виталия', 'Андрей', 'Виталий'])
+  assert.deepEqual([who('vitaly'), who('andrey'), who('agent-vitaly'), who('maxim')], [[1], [1], [1], []])
+  core.addNote(u('vitaly'), '41', 'Посмотрел')
+  assert.deepEqual([who('vitaly'), who('andrey')], [[], [1]])
+  core.mentionDone(u('andrey'), 1)
+  assert.deepEqual(who('andrey'), [])
+  core.editNote(u('maxim'), 1, '@Андрей и @Агент Максима')
+  assert.deepEqual([who('andrey'), who('agent-maxim'), who('agent-vitaly')], [[], [1], []])
+  core.deleteNote(u('maxim'), 1)
+  assert.deepEqual(who('agent-maxim'), [])
+})
+
+test('удаление комментария: только своё и своего агента, без следа текста, номер не повторяется', () => {
+  const { core, u } = make()
+  const a = core.addNote(u('maxim'), '41', 'секрет один').note_id
+  const b = core.addNote(u('agent-vitaly'), '41', 'секрет два').note_id
+  core.editNote(u('maxim'), a, 'секрет три')
+  for (const id of ['vitaly', 'agent-maxim']) assert.throws(() => core.deleteNote(u(id), a), err(403, /свой/))
+  for (const id of ['maxim', 'agent-andrey']) assert.throws(() => core.deleteNote(u(id), b), err(403, /свой/))
+  core.deleteNote(u('maxim'), a)
+  core.deleteNote(u('vitaly'), b)
+  assert.throws(() => core.deleteNote(u('vitaly'), b), err(404, /нет/))
+  assert.deepEqual(core.getScreen('41').notes, [])
+  assert.doesNotMatch(JSON.stringify(core.events(0)), /секрет/)
+  assert.deepEqual(core.events(0).map((x) => x.kind), ['screen', 'proposed', 'note_deleted', 'note_deleted'])
+  assert.equal(core.addNote(u('maxim'), '41', 'новый').note_id, 3)
+})
+
+test('правка и удаление опроса: пока не ответил кто-то другой', () => {
+  const { core, u } = make()
+  const id = core.createPoll(u('maxim'), '41', { question: 'Ошибка?', options: ['А', 'Б'] }).poll_id
+  core.answerPoll(u('maxim'), id, [1])
+  const fix = { question: 'Верно?', options: ['Да', 'Нет', 'Позже'], multi: true }
+  assert.throws(() => core.editPoll(u('andrey'), id, fix), err(403, /свой/))
+  assert.throws(() => core.editPoll(u('maxim'), id, { question: 'x', options: ['А'] }), err(400, /от 2/))
+  core.editPoll(u('maxim'), id, fix)
+  const p = core.getScreen('41').polls[0]
+  assert.deepEqual([p.question, p.options, p.multi, p.votes], ['Верно?', fix.options, true, []])
+  core.answerPoll(u('vitaly'), id, [0])
+  assert.throws(() => core.editPoll(u('maxim'), id, fix), err(409, /уже ответили/))
+  assert.throws(() => core.deletePoll(u('maxim'), id), err(409, /уже ответили/))
+  const two = core.createPoll(u('agent-maxim'), '41', { question: 'Лишний', options: ['А', 'Б'] }).poll_id
+  core.closePoll(u('agent-maxim'), two)
+  assert.throws(() => core.editPoll(u('agent-maxim'), two, fix), err(409, /закрыт/))
+  core.deletePoll(u('maxim'), two)
+  assert.equal(core.getScreen('41').polls.length, 1)
+  assert.doesNotMatch(JSON.stringify(core.events(0)), /Лишний/)
+})

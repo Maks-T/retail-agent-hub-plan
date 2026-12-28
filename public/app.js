@@ -8,7 +8,8 @@ const full = (s) => (s.id === KIT ? s.title : `№${s.id}. ${s.title}`)
 const DEV = { none: 'Не начато', doing: 'В работе', review: 'На проверке', done: 'Готово' }
 const STATUS = { proposed: 'Предложена', accepted: 'Действует', rejected: 'Отклонена', replaced: 'Заменена' }
 const $app = document.getElementById('app')
-const S = { me: null, users: {}, list: [], seen: 0, last: 0, storage: null, q: '', filter: 'all', prio: '', found: null, picked: new Set(), drafts: {}, tab: {}, scroll: 0 }
+const S = { me: null, users: {}, list: [], seen: 0, last: 0, storage: null, q: '', filter: 'all', prio: '', found: null, picked: new Set(), drafts: {}, tab: {}, scroll: 0, mentions: [], big: innerWidth >= 700 }
+try { const b = localStorage.getItem('big'); if (b) S.big = b === '1' } catch {}
 
 // ---------- помощники ----------
 function h(tag, props, ...kids) {
@@ -76,7 +77,51 @@ const shareBtn = (s, at, what, label) => h('button', { type: 'button', cls: `sha
   }
 } }, h('img', { src: '/link.svg', alt: '' }), label)
 /** Адреса в тексте становятся ссылками, остальное остаётся текстом. */
-const linkify = (t) => t.split(/(https?:\/\/[^\s<>«»"]*[^\s<>«»".,;:!?)])/).map((x, i) => (i % 2 ? h('a', { href: x, target: '_blank', rel: 'noopener noreferrer' }, x) : x))
+const linkify = (t) => links(t).map((x) => (typeof x === 'string' ? atNames(x) : x))
+/** Имена после @ выделяем, если такой участник есть. */
+const atNames = (t) => {
+  const all = Object.values(S.users).flatMap((u) => [u.name, u.id]).sort((a, b) => b.length - a.length)
+  if (!all.length) return t
+  const re = new RegExp(`(?<![\\p{L}\\p{N}_.@-])@(${all.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}_-])`, 'giu')
+  return t.split(re).map((x, i) => {
+    if (!(i % 2)) return x
+    const u = Object.values(S.users).find((v) => [v.name.toLowerCase(), v.id].includes(x.toLowerCase()))
+    return h('span', { cls: `at ${u?.id === S.me?.id ? 'me' : ''}` }, `@${u?.name ?? x}`)
+  })
+}
+/** Поле, где после @ появляется список участников. */
+function withNames(area) {
+  let list = [], at = 0, cur = 0
+  const bar = h('div', { cls: 'names', role: 'listbox', 'aria-label': 'Кого позвать' })
+  bar.hidden = true
+  const pick = (u) => { area.setRangeText(`@${u.name} `, at, area.selectionStart, 'end'); bar.hidden = true; area.focus(); area.dispatchEvent(new Event('input')) }
+  const draw = () => bar.replaceChildren(...list.map((u, i) => h('button', { type: 'button', role: 'option', 'aria-selected': String(i === cur), onmousedown: (e) => e.preventDefault(), onclick: () => pick(u) }, u.name)))
+  const look = () => {
+    const m = area.selectionStart === area.selectionEnd && area.value.slice(0, area.selectionStart).match(/(?:^|[\s(«])@([^@\n]{0,20})$/)
+    const q = m && m[1].toLowerCase()
+    list = m ? Object.values(S.users).filter((u) => u.id !== S.me.id && u.name.toLowerCase() !== q && (u.name.toLowerCase().startsWith(q) || u.id.startsWith(q))) : []
+    cur = 0
+    at = m ? area.selectionStart - m[1].length - 1 : 0
+    bar.hidden = !list.length
+    draw()
+  }
+  area.addEventListener('input', look)
+  area.addEventListener('click', look)
+  area.addEventListener('blur', () => (bar.hidden = true))
+  area.addEventListener('keydown', (e) => {
+    if (bar.hidden) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { cur = (cur + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length; draw() }
+    else if ((e.key === 'Enter' && !e.ctrlKey && !e.metaKey) || e.key === 'Tab') pick(list[cur])
+    else if (e.key === 'Escape') bar.hidden = true
+    else return
+    e.preventDefault()
+  })
+  return [area, bar]
+}
+/** Своё или написанное своим агентом. */
+const mine = (author) => author === S.me.id || author === `agent-${S.me.id}`
+const doneBtn = (id) => h('button', { cls: 'link small', onclick: act(async () => { await api('POST', `/notes/${id}/done`, {}); await refresh() }) }, 'Ответ не нужен')
+const links = (t) => t.split(/(https?:\/\/[^\s<>«»"]*[^\s<>«»".,;:!?)])/).map((x, i) => (i % 2 ? h('a', { href: x, target: '_blank', rel: 'noopener noreferrer' }, x) : x))
 const draft = (key, el) => {
   el.dataset.draft = key
   el.value = S.drafts[key] ?? ''
@@ -124,11 +169,11 @@ function login() {
 let view = null // { key, render }
 function shell(tab, ...content) {
   const waits = S.list.filter((s) => s.waits_me).length + S.list.reduce((n, s) => n + s.polls_wait_me, 0)
-  const t = (id, href, label, n) => h('a', { cls: 'tab', href, 'aria-current': tab === id ? 'page' : null }, label, n ? h('span', { cls: 'num' }, String(n > 99 && id === 'news' ? '99+' : n)) : null)
+  const t = (id, href, label, n) => h('a', { cls: 'tab', href, 'aria-current': tab === id ? 'page' : null }, label, n ? h('span', { cls: `num ${String(n)[0] === '@' ? 'call' : ''}`, 'aria-label': String(n)[0] === '@' ? `ждут вашего ответа: ${n.slice(1)}` : null }, String(n > 99 && id === 'news' ? '99+' : n)) : null)
   const focus = document.activeElement?.dataset?.draft
   const sel = focus && [document.activeElement.selectionStart, document.activeElement.selectionEnd]
   $app.replaceChildren(
-    h('header', { cls: 'top' }, h('div', null, t('map', '#/', 'Карта'), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('plan', '#/plan', 'План'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit'), t('news', '#/news', 'Новое', S.unread),
+    h('header', { cls: 'top' }, h('div', null, t('map', '#/', 'Карта'), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('plan', '#/plan', 'План'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit'), t('news', '#/news', 'Новое', S.mentions.length ? `@${S.mentions.length}` : S.unread),
       h('details', { cls: 'menu' }, h('summary', { 'aria-label': `Меню, ${S.me.name}` }, h('span', { cls: 'who' }, S.me.name), h('span', { cls: 'dots', 'aria-hidden': 'true' }, '⋮')), h('div', null,
         h('a', { href: '/api/export?format=zip', download: true }, 'Скачать ТЗ и снимки, ZIP'),
         h('a', { href: '/api/export?format=md', download: true }, 'Скачать ТЗ текстом'),
@@ -139,7 +184,7 @@ function shell(tab, ...content) {
         h('a', { href: '#/guide' }, 'Как пользоваться'),
         h('button', { onclick: act(async () => { await api('POST', '/logout'); location.reload() }) }, 'Выйти'))))),
     S.storage?.error ? h('div', { cls: 'warn', role: 'status' }, S.storage.error) : '',
-    h('main', null, content))
+    h('main', { cls: tab === 'map' && !location.hash.startsWith('#/s/') ? 'wide' : null }, content))
   if (focus) {
     const el = $app.querySelector(`[data-draft="${CSS.escape(focus)}"]`)
     el?.focus({ preventScroll: true })
@@ -174,7 +219,7 @@ function mapPage() {
     const fn = FILTERS.find((f) => f[0] === S.filter)[2]
     const list = base.filter(fn)
     const groups = Map.groupBy(list, (s) => s.group)
-    box.replaceChildren(...(list.length ? [...groups].map(([g, items]) => h('section', null, h('div', { cls: 'group' }, h('h2', null, g), h('span', { cls: 'mute' }, String(items.length))), h('div', { cls: 'grid' }, items.map(card)))) : [h('p', { cls: 'empty' }, 'Ничего не найдено')]))
+    box.replaceChildren(...(list.length ? [...groups].map(([g, items]) => h('section', null, h('div', { cls: 'group' }, h('h2', null, g), h('span', { cls: 'mute' }, String(items.length))), h('div', { cls: `grid ${S.big ? 'big' : ''}` }, items.map(card)))) : [h('p', { cls: 'empty' }, 'Ничего не найдено')]))
   }
   const search = h('input', { type: 'search', placeholder: 'Номер, название, слова из ТЗ', 'aria-label': 'Поиск', 'data-draft': 'search' })
   search.value = S.q
@@ -192,12 +237,14 @@ function mapPage() {
   const prios = [...new Set(S.list.map((s) => s.priority).filter((p) => p !== null))].sort((a, b) => a - b)
   const sel = h('select', { 'aria-label': 'Приоритет', onchange: () => { S.prio = sel.value; draw() } }, h('option', { value: '' }, 'Любой приоритет'), h('option', { value: 'any' }, 'Только с приоритетом'), prios.map((p) => h('option', { value: String(p) }, `Приоритет ${p}`)))
   sel.value = S.prio
+  const size = h('button', { cls: 'btn', onclick: () => { S.big = !S.big; try { localStorage.setItem('big', S.big ? '1' : '0') } catch {} size.textContent = S.big ? 'Мельче' : 'Крупнее'; draw() } }, S.big ? 'Мельче' : 'Крупнее')
   draw()
-  shell('map', h('div', { cls: 'tools' }, search, sel, h('a', { cls: 'btn kitbtn', href: '#/plan' }, 'План'), h('a', { cls: 'btn kitbtn', href: `#/s/${KIT}` }, 'UI kit'), h('a', { cls: 'btn addbtn', href: '#/new' }, 'Добавить экран'), chips), box)
+  shell('map', h('div', { cls: 'tools' }, search, sel, size, h('a', { cls: 'btn kitbtn', href: '#/plan' }, 'План'), h('a', { cls: 'btn kitbtn', href: `#/s/${KIT}` }, 'UI kit'), h('a', { cls: 'btn addbtn', href: '#/new' }, 'Добавить экран'), chips), box)
 }
 const card = (s) => h('a', { cls: 'card', href: url(s.id) },
   h('div', { cls: 'thumb' }, s.phone_sha || s.tablet_sha ? h('img', { src: `/files/${s.phone_sha ?? s.tablet_sha}`, alt: '', loading: 'lazy' }) : 'Нет снимка'),
-  h('div', null, h('span', { cls: 'mute small' }, `№${s.id}${s.priority !== null ? ` · приоритет ${s.priority}` : ''}`), h('b', null, s.title),
+  h('div', { cls: 'plates' }, h('span', { cls: 'plate' }, `№${s.id}`), s.priority !== null && h('span', { cls: 'plate prio' }, `Приоритет ${s.priority}`)),
+  h('div', { cls: 'cap' }, h('b', null, s.title),
     h('div', { cls: 'row' }, badge(s), s.dev !== 'none' && h('span', { cls: 'tag' }, DEV[s.dev]), s.spec_changed && h('span', { cls: 'tag ask' }, 'ТЗ изменилось'), s.questions > 0 && h('span', { cls: 'tag ask' }, plural(s.questions, 'вопрос', 'вопроса', 'вопросов')), !s.has_spec && !s.skip && h('span', { cls: 'tag' }, 'Без ТЗ'), s.polls > 0 && h('span', { cls: `tag ${s.polls_wait_me ? 'ask' : ''}` }, s.polls_wait_me ? 'Опрос ждёт ответа' : 'Опрос'), s.notes > 0 && h('span', { cls: 'tag', 'aria-label': `Комментариев: ${s.notes}` }, `💬 ${s.notes}`))))
 
 // ---------- ТЗ ----------
@@ -291,14 +338,15 @@ async function upload(file) {
   return api('PUT', `/files?name=${encodeURIComponent(file.name)}`, file)
 }
 const noteView = (s, n) => h('article', { cls: 'note', id: `at-note-${n.id}` }, h('div', { cls: 'row small' }, h('b', null, name(n.author)), h('span', { cls: 'mute' }, when(n.at) + (n.edited_at ? ', изменён' : '')),
-      n.author === S.me.id && n.text && h('button', { cls: 'link small', onclick: () => editNote(n) }, 'Править'), h('span', { cls: 'grow' }), shareBtn(s, `note-${n.id}`, `комментарий, ${name(n.author)}`)), n.text && h('p', null, linkify(n.text)), n.files.map(fileLink))
+      n.author === S.me.id && n.text && h('button', { cls: 'link small', onclick: () => editNote(n) }, 'Править'),
+      mine(n.author) && h('button', { cls: 'link small', onclick: act(async () => { if (await ask('Удалить комментарий?', 'Он исчезнет у всех, вернуть его будет нельзя.', { label: 'Удалить', danger: true })) { await api('DELETE', `/notes/${n.id}`); await refresh() } }) }, 'Удалить'), h('span', { cls: 'grow' }), shareBtn(s, `note-${n.id}`, `комментарий, ${name(n.author)}`)), n.text && h('p', null, linkify(n.text)), n.files.map(fileLink), S.mentions.some((x) => x.note_id === n.id) && h('div', { cls: 'row small' }, h('span', { cls: 'tag no' }, 'Ждёт вашего ответа'), doneBtn(n.id)))
 function notesBox(s) {
   const key = `note:${s.id}`
   const files = (S.drafts[`${key}:files`] ??= [])
   const list = h('div')
   const drawFiles = () => list.replaceChildren(...files.map((f) => h('button', { type: 'button', cls: 'file', 'aria-label': `Убрать ${f.name}`, onclick: () => { files.splice(files.indexOf(f), 1); drawFiles() } }, `${f.name}  ✕`)))
   drawFiles()
-  const area = draft(key, h('textarea', { placeholder: 'Комментарий', 'aria-label': 'Комментарий', maxLength: 10000 }))
+  const area = draft(key, h('textarea', { placeholder: 'Комментарий. Напишите @, чтобы позвать участника', 'aria-label': 'Комментарий', maxLength: 10000 }))
   const pick = h('input', { type: 'file', multiple: true, hidden: true, onchange: async () => { for (const f of pick.files) try { files.push(await upload(f)); drawFiles() } catch (e) { toast(e.message) } pick.value = '' } })
   return h('section', { cls: 'panel', id: 'at-talk' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, 'Обсуждение'), shareBtn(s, 'talk', 'обсуждение')),
     [...s.notes.map((n) => [n.at, noteView(s, n)]), ...s.polls.map((p) => [p.at, pollView(s, p)])].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map((x) => x[1]),
@@ -307,12 +355,13 @@ function notesBox(s) {
       await api('POST', `/screens/${encodeURIComponent(s.id)}/notes`, { text: area.value, files: files.map((f) => f.sha) })
       delete S.drafts[key]; delete S.drafts[`${key}:files`]
       await refresh()
-    }) }, h('label', { cls: 'f' }, area), list, h('div', { cls: 'row' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Отправить'), h('button', { cls: 'btn', type: 'button', onclick: () => pick.click() }, 'Приложить файл'), h('button', { cls: 'btn', type: 'button', onclick: () => pollDialog(s) }, 'Создать опрос'), pick)))
+    }) }, h('label', { cls: 'f' }, withNames(area)), list, h('div', { cls: 'row' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Отправить'), h('button', { cls: 'btn', type: 'button', onclick: () => pick.click() }, 'Приложить файл'), h('button', { cls: 'btn', type: 'button', onclick: () => pollDialog(s) }, 'Создать опрос'), pick)))
 }
 function pollView(s, p) {
-  const mine = p.votes.find((v) => v.user_id === S.me.id)
+  const my = p.votes.find((v) => v.user_id === S.me.id)
+  const own = mine(p.author) && !p.votes.some((v) => v.user_id !== S.me.id)
   const key = `poll:${p.id}`
-  const picked = new Set(S.drafts[key] ?? mine?.choices ?? [])
+  const picked = new Set(S.drafts[key] ?? my?.choices ?? [])
   const people = Object.values(S.users).filter((u) => u.human)
   const wait = people.filter((u) => !p.votes.some((v) => v.user_id === u.id))
   const send = async (choices) => { await api('POST', `/polls/${p.id}/vote`, { choices }); delete S.drafts[key]; toast('Ответ записан'); await refresh() }
@@ -329,23 +378,27 @@ function pollView(s, p) {
   return h('article', { cls: 'note poll', id: `at-poll-${p.id}` }, h('div', { cls: 'row small' }, h('b', null, name(p.author)), h('span', { cls: 'mute' }, `опрос, ${when(p.at)}`), p.closed_at && h('span', { cls: 'tag' }, 'Закрыт'), h('span', { cls: 'grow' }), shareBtn(s, `poll-${p.id}`, `опрос «${p.question}»`)),
     h('p', null, h('b', null, p.question)), p.multi && !p.closed_at && h('p', { cls: 'mute small' }, 'Можно выбрать несколько'),
     h('div', { cls: 'opts', role: p.multi ? 'group' : 'radiogroup', 'aria-label': p.question }, p.options.map(row)),
-    h('div', { cls: 'row' }, p.multi && !p.closed_at && h('button', { cls: 'btn pri', onclick: act(async () => { if (!picked.size) return toast('Выберите вариант'); await send([...picked]) }) }, mine ? 'Изменить ответ' : 'Ответить'),
+    h('div', { cls: 'row' }, p.multi && !p.closed_at && h('button', { cls: 'btn pri', onclick: act(async () => { if (!picked.size) return toast('Выберите вариант'); await send([...picked]) }) }, my ? 'Изменить ответ' : 'Ответить'),
       h('span', { cls: 'mute small grow' }, p.closed_at ? `Закрыт: ${name(p.closed_by)}, ${when(p.closed_at)}. Итог внесите в ТЗ` : wait.length ? `Ждём: ${wait.map((u) => u.name).join(', ')}` : 'Ответили все. Внесите итог в ТЗ'),
+      own && !p.closed_at && h('button', { cls: 'link small', onclick: () => pollDialog(s, p) }, 'Править'),
+      own && h('button', { cls: 'link small', onclick: act(async () => { if (await ask('Удалить опрос?', 'Он исчезнет у всех, вернуть его будет нельзя.', { label: 'Удалить', danger: true })) { await api('DELETE', `/polls/${p.id}`); await refresh() } }) }, 'Удалить'),
       !p.closed_at && h('button', { cls: 'link small', onclick: act(async () => { if (await ask('Закрыть опрос?', 'Ответы сохранятся, изменить их будет нельзя.', { label: 'Закрыть опрос' })) { await api('POST', `/polls/${p.id}/close`, {}); await refresh() } }) }, 'Закрыть')))
 }
-function pollDialog(s) {
+function pollDialog(s, p) {
   const opts = h('div', { cls: 'optlist' })
   const add = () => { if (opts.children.length < 10) opts.append(h('input', { maxLength: 200, placeholder: `Вариант ${opts.children.length + 1}`, 'aria-label': `Вариант ${opts.children.length + 1}` })); more.hidden = opts.children.length >= 10 }
   const more = h('button', { type: 'button', cls: 'link', onclick: () => { add(); opts.lastChild.focus() } }, 'Ещё вариант')
-  add(); add()
+  for (let i = 0; i < Math.max(2, p?.options.length ?? 0); i++) { add(); if (p) opts.lastChild.value = p.options[i] }
   const f = h('form', { onsubmit: act(async () => {
     const options = [...opts.children].map((i) => i.value.trim()).filter(Boolean)
     if (options.length < 2) return toast('Нужно хотя бы два варианта')
-    await api('POST', `/screens/${encodeURIComponent(s.id)}/polls`, { question: f.question.value, options, multi: f.multi.checked })
+    const b = { question: f.question.value, options, multi: f.multi.checked }
+    await (p ? api('PATCH', `/polls/${p.id}`, b) : api('POST', `/screens/${encodeURIComponent(s.id)}/polls`, b))
+    if (p) delete S.drafts[`poll:${p.id}`]
     d.close(); await refresh()
-  }) }, h('h2', null, 'Новый опрос'), h('label', { cls: 'f' }, h('span', null, 'Вопрос'), h('input', { name: 'question', required: true, maxLength: 500 })), h('label', { cls: 'f' }, h('span', null, 'Варианты')), opts, more,
-    h('label', { cls: 'check' }, h('input', { type: 'checkbox', name: 'multi' }), 'Можно выбрать несколько'),
-    h('div', { cls: 'row' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Создать'), h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена')))
+  }) }, h('h2', null, p ? 'Правка опроса' : 'Новый опрос'), p?.votes.length > 0 && h('p', { cls: 'mute small' }, 'Ваш ответ сбросится, выберите заново.'), h('label', { cls: 'f' }, h('span', null, 'Вопрос'), h('input', { name: 'question', required: true, maxLength: 500, value: p?.question })), h('label', { cls: 'f' }, h('span', null, 'Варианты')), opts, more,
+    h('label', { cls: 'check' }, h('input', { type: 'checkbox', name: 'multi', checked: p?.multi }), 'Можно выбрать несколько'),
+    h('div', { cls: 'row' }, h('button', { cls: 'btn pri', type: 'submit' }, p ? 'Сохранить' : 'Создать'), h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена')))
   const d = h('dialog', { onclose: () => d.remove() }, f)
   document.body.append(d)
   d.showModal()
@@ -353,7 +406,7 @@ function pollDialog(s) {
 function editNote(n) {
   const area = h('textarea', { 'aria-label': 'Комментарий', maxLength: 10000 })
   area.value = n.text
-  const d = h('dialog', { onclose: () => d.remove() }, h('form', { onsubmit: act(async () => { await api('PATCH', `/notes/${n.id}`, { text: area.value }); d.close(); await refresh() }) }, h('h2', null, 'Правка комментария'), h('label', { cls: 'f' }, area), h('div', { cls: 'row' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Сохранить'), h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена'))))
+  const d = h('dialog', { onclose: () => d.remove() }, h('form', { onsubmit: act(async () => { await api('PATCH', `/notes/${n.id}`, { text: area.value }); d.close(); await refresh() }) }, h('h2', null, 'Правка комментария'), h('label', { cls: 'f' }, withNames(area)), h('div', { cls: 'row' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Сохранить'), h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена'))))
   document.body.append(d)
   d.showModal()
 }
@@ -491,6 +544,9 @@ const EV = {
   poll_vote: (d) => `ответ на опрос «${d.question}»: ${d.answer.join(', ')}`,
   poll_closed: (d) => `опрос закрыт: ${d.question}`,
   note_edit: () => 'комментарий исправлен',
+  note_deleted: () => 'комментарий удалён',
+  poll_edit: (d) => `опрос исправлен: ${d.question}`,
+  poll_deleted: () => 'опрос удалён',
   meta: () => 'изменены название, группа или приоритет',
 }
 async function newsPage() {
@@ -499,10 +555,12 @@ async function newsPage() {
   if (list[0] && list[0].id > S.seen) { await api('POST', '/seen', { event_id: list[0].id }); S.seen = list[0].id }
   S.unread = 0
   const titles = Object.fromEntries(S.list.map((s) => [s.id, s.title]))
-  return () => shell('news', h('h1', null, 'Что нового'), h('div', { cls: 'panel' }, list.length ? list.map((e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, h('div', { cls: 'grow' },
+  return () => shell('news', h('h1', null, 'Что нового'),
+    S.mentions.length > 0 && h('section', { cls: 'panel calls' }, h('h2', null, 'Ждут вашего ответа'), S.mentions.map((n) => h('div', { cls: 'note' }, h('a', { href: `${url(n.screen_id)}/note-${n.note_id}` }, h('b', null, full({ id: n.screen_id, title: n.title }))), h('p', null, h('b', null, `${name(n.author)}: `), linkify(n.text)), h('div', { cls: 'row small' }, h('span', { cls: 'mute' }, when(n.at)), doneBtn(n.note_id))))),
+    h('div', { cls: 'panel' }, list.length ? list.map((e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, h('div', { cls: 'grow' },
     e.kind === 'plan' && h('a', { href: '#/plan' }, h('b', null, 'План')),
     e.kind === 'table' && h('a', { href: `#/tables/${e.data.table_id}` }, h('b', null, e.data.title)),
-    e.screen_id && h('a', { href: url(e.screen_id) + (e.data.note_id ? `/note-${e.data.note_id}` : e.data.poll_id ? `/poll-${e.data.poll_id}` : '') }, h('b', null, full({ id: e.screen_id, title: titles[e.screen_id] ?? '' }))),
+    e.screen_id && h('a', { href: url(e.screen_id) + (e.kind.endsWith('_deleted') ? '' : e.data.note_id ? `/note-${e.data.note_id}` : e.data.poll_id ? `/poll-${e.data.poll_id}` : '') }, h('b', null, full({ id: e.screen_id, title: titles[e.screen_id] ?? '' }))),
     h('p', null, e.kind === 'accepted' ? '' : h('b', null, `${name(e.actor)}: `), (EV[e.kind] ?? (() => e.kind))(e.data)), h('span', { cls: 'mute small' }, when(e.at))))) : h('p', { cls: 'empty' }, 'Пока ничего не происходило')))
 }
 
@@ -664,7 +722,7 @@ async function guidePage() {
 }
 
 // ---------- маршруты и обновления ----------
-async function loadList() { S.list = await api('GET', '/screens') }
+async function loadList() { [S.list, S.mentions] = await Promise.all([api('GET', '/screens'), api('GET', '/mentions')]) }
 async function loadMe() {
   const d = await api('GET', '/me')
   Object.assign(S, { me: d.me, users: Object.fromEntries(d.users.map((u) => [u.id, u])), seen: d.seen, storage: d.storage })

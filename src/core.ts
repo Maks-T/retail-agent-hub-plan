@@ -389,9 +389,13 @@ export class Core {
         return { ...f }
       })
       const t = text(body, 'Комментарий', 10000, !refs.length)
-      const r = this.db.prepare('INSERT INTO notes(screen_id, text, author, at, files) VALUES (?,?,?,?,?)').run(s.id, t, me.id, this.now(), JSON.stringify(refs))
-      this.log(me, 'note', s.id, { note_id: Number(r.lastInsertRowid), text: t.slice(0, 200), files: refs.length })
-      return { note_id: Number(r.lastInsertRowid) }
+      const id = this.nextId('notes', 'note_id')
+      this.db.prepare('INSERT INTO notes(id, screen_id, text, author, at, files) VALUES (?,?,?,?,?,?)').run(id, s.id, t, me.id, this.now(), JSON.stringify(refs))
+      // ответил на экране: обращения к нему здесь закрыты
+      this.db.prepare('UPDATE mentions SET done_at = ? WHERE user_id = ? AND done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE screen_id = ?)').run(this.now(), me.id, s.id)
+      const to = this.setMentions(id, me, t)
+      this.log(me, 'note', s.id, { note_id: id, text: t.slice(0, 200), files: refs.length, to: to.length ? to : undefined })
+      return { note_id: id, mentioned: to.map((x) => this.users.get(x)!.name) }
     })
   }
 
@@ -402,24 +406,107 @@ export class Core {
       if (n.author !== me.id) throw new AppError(403, 'Править можно только свой комментарий')
       const t = text(body, 'Комментарий', 10000)
       this.db.prepare('UPDATE notes SET text = ?, edited_at = ? WHERE id = ?').run(t, this.now(), id)
-      this.log(me, 'note_edit', n.screen_id, { note_id: id, before: n.text })
+      const to = this.setMentions(id, me, t)
+      this.log(me, 'note_edit', n.screen_id, { note_id: id, before: n.text, to: to.length ? to : undefined })
+      return { ok: true }
+    })
+  }
+
+  /** Номера удалённых не выдаются снова: иначе старая ссылка откроет чужой комментарий. */
+  private nextId(table: 'notes' | 'polls', key: 'note_id' | 'poll_id') {
+    const a = (this.db.prepare(`SELECT max(id) m FROM ${table}`).get() as Row).m ?? 0
+    const b = (this.db.prepare('SELECT max(json_extract(data, ?)) m FROM events').get(`$.${key}`) as Row).m ?? 0
+    return Math.max(a, b) + 1
+  }
+
+  /** Кого позвали через @: по имени или логину. Себя не считаем. */
+  private setMentions(note: number, me: User, body: string) {
+    const names = new Map([...this.users.values()].flatMap((u) => [[u.name.toLocaleLowerCase('ru'), u.id], [u.id, u.id]] as [string, string][]))
+    const any = [...names.keys()].sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+    const found = [...body.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_.@-])@(${any})(?![\\p{L}\\p{N}_-])`, 'giu'))].map((m) => names.get(m[1].toLocaleLowerCase('ru'))!)
+    const to = [...new Set(found)].filter((x) => x !== me.id)
+    for (const r of this.db.prepare('SELECT user_id FROM mentions WHERE note_id = ?').all(note) as Row[]) if (!to.includes(r.user_id)) this.db.prepare('DELETE FROM mentions WHERE note_id = ? AND user_id = ?').run(note, r.user_id)
+    for (const x of to) this.db.prepare('INSERT INTO mentions(note_id, user_id) VALUES (?,?) ON CONFLICT DO NOTHING').run(note, x)
+    return to
+  }
+
+  /** Обращения, на которые человек или агент ещё не ответил. */
+  mentions(me: User) {
+    return (this.db.prepare('SELECT n.id note_id, n.screen_id, s.title, n.author, n.at, n.text FROM mentions m JOIN notes n ON n.id = m.note_id JOIN screens s ON s.id = n.screen_id WHERE m.user_id = ? AND m.done_at IS NULL ORDER BY n.id').all(me.id) as Row[]).map((r) => ({ ...r })) as { note_id: number; screen_id: string; title: string; author: string; at: string; text: string }[]
+  }
+  mentionDone(me: User, note: number) {
+    this.db.prepare('UPDATE mentions SET done_at = ? WHERE note_id = ? AND user_id = ? AND done_at IS NULL').run(this.now(), note, me.id)
+    return { ok: true }
+  }
+
+  /** Удалить можно своё, а человеку ещё и написанное его агентом. */
+  private owns(me: User, author: string) {
+    return author === me.id || (me.human && author === `agent-${me.id}`)
+  }
+  /** Текст удалённого убираем и из журнала. Сначала пишем событие: номер последнего не должен повториться. */
+  private forget(me: User, kind: string, screen: string, key: 'note_id' | 'poll_id', id: number) {
+    this.log(me, kind, screen, { [key]: id })
+    this.db.prepare('DELETE FROM events WHERE json_extract(data, ?) = ? AND kind <> ?').run(`$.${key}`, id, kind)
+  }
+
+  deleteNote(me: User, id: number) {
+    return this.tx(() => {
+      const n = this.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as Row | undefined
+      if (!n) throw new AppError(404, 'Комментария нет')
+      if (!this.owns(me, n.author)) throw new AppError(403, 'Удалить можно только свой комментарий')
+      this.db.prepare('DELETE FROM notes WHERE id = ?').run(id)
+      this.forget(me, 'note_deleted', n.screen_id, 'note_id', id)
       return { ok: true }
     })
   }
 
   /** Опрос помогает выбрать, но ТЗ не меняет: итог вносят новой редакцией. */
-  createPoll(me: User, screen: string, input: { question?: string; options?: unknown; multi?: unknown }) {
+  private pollInput(input: { question?: string; options?: unknown; multi?: unknown }) {
     const question = text(input.question, 'Вопрос', 500)
     if (!Array.isArray(input.options)) throw new AppError(400, 'Варианты: нужен список')
     const options = input.options.map((o) => text(o, 'Вариант', 200))
     if (options.length < 2 || options.length > 10) throw new AppError(400, 'Нужно от 2 до 10 вариантов')
     if (new Set(options).size !== options.length) throw new AppError(400, 'Варианты не должны повторяться')
     if (input.multi !== undefined && typeof input.multi !== 'boolean') throw new AppError(400, 'multi: true или false')
+    return { question, options, multi: input.multi ? 1 : 0 }
+  }
+  createPoll(me: User, screen: string, input: { question?: string; options?: unknown; multi?: unknown }) {
+    const p = this.pollInput(input)
     return this.tx(() => {
       const s = this.screenRow(screen)
-      const r = this.db.prepare('INSERT INTO polls(screen_id, question, options, multi, author, at) VALUES (?,?,?,?,?,?)').run(s.id, question, JSON.stringify(options), input.multi ? 1 : 0, me.id, this.now())
-      this.log(me, 'poll', s.id, { poll_id: Number(r.lastInsertRowid), question })
-      return { poll_id: Number(r.lastInsertRowid) }
+      const id = this.nextId('polls', 'poll_id')
+      this.db.prepare('INSERT INTO polls(id, screen_id, question, options, multi, author, at) VALUES (?,?,?,?,?,?,?)').run(id, s.id, p.question, JSON.stringify(p.options), p.multi, me.id, this.now())
+      this.log(me, 'poll', s.id, { poll_id: id, question: p.question })
+      return { poll_id: id }
+    })
+  }
+
+  /** Менять и удалять опрос можно, пока не ответил никто другой: чужие ответы не должны пропасть или сменить смысл. */
+  private ownPoll(me: User, id: number) {
+    const p = this.db.prepare('SELECT * FROM polls WHERE id = ?').get(id) as Row | undefined
+    if (!p) throw new AppError(404, 'Опроса нет')
+    if (!this.owns(me, p.author)) throw new AppError(403, 'Менять и удалять можно только свой опрос')
+    if (this.pollVotes(id).some((v) => v.user_id !== me.id)) throw new AppError(409, 'На опрос уже ответили. Закройте его и создайте новый')
+    return p
+  }
+  editPoll(me: User, id: number, input: { question?: string; options?: unknown; multi?: unknown }) {
+    const n = this.pollInput(input)
+    return this.tx(() => {
+      const p = this.ownPoll(me, id)
+      if (p.closed_at) throw new AppError(409, 'Опрос уже закрыт')
+      this.db.prepare('UPDATE polls SET question = ?, options = ?, multi = ? WHERE id = ?').run(n.question, JSON.stringify(n.options), n.multi, id)
+      this.db.prepare('DELETE FROM poll_votes WHERE poll_id = ?').run(id)
+      this.log(me, 'poll_edit', p.screen_id, { poll_id: id, question: n.question })
+      return { ok: true }
+    })
+  }
+  deletePoll(me: User, id: number) {
+    return this.tx(() => {
+      const p = this.ownPoll(me, id)
+      this.db.prepare('DELETE FROM poll_votes WHERE poll_id = ?').run(id)
+      this.db.prepare('DELETE FROM polls WHERE id = ?').run(id)
+      this.forget(me, 'poll_deleted', p.screen_id, 'poll_id', id)
+      return { ok: true }
     })
   }
 

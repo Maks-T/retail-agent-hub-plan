@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { Core } from './core.ts'
@@ -101,8 +101,10 @@ export class Hub {
     this.put(`screens/${key}.json`, JSON.stringify({ ...s, editions }, null, 2) + '\n')
     const notes = this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(id) as Row[]
     if (notes.length) this.put(`threads/${key}.jsonl`, this.lines(notes, ['files']))
+    else rmSync(join(this.dir, `threads/${key}.jsonl`), { force: true })
     const polls = this.db.prepare('SELECT * FROM polls WHERE screen_id = ? ORDER BY id').all(id) as Row[]
     if (polls.length) this.put(`polls/${key}.jsonl`, polls.map((p) => JSON.stringify({ ...p, options: JSON.parse(p.options), votes: this.core.pollVotes(p.id) }) + '\n').join(''))
+    else rmSync(join(this.dir, `polls/${key}.jsonl`), { force: true })
     const full = this.core.getScreen(id)
     const ed = full.actual ?? full.proposal ?? full.history[0]
     if (!ed) return
