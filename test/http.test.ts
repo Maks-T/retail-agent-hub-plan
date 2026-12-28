@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -51,6 +51,43 @@ before(async () => {
 after(async () => {
   await app.close()
   rmSync(tmp, { recursive: true, force: true })
+})
+
+test('видео: сжимается, отдаётся частями, замечание попадает в хранилище и восстанавливается', { skip: spawnSync('ffmpeg', ['-version']).status !== 0 }, async () => {
+  const src = join(tmp, 'v.mov')
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1440x3120:r=60:d=2', '-metadata', 'location=+53.9+27.5/', '-c:v', 'libx264', '-preset', 'ultrafast', '-qp', '8', src])
+  const raw = readFileSync(src)
+  const f = await call('vitaly', 'PUT', `/api/files?name=${encodeURIComponent('Запись экрана.MOV')}`, raw)
+  assert.equal(f.status, 201, JSON.stringify(f.body))
+  assert.deepEqual([f.body.mime, f.body.name], ['video/mp4', 'Запись экрана.mp4'])
+  assert.ok(f.body.size < raw.length / 3, `${raw.length} -> ${f.body.size}`)
+  const all = await call('andrey', 'GET', `/files/${f.body.sha}`)
+  assert.equal(all.headers.get('content-type'), 'video/mp4')
+  assert.equal(all.headers.get('content-disposition'), null)
+  assert.equal(all.body.includes('+53.9'), false)
+  const part = await call('andrey', 'GET', `/files/${f.body.sha}`, undefined, { range: 'bytes=10-19' })
+  assert.equal(part.status, 206)
+  assert.equal(part.headers.get('content-range'), `bytes 10-19/${f.body.size}`)
+  assert.deepEqual(part.body, all.body.subarray(10, 20))
+  assert.deepEqual((await call('andrey', 'GET', `/files/${f.body.sha}`, undefined, { range: 'bytes=-5' })).body, all.body.subarray(-5))
+  assert.equal((await call('andrey', 'GET', `/files/${f.body.sha}`, undefined, { range: `bytes=${f.body.size}-` })).status, 416)
+  const bad = await call('vitaly', 'PUT', '/api/files?name=x.mp4', Buffer.concat([raw.subarray(0, 40), Buffer.alloc(5000)]))
+  assert.equal(bad.status, 400)
+  assert.match(bad.body.error, /прочитать видео/)
+
+  await call('maxim', 'POST', '/api/screens', { id: '900', title: 'Для замечаний', group: 'Проверка' })
+  const made = await call('agent-vitaly', 'POST', '/api/issues', { screen_id: '900', text: 'Не работает', files: [f.body.sha] })
+  assert.equal(made.status, 201, JSON.stringify(made.body))
+  assert.match(made.body.link, /#\/s\/900\/note-/)
+  assert.equal((await call('agent-maxim', 'PATCH', `/api/issues/${made.body.issue_id}`, { type: 'bug', state: 'doing' })).status, 200)
+  const list = await call('agent-maxim', 'GET', '/api/issues?state=open&screen=900')
+  assert.equal(list.body[0].state, 'doing')
+  assert.match(list.body[0].files[0].url, /sig=/)
+  app.hub.write()
+  const db = openDb(':memory:')
+  restore(db, hubDir)
+  assert.deepEqual({ ...(db.prepare('SELECT issue, state, doer FROM notes WHERE id = ?').get(made.body.issue_id) as object) }, { issue: 'bug', state: 'doing', doer: 'agent-maxim' })
+  assert.deepEqual(readdirSync(join(hubDir, '.git-ignored-tmp')), [])
 })
 
 test('без входа ничего не видно', async () => {

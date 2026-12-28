@@ -35,7 +35,7 @@ cd / # служба не может читать /root, а git и node треб�
 
 say '1/8 Программы'
 need=()
-for p in git:git curl:curl ssh-keygen:openssh-client certbot:certbot nginx:nginx; do command -v "${p%%:*}" >/dev/null || need+=("${p##*:}"); done
+for p in git:git curl:curl ssh-keygen:openssh-client certbot:certbot nginx:nginx ffmpeg:ffmpeg; do command -v "${p%%:*}" >/dev/null || need+=("${p##*:}"); done
 if ((${#need[@]})); then apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}"; fi
 
 if [[ $("$NODE_DIR/bin/node" -v 2>/dev/null || true) != "$NODE_VERSION" ]]; then
@@ -245,7 +245,7 @@ if [[ ! -f $cert/fullchain.pem ]]; then
 fi
 {
   http_block
-  https_block "$PLAN_HOST" 51m
+  https_block "$PLAN_HOST" 301m
   cat <<'N'
 
     gzip on;
@@ -255,7 +255,7 @@ fi
     location / {
         proxy_pass http://127.0.0.1:8790;
         proxy_request_buffering off;
-        proxy_read_timeout 300s;
+        proxy_read_timeout 900s;
     }
 
     # живые обновления: без буфера, соединение держится долго

@@ -112,7 +112,7 @@ dialog.sheet[open]{animation:side .22s cubic-bezier(.2,.8,.3,1)}
 .tab .ic{width:21px;height:21px}
 .tab[aria-current]{color:var(--blue)}
 .tab .num{position:absolute;top:5px;left:calc(50% + 5px);min-width:18px;height:18px;line-height:18px;font-size:11px;letter-spacing:0;padding:0 5px;box-shadow:0 0 0 2px #fff}
-.i-tables,.i-kit,.i-proto,.i-progress{display:none}
+.i-tables,.i-kit,.i-proto,.i-progress,.i-plan{display:none}
 .userbtn{display:flex;align-items:center;gap:10px;padding:4px;border:0;border-radius:10px;background:none;text-align:left}.userbtn .who,.userbtn .ic{display:none}
 .who small{display:block;color:var(--mute)}
 main{max-width:1280px;margin:auto;padding:18px 16px calc(var(--tab) + 72px)}
@@ -134,7 +134,7 @@ main.wide{max-width:none}
 .tab .ic{width:17px;height:17px}
 .tab:hover{background:#eceff5}.tab[aria-current]{background:#e4ebfb;color:var(--blue2)}
 .tab .num{position:static;min-width:22px;height:20px;line-height:20px;box-shadow:none}
-.i-tables,.i-kit,.i-proto,.i-progress{display:flex}.only-s{display:none!important}
+.i-tables,.i-kit,.i-proto,.i-progress,.i-plan{display:flex}.only-s{display:none!important}
 .user{border-top:1px solid var(--line);padding-top:10px}.userbtn{width:100%;padding:7px 8px}.userbtn:hover,.userbtn[aria-expanded=true]{background:#eceff5}.userbtn .who{display:block;flex:1;line-height:1.3;font-size:14px}.userbtn .ic{display:block;color:var(--mute)}
 .sticky{left:var(--sb,244px)!important}
 .grip{position:absolute;top:0;right:-5px;bottom:0;width:10px;cursor:col-resize;touch-action:none;z-index:2}.grip::after{content:"";position:absolute;top:0;bottom:0;left:4px;width:2px;background:var(--blue);opacity:0;transition:opacity .15s}.grip:hover::after,.grip:focus-visible::after,.moving .grip::after{opacity:1}.grip:focus-visible{outline:0}
@@ -347,3 +347,12 @@ kbd{padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-
 
 /* логотип целиком: знак, название и подпись под ним */
 .bname{display:grid;gap:5px;justify-items:start}.bname small{font-size:11.5px;line-height:1;font-weight:500;color:var(--mute);white-space:nowrap}.brand .mark{height:36px}.side .mark{height:40px}.login .brand .mark{height:46px}.login .bname small{font-size:13px}
+
+/* замечания */
+.issuebar{display:grid;gap:10px;margin:4px 0 6px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--side)}.issuebar>.row>b{display:inline-flex;align-items:center;gap:6px}
+.issuectl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}.issuectl select{width:auto;max-width:100%}.issuectl .check{margin:0}
+.ithumb{display:grid;place-items:center;width:48px;height:48px;flex:none;border-radius:10px;background:var(--soft);color:var(--mute);overflow:hidden}.ithumb img{width:100%;height:100%;object-fit:cover}.ithumb .ic{width:20px;height:20px}
+.clip{display:grid;gap:4px;max-width:100%}.clip video{display:block;max-width:min(100%,420px);max-height:460px;border-radius:12px;background:#0b1930}
+.chipfile.wait{color:var(--mute);max-width:260px}.drop{width:100%;border-style:dashed}.f>.files{margin-top:8px}
+.nav+.mute+.chips{margin-top:12px}.f>.drop+.files:not(:empty){margin-bottom:4px}
+@media(max-width:699px){.topic.irow .grow{flex:1 1 0}.irow .last{flex:1 0 100%;margin-left:62px}}

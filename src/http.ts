@@ -109,7 +109,17 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       const out = Buffer.from(at ? html.slice(0, at.index! + at[0].length) + SHIM + html.slice(at.index! + at[0].length) : SHIM + html)
       return void res.writeHead(200, { ...head, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': 'sandbox allow-scripts allow-forms allow-modals', 'content-length': out.length }).end(out)
     }
-    if (!raw && !f.mime.startsWith('image/')) head['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`
+    if (!raw && !f.mime.startsWith('image/') && f.mime !== 'video/mp4') head['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`
+    // видео просят частями: без этого Safari его не покажет, а перемотка не работает
+    head['accept-ranges'] = 'bytes'
+    const r = String(req.headers.range ?? '').match(/^bytes=(\d*)-(\d*)$/)
+    if (r && (r[1] || r[2]) && (!req.headers['if-range'] || req.headers['if-range'] === head.etag)) {
+      const from = r[1] ? Number(r[1]) : Math.max(0, size - Number(r[2]))
+      const to = r[1] && r[2] ? Math.min(Number(r[2]), size - 1) : size - 1
+      if (from > to) return void res.writeHead(416, { 'content-range': `bytes */${size}` }).end()
+      res.writeHead(206, { ...head, 'content-range': `bytes ${from}-${to}/${size}`, 'content-length': to - from + 1 })
+      return void createReadStream(path, { start: from, end: to }).on('error', () => res.destroy()).pipe(res)
+    }
     res.writeHead(200, { ...head, 'content-length': size })
     createReadStream(path).on('error', () => res.destroy()).pipe(res)
   }
@@ -228,6 +238,11 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     }
     if (key === 'GET /prototype') return json(res, 200, core.prototypes().map((p) => (via === 'token' ? { ...p, view_url: cfg.publicUrl + auth.sign('GET', `/files/${p.sha}`, me), download_url: cfg.publicUrl + auth.sign('GET', `/files/${p.sha}/raw`, me) } : p)))
     if (key === 'POST /prototype') return json(res, 201, { ...core.publishPrototype(me, await body(req)), link: `${cfg.publicUrl}/#/proto` })
+    const issue = (x: any) => (via === 'token' ? { ...x, can: undefined, waits_me: undefined, link: linkTo(x.screen_id, `note-${x.id}`), files: x.files.map((f: any) => ({ ...f, url: cfg.publicUrl + auth.sign('GET', `/files/${f.sha}`, me) })) } : x)
+    if (key === 'GET /issues') return json(res, 200, core.issues.list(me, { type: q.get('type') ?? undefined, state: q.get('state') ?? undefined, screen: q.get('screen') ?? undefined }).map(issue))
+    if (key === 'POST /issues') { const r = core.issues.add(me, await body(req)); return json(res, 201, { ...r, link: linkTo(r.screen_id, `note-${r.issue_id}`) }) }
+    m = p.match(/^\/issues\/(\d+)$/)
+    if (m && req.method === 'PATCH') return json(res, 200, core.issues.update(me, Number(m[1]), await body(req)))
     if (key === 'GET /topics') return json(res, 200, core.topics())
     if (key === 'GET /mentions') return json(res, 200, core.mentions(me).map((x) => (via === 'token' ? { ...x, link: linkTo(x.screen_id, `note-${x.note_id}`) } : x)))
     m = p.match(/^\/notes\/(\d+)\/resolve$/)
@@ -276,7 +291,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       json(res, status, { error: e instanceof AppError ? e.message : 'Ошибка сервера' })
     }
   })
-  server.requestTimeout = 300_000
+  // видео с телефона по слабой связи грузится долго
+  server.requestTimeout = 1_800_000
   const close = async () => {
     clearInterval(beat)
     for (const r of live) r.end()

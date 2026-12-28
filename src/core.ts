@@ -2,11 +2,12 @@ import type { Db } from './db.ts'
 import { Plan } from './plan.ts'
 import { Tables } from './tables.ts'
 import { cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
+import { Issues } from './issues.ts'
 import { AppError, DEV_LABELS, KIT, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote } from './types.ts'
 
 type Row = Record<string, any>
 type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
-export type Proposal = { base_n?: number; spec?: unknown; phone_sha?: string | null; tablet_sha?: string | null; page_sha?: string | null; skip?: boolean; why?: string; kit_n?: number }
+export type Proposal = { issue_id?: number | null; base_n?: number; spec?: unknown; phone_sha?: string | null; tablet_sha?: string | null; page_sha?: string | null; skip?: boolean; why?: string; kit_n?: number }
 
 const ID = /^(общие|ui-kit|\d{1,4}[а-яёa-z]?)$/
 const text = (v: unknown, name: string, max: number, required = true) => {
@@ -24,6 +25,7 @@ export class Core {
   users: Map<string, User>
   plan: Plan
   tables: Tables
+  issues: Issues
   onEvent: (e: Event) => void = () => {}
   now: () => string = () => new Date().toISOString()
 
@@ -31,6 +33,7 @@ export class Core {
     this.db = db
     this.plan = new Plan(this)
     this.tables = new Tables(this)
+    this.issues = new Issues(this)
     this.users = new Map(users.map((u) => [u.id, u]))
     if (!this.voters().length) throw new Error('В списке участников нет никого с правом голоса')
     if (users.some((u) => u.canVote && !u.human)) throw new Error('Голосовать могут только люди: проверьте config/users.json')
@@ -113,7 +116,8 @@ export class Core {
     for (const v of this.db.prepare("SELECT v.* FROM votes v JOIN editions e ON e.id = v.edition_id WHERE e.status = 'proposed' ORDER BY v.at").all() as unknown as Vote[]) votes.set(v.edition_id, [...(votes.get(v.edition_id) ?? []), v])
     const polls = new Map((this.db.prepare('SELECT p.screen_id, count(*) c, count(*) - count(v.user_id) w FROM polls p LEFT JOIN poll_votes v ON v.poll_id = p.id AND v.user_id = ? WHERE p.closed_at IS NULL GROUP BY p.screen_id').all(me?.id ?? '') as Row[]).map((r) => [r.screen_id, r]))
     const notes = new Map((this.db.prepare("SELECT screen_id, count(*) c FROM notes WHERE text <> '' OR files <> '[]' GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r.c]))
-    const talks = new Map((this.db.prepare("SELECT screen_id, count(*) c, count(resolved_at) d FROM notes WHERE parent_id IS NULL AND (text <> '' OR files <> '[]') GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r]))
+    const talks = new Map((this.db.prepare("SELECT screen_id, count(*) c, count(resolved_at) d FROM notes WHERE parent_id IS NULL AND issue IS NULL AND (text <> '' OR files <> '[]') GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r]))
+    const bugs = new Map((this.db.prepare("SELECT screen_id, sum(issue = 'bug' AND state <> 'dropped') c, sum(issue = 'bug' AND state = 'done') d, sum(state NOT IN ('done','spec','dropped')) o FROM notes WHERE issue IS NOT NULL GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r]))
     return (this.db.prepare('SELECT * FROM screens ORDER BY sort, id').all() as Row[]).map((s) => {
       const { actual, open } = eds.get(s.id) ?? { actual: null, open: null }
       const cur = open ?? actual
@@ -124,6 +128,9 @@ export class Core {
         percent: STEPS[step] as number,
         talks: (talks.get(s.id)?.c ?? 0) as number,
         talks_done: (talks.get(s.id)?.d ?? 0) as number,
+        bugs: (bugs.get(s.id)?.c ?? 0) as number,
+        bugs_done: (bugs.get(s.id)?.d ?? 0) as number,
+        issues_open: (bugs.get(s.id)?.o ?? 0) as number,
         id: s.id as string,
         title: s.title as string,
         group: s.grp as string,
@@ -200,12 +207,12 @@ export class Core {
     const notes = all.filter((n) => !n.parent_id).map((n) => {
       const list = [n, ...(kids.get(n.id) ?? [])]
       const last = list.at(-1)!
-      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, voted: [] as string[] }
+      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, voted: [] as string[] }
     })
     const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).map((p) => {
       const votes = this.pollVotes(p.id)
       const last = [...votes].sort((a, b) => (a.at < b.at ? -1 : 1)).at(-1)
-      return { kind: 'poll', id: p.id, screen_id: p.screen_id, title: titles.get(p.screen_id)!, text: p.question as string, files: 0, author: p.author, at: p.at, replies: votes.length, last_at: last?.at ?? p.at, last_by: last?.user_id ?? p.author, people: [...new Set([p.author as string, ...votes.map((v) => v.user_id)])], note_ids: [] as number[], closed: !!p.closed_at, voted: votes.map((v) => v.user_id) }
+      return { kind: 'poll', id: p.id, screen_id: p.screen_id, title: titles.get(p.screen_id)!, text: p.question as string, files: 0, author: p.author, at: p.at, replies: votes.length, last_at: last?.at ?? p.at, last_by: last?.user_id ?? p.author, people: [...new Set([p.author as string, ...votes.map((v) => v.user_id)])], note_ids: [] as number[], closed: !!p.closed_at, issue: false, voted: votes.map((v) => v.user_id) }
     })
     return [...notes, ...polls].sort((a, b) => (a.last_at < b.last_at ? 1 : a.last_at > b.last_at ? -1 : b.id - a.id))
   }
@@ -332,6 +339,7 @@ export class Core {
     const n = (last?.n ?? 0) + 1
     const r = this.db.prepare("INSERT INTO editions(screen_id, n, status, skip, phone_sha, tablet_sha, page_sha, spec, kit_n, why, author, at) VALUES (?,?,'proposed',?,?,?,?,?,?,?,?,?)").run(screen, n, next.skip ? 1 : 0, next.phone_sha, next.tablet_sha, next.page_sha, JSON.stringify(spec), kitN, why, me.id, this.now())
     this.log(me, 'proposed', screen, { n, why, votes_reset: open ? this.votes(open.id).length : 0 })
+    if (p.issue_id !== undefined && p.issue_id !== null) this.issues.toSpec(me, p.issue_id, screen, n)
     return { edition_id: Number(r.lastInsertRowid), n, changes: from ? diffSpec(from.spec, spec) : null }
   }
 
@@ -393,6 +401,7 @@ export class Core {
       const why = text(reason, 'Причина', 2000)
       this.db.prepare("UPDATE editions SET status = 'rejected', reason = ? WHERE id = ?").run(why, id)
       this.log(me, 'rejected', e.screen_id, { n: e.n, reason: why })
+      this.issues.back(me, e.screen_id, e.n)
       return { ok: true }
     })
   }
@@ -420,7 +429,10 @@ export class Core {
 
   /** Ответы лежат одним уровнем: ответ на ответ попадает в ту же ветку. */
   addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null) {
-    return this.tx(() => {
+    return this.tx(() => { const { to: _, ...r } = this.noteIn(me, screen, body, files, reply_to); return r })
+  }
+  noteIn(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, quiet = false) {
+    {
       const s = this.screenRow(screen)
       if (reply_to !== undefined && reply_to !== null && !Number.isInteger(reply_to)) throw new AppError(400, 'reply_to: номер комментария')
       const up = reply_to ? this.note(reply_to) : null
@@ -438,12 +450,13 @@ export class Core {
       if (root) {
         // ответил в ветке: обращения к нему здесь закрыты, а сама ветка снова открыта
         this.db.prepare('UPDATE mentions SET done_at = ? WHERE user_id = ? AND done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), me.id, root.id, root.id)
-        this.db.prepare('UPDATE notes SET resolved_at = NULL, resolved_by = NULL WHERE id = ?').run(root.id)
+        // замечание ответом не открывается: у него своё состояние
+        this.db.prepare('UPDATE notes SET resolved_at = NULL, resolved_by = NULL WHERE id = ? AND issue IS NULL').run(root.id)
       }
       const to = this.setMentions(id, me, t)
-      this.log(me, 'note', s.id, { note_id: id, text: t.slice(0, 200), files: refs.length, to: to.length ? to : undefined, reply_to: root?.id })
-      return { note_id: id, thread_id: root?.id ?? id, mentioned: to.map((x) => this.users.get(x)!.name) }
-    })
+      if (!quiet) this.log(me, 'note', s.id, { note_id: id, text: t.slice(0, 200), files: refs.length, to: to.length ? to : undefined, reply_to: root?.id })
+      return { note_id: id, thread_id: root?.id ?? id, mentioned: to.map((x) => this.users.get(x)!.name), to }
+    }
   }
 
   /** «Решено» сворачивает ветку, но ничего не удаляет и ТЗ не меняет. */
@@ -452,6 +465,7 @@ export class Core {
     if (typeof resolved !== 'boolean') throw new AppError(400, 'resolved: true или false')
     return this.tx(() => {
       const n = this.note(id)
+      if (n.issue) throw new AppError(400, 'Это замечание: меняйте его состояние')
       if (n.parent_id) throw new AppError(400, 'Отметить можно только всю ветку: возьмите первый комментарий')
       if (!!n.resolved_at === resolved) return { unchanged: true }
       this.db.prepare('UPDATE notes SET resolved_at = ?, resolved_by = ? WHERE id = ?').run(resolved ? this.now() : null, resolved ? me.id : null, id)
@@ -519,7 +533,7 @@ export class Core {
       const replies = (x: number) => (this.db.prepare('SELECT count(*) c FROM notes WHERE parent_id = ?').get(x) as Row).c as number
       if (replies(id)) {
         // чужие ответы остаются: от комментария сохраняем только место
-        this.db.prepare("UPDATE notes SET text = '', files = '[]', edited_at = NULL WHERE id = ?").run(id)
+        this.db.prepare("UPDATE notes SET text = '', files = '[]', edited_at = NULL, issue = NULL, state = NULL WHERE id = ?").run(id)
         this.db.prepare('DELETE FROM mentions WHERE note_id = ?').run(id)
       } else {
         this.db.prepare('DELETE FROM notes WHERE id = ?').run(id)

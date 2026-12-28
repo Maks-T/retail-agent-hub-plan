@@ -13,7 +13,9 @@ ExecStart=/usr/bin/node src/index.ts
 Restart=always
 RestartSec=3
 TimeoutStopSec=30
-MemoryMax=768M
+# сжатие видео идёт в этой же службе: если памяти не хватит, прервётся только оно
+MemoryMax=1536M
+OOMPolicy=continue
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
