@@ -37,6 +37,12 @@ export function openDb(path: string): Db {
     CREATE TABLE IF NOT EXISTS poll_votes (
       poll_id INTEGER NOT NULL REFERENCES polls(id), user_id TEXT NOT NULL, choices TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (poll_id, user_id)
     );
+    CREATE TABLE IF NOT EXISTS stages (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, title TEXT NOT NULL, due TEXT, note TEXT NOT NULL DEFAULT '', done_at TEXT);
+    CREATE TABLE IF NOT EXISTS stage_screens (stage_id INTEGER NOT NULL REFERENCES stages(id), screen_id TEXT NOT NULL REFERENCES screens(id), PRIMARY KEY (stage_id, screen_id));
+    CREATE TABLE IF NOT EXISTS tables (id TEXT PRIMARY KEY, title TEXT NOT NULL, sort INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS table_versions (
+      table_id TEXT NOT NULL REFERENCES tables(id), n INTEGER NOT NULL, data TEXT NOT NULL, why TEXT NOT NULL, summary TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (table_id, n)
+    );
     CREATE TABLE IF NOT EXISTS files (sha TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, screen_id TEXT, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS seen (user_id TEXT PRIMARY KEY, event_id INTEGER NOT NULL);

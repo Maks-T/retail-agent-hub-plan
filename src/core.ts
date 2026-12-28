@@ -1,4 +1,6 @@
 import type { Db } from './db.ts'
+import { Plan } from './plan.ts'
+import { Tables } from './tables.ts'
 import { cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
 import { AppError, DEV_LABELS, KIT, SPEC_KEYS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type User, type Vote } from './types.ts'
 
@@ -20,11 +22,15 @@ const text = (v: unknown, name: string, max: number, required = true) => {
 export class Core {
   db: Db
   users: Map<string, User>
+  plan: Plan
+  tables: Tables
   onEvent: (e: Event) => void = () => {}
   now: () => string = () => new Date().toISOString()
 
   constructor(db: Db, users: User[]) {
     this.db = db
+    this.plan = new Plan(this)
+    this.tables = new Tables(this)
     this.users = new Map(users.map((u) => [u.id, u]))
     if (!this.voters().length) throw new Error('В списке участников нет никого с правом голоса')
     if (users.some((u) => u.canVote && !u.human)) throw new Error('Голосовать могут только люди: проверьте config/users.json')
@@ -34,7 +40,7 @@ export class Core {
     return [...this.users.values()].filter((u) => u.canVote)
   }
 
-  private tx<T>(fn: () => T): T {
+  tx<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE')
     const pending: Event[] = []
     const prev = this.pending
@@ -53,7 +59,7 @@ export class Core {
   }
   private pending: Event[] | null = null
 
-  private log(actor: User, kind: string, screen_id: string | null, data: Record<string, unknown> = {}) {
+  log(actor: User, kind: string, screen_id: string | null, data: Record<string, unknown> = {}) {
     const at = this.now()
     const r = this.db.prepare('INSERT INTO events(at, actor, kind, screen_id, data) VALUES (?,?,?,?,?)').run(at, actor.id, kind, screen_id, JSON.stringify(data))
     this.pending!.push({ id: Number(r.lastInsertRowid), at, actor: actor.id, kind, screen_id, data })
@@ -164,6 +170,7 @@ export class Core {
       proposal: this.proposalView(open, actual),
       notes: this.notes(s.id),
       polls: this.polls(s.id),
+      plan: (this.db.prepare('SELECT p.id stage_id, p.n, p.title, p.due, p.done_at FROM stages p JOIN stage_screens x ON x.stage_id = p.id WHERE x.screen_id = ? ORDER BY p.n').all(s.id) as Row[]).map((r) => ({ ...r })),
       history,
     }
   }
@@ -213,14 +220,21 @@ export class Core {
   createScreen(me: User, input: { id?: string; title?: string; group?: string; priority?: number | null; base?: string } & Proposal) {
     const title = text(input.title, 'Название', 200)
     const grp = text(input.group, 'Группа', 200)
-    const priority = this.priority(input.priority)
+    if (input.priority && !me.human && !me.canDev) throw new AppError(403, 'Приоритет назначают люди и агент Максима')
     return this.tx(() => {
       const max = (this.db.prepare('SELECT max(CAST(id AS INTEGER)) m, max(sort) s FROM screens').get() as Row) ?? {}
       const id = input.id ? String(input.id).trim().toLocaleLowerCase('ru') : String((max.m ?? 0) + 1)
       if (!ID.test(id)) throw new AppError(400, 'Номер экрана: число, можно с одной буквой, например 41 или 4а')
       if (this.db.prepare('SELECT 1 FROM screens WHERE id = ?').get(id)) throw new AppError(409, `Экран №${id} уже есть`)
-      this.db.prepare('INSERT INTO screens(id, title, grp, priority, sort, base) VALUES (?,?,?,?,?,?)').run(id, title, grp, priority, (max.s ?? 0) + 1, text(input.base, 'Основа', 200, false))
+      this.db.prepare('INSERT INTO screens(id, title, grp, sort, base) VALUES (?,?,?,?,?)').run(id, title, grp, (max.s ?? 0) + 1, text(input.base, 'Основа', 200, false))
       this.log(me, 'screen', id, { title })
+      const n = this.priority(input.priority)
+      if (n !== null) {
+        const stage = this.db.prepare('SELECT id FROM stages WHERE n = ?').get(n) as Row | undefined
+        if (!stage) throw new AppError(400, `Приоритета ${n} нет в плане`)
+        this.db.prepare('INSERT INTO stage_screens VALUES (?,?)').run(stage.id, id)
+        this.plan.renumber()
+      }
       const r = this.proposeIn(me, id, { ...input, base_n: 0 }, true)
       return { id, ...r }
     })
@@ -232,19 +246,18 @@ export class Core {
     return v as number
   }
 
-  updateScreen(me: User, id: string, patch: { title?: string; group?: string; priority?: number | null }) {
-    if (!me.human && !me.canDev) throw new AppError(403, 'Название, группу и приоритет меняют люди')
+  updateScreen(me: User, id: string, patch: { title?: string; group?: string }) {
+    if (!me.human && !me.canDev) throw new AppError(403, 'Название и группу меняют люди')
     return this.tx(() => {
       const s = this.screenRow(id)
       const next = {
         title: patch.title === undefined ? s.title : text(patch.title, 'Название', 200),
         grp: patch.group === undefined ? s.grp : text(patch.group, 'Группа', 200),
-        priority: patch.priority === undefined ? s.priority : this.priority(patch.priority),
       }
       const changed: Record<string, unknown> = {}
-      for (const k of ['title', 'grp', 'priority'] as const) if (next[k] !== s[k]) changed[k] = { from: s[k], to: next[k] }
+      for (const k of ['title', 'grp'] as const) if (next[k] !== s[k]) changed[k] = { from: s[k], to: next[k] }
       if (!Object.keys(changed).length) return { unchanged: true }
-      this.db.prepare('UPDATE screens SET title = ?, grp = ?, priority = ? WHERE id = ?').run(next.title, next.grp, next.priority, s.id)
+      this.db.prepare('UPDATE screens SET title = ?, grp = ? WHERE id = ?').run(next.title, next.grp, s.id)
       this.log(me, 'meta', s.id, changed)
       return { ok: true }
     })

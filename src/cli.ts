@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { Auth } from './auth.ts'
 import { config, loadUsers } from './config.ts'
+import { Core } from './core.ts'
 import { openDb } from './db.ts'
 import { guide, guideText } from './guide.ts'
 
@@ -28,6 +29,8 @@ try {
     const token = auth.addToken(arg)
     print(arg, token)
     console.log('Токен уже вписан в команды выше и показан один раз.')
+  } else if (cmd === 'plan') {
+    console.log(new Core(db, [...users.values()]).plan.markdown() || 'План пуст')
   } else if (cmd === 'guide' && sub) {
     print(sub)
   } else if (cmd === 'token' && sub === 'list') {
@@ -39,6 +42,7 @@ try {
   npm run cli -- password <логин>          новый пароль и инструкция: ${[...users.values()].filter((u) => u.human).map((u) => u.id).join(', ')}
   npm run cli -- token add <агент>         новый токен и инструкция: ${[...users.values()].filter((u) => !u.human).map((u) => u.id).join(', ')}
   npm run cli -- guide <участник>          инструкция без пароля и токена
+  npm run cli -- plan                      план: приоритеты, сроки, готовность
   npm run cli -- token list                список токенов
   npm run cli -- token revoke <агент|id>   отозвать`)
   }

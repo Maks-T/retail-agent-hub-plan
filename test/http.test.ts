@@ -87,7 +87,7 @@ test('полный путь: снимок, экран, правка агенто
   const up = await call('andrey', 'PUT', '/api/files?name=экран.png', PNG)
   assert.equal(up.body.mime, 'image/png')
   shot = up.body.sha
-  assert.equal((await call('andrey', 'POST', '/api/screens', { id: '4а', title: 'Чек', group: 'Продажи', priority: 2, phone_sha: shot, spec: { goal: 'Показать чек' } })).status, 201)
+  assert.equal((await call('andrey', 'POST', '/api/screens', { id: '4а', title: 'Чек', group: 'Продажи', phone_sha: shot, spec: { goal: 'Показать чек' } })).status, 201)
   const s = (await call('agent-vitaly', 'GET', `/api/screens/${encodeURIComponent('4а')}`)).body
   const img = new URL(s.proposal.phone_url)
   assert.equal((await call(null, 'GET', img.pathname + img.search)).body.length, PNG.length)
@@ -144,8 +144,27 @@ test('опрос по сети', async () => {
   const p = (await call('agent-vitaly', 'POST', `/api/screens/${s}/polls`, { question: 'Какой чек?', options: ['Короткий', 'Полный'], multi: true })).body.poll_id
   assert.equal((await call('agent-vitaly', 'POST', `/api/polls/${p}/vote`, { choices: [0] })).status, 403)
   assert.equal((await call('vitaly', 'POST', `/api/polls/${p}/vote`, { choices: [0, 1] })).status, 200)
-  assert.deepEqual((await call('agent-vitaly', 'GET', `/api/screens/${s}`)).body.polls[0].votes[0].choices, [0, 1])
+  const got = (await call('agent-vitaly', 'GET', `/api/screens/${s}`)).body
+  assert.deepEqual(got.polls[0].votes[0].choices, [0, 1])
+  assert.equal(got.link, `${ORIGIN}/#/s/${s}`)
+  assert.equal(got.polls[0].link, `${ORIGIN}/#/s/${s}/poll-${p}`)
   assert.equal((await call('maxim', 'POST', `/api/polls/${p}/close`, {})).status, 200)
+})
+
+test('план по сети', async () => {
+  const add = [{ op: 'add', title: 'Запуск', due: '2027-01-15', screens: ['4а'] }]
+  assert.equal((await call('agent-vitaly', 'POST', '/api/plan', { ops: add })).status, 403)
+  assert.equal((await call('andrey', 'POST', '/api/plan', { ops: add, why: 'Начало' })).status, 200)
+  assert.equal((await call('vitaly', 'GET', '/api/plan')).body.stages[0].screens[0].id, '4а')
+  assert.match((await call('vitaly', 'GET', '/api/export?format=md')).body.toString(), /# План на/)
+})
+
+test('таблица по сети: создать, скачать', async () => {
+  assert.equal((await call('andrey', 'POST', '/api/tables', { id: 'sprints', title: 'Спринты', text: 'Спринт\tЧасы\nС1\t4,5' })).status, 201)
+  assert.equal((await call('andrey', 'POST', '/api/tables/sprints', { base_n: 1, ops: [{ op: 'set', row: 1, column: 'Часы', value: '5' }] })).body.n, 2)
+  const f = await call('agent-vitaly', 'GET', '/api/tables/sprints/file?format=csv')
+  assert.equal(f.body.toString(), '\uFEFFСпринт;Часы\r\nС1;5\r\n')
+  assert.equal((await call(null, 'GET', '/api/tables')).status, 401)
 })
 
 test('GitHub: данные дошли, база восстановилась точь-в-точь', async () => {
@@ -161,6 +180,9 @@ test('GitHub: данные дошли, база восстановилась т�
   assert.deepEqual(collect(app2.core, { all: true }), collect(app.core, { all: true }))
   assert.deepEqual(app2.core.getScreen('4а'), app.core.getScreen('4а'))
   assert.deepEqual(app2.core.events(0), app.core.events(0))
+  assert.deepEqual(app2.core.plan.view(), app.core.plan.view())
+  assert.deepEqual(app2.core.tables.get('sprints'), app.core.tables.get('sprints'))
+  assert.equal(readFileSync(join(copy, 'tables/sprints.tsv'), 'utf8'), 'Спринт\tЧасы\nС1\t5\n')
   assert.throws(() => restore(db2, copy), /не пустая/)
   app2.hub.writeAll()
   assert.equal(execFileSync('git', ['-C', copy, 'status', '--porcelain']).toString(), '')

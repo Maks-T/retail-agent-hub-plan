@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { Core } from './core.ts'
 import type { Files } from './files.ts'
+import { toCsv } from './tables.ts'
 import { specToMarkdown } from './spec.ts'
 import { DEV_LABELS, KIT, labelsFor } from './types.ts'
 import { zip } from './zip.ts'
@@ -28,7 +29,7 @@ export function collect(core: Core, f: ExportFilter = {}) {
     if (!ed) continue
     screens.push(view(s, full, ed))
   }
-  return { generated_at: core.now(), only_accepted: !f.all, ui_kit: k && kFull && kEd ? view(k, kFull, kEd) : null, screens, not_accepted: pending }
+  return { generated_at: core.now(), only_accepted: !f.all, plan: f.priority === undefined && !f.group ? core.plan.view().stages.map(({ screens, ...s }) => ({ ...s, screens: screens.map((x) => x.id) })) : undefined, ui_kit: k && kFull && kEd ? view(k, kFull, kEd) : null, screens, not_accepted: pending }
 }
 
 export function screenMarkdown(s: any) {
@@ -40,7 +41,7 @@ export function toMarkdown(core: Core, f: ExportFilter = {}) {
   const d = collect(core, f)
   const head = `# ТЗ по экранам\n\nСформировано ${d.generated_at.slice(0, 16).replace('T', ' ')} UTC. ${d.only_accepted ? 'Только согласованное.' : 'Включая несогласованное, оно помечено.'} Экранов: ${d.screens.length}.\n`
   const wait = d.not_accepted.length ? `\n# Не согласовано: ${d.not_accepted.length}\n\n${d.not_accepted.map((x) => `- №${x.id} ${x.title}: ${x.state}${x.has_spec ? '' : ', без ТЗ'}`).join('\n')}\n` : ''
-  return `${head}\n${d.ui_kit ? screenMarkdown(d.ui_kit) + '\n' : ''}${d.screens.map(screenMarkdown).join('\n')}${wait}`
+  return `${head}\n${d.plan ? core.plan.markdown() + '\n' : ''}${d.ui_kit ? screenMarkdown(d.ui_kit) + '\n' : ''}${d.screens.map(screenMarkdown).join('\n')}${wait}`
 }
 
 export function toZip(core: Core, files: Files, f: ExportFilter = {}) {
@@ -54,5 +55,6 @@ export function toZip(core: Core, files: Files, f: ExportFilter = {}) {
       s[`${side}_image`] = name
       out.push({ name, data: readFileSync(files.path(ref)) })
     }
-  return zip([{ name: 'spec.md', data: Buffer.from(toMarkdown(core, f)) }, { name: 'spec.json', data: Buffer.from(JSON.stringify(d, null, 2)) }, ...out])
+  const tables = f.priority === undefined && !f.group ? core.tables.files().map((t) => ({ name: `tables/${t.title.replace(/[\\/:*?"<>|]/g, '_')}.csv`, data: Buffer.from(toCsv(t.grid)) })) : []
+  return zip([...tables, { name: 'spec.md', data: Buffer.from(toMarkdown(core, f)) }, { name: 'spec.json', data: Buffer.from(JSON.stringify(d, null, 2)) }, ...out])
 }

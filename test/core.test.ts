@@ -3,13 +3,14 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { Core } from '../src/core.ts'
 import { openDb } from '../src/db.ts'
+import { parseTable, toCsv, toTsv } from '../src/tables.ts'
 import type { User } from '../src/types.ts'
 
 export const USERS = JSON.parse(readFileSync(new URL('../config/users.example.json', import.meta.url), 'utf8')) as User[]
 const make = () => {
   const core = new Core(openDb(':memory:'), USERS)
   const u = (id: string) => core.users.get(id)!
-  const s = core.createScreen(u('andrey'), { id: '41', title: 'Отмена заказа', group: 'Заказы', priority: 6, spec: { goal: 'Закрыть заказ', rules: ['Возврат уменьшает кассу'] } })
+  const s = core.createScreen(u('andrey'), { id: '41', title: 'Отмена заказа', group: 'Заказы', spec: { goal: 'Закрыть заказ', rules: ['Возврат уменьшает кассу'] } })
   return { core, u, e: s.edition_id! }
 }
 const err = (status: number, re: RegExp) => (e: any) => e.status === status && re.test(e.message)
@@ -170,6 +171,78 @@ test('опрос: один или несколько вариантов, отв�
   assert.throws(() => core.answerPoll(u('maxim'), one, [0]), err(409, /закрыт/))
   assert.equal(core.getScreen('41').latest_n, 1)
   assert.deepEqual(core.search('прочие доходы'), ['41'])
+})
+
+test('план: порядок, сроки, сдвиг, экран в нескольких приоритетах', () => {
+  const { core, u } = make()
+  core.now = () => '2027-01-10T10:00:00.000Z'
+  core.createScreen(u('andrey'), { id: '5', title: 'Продажа', group: 'x' })
+  const m = u('agent-maxim')
+  core.plan.update(m, [
+    { op: 'add', title: 'А', due: '2027-01-05', screens: ['41', '5'] },
+    { op: 'add', title: 'Б', due: '2027-01-20', screens: ['5'] },
+    { op: 'add', title: 'В', due: '2027-02-28' },
+  ])
+  const v = () => core.plan.view().stages
+  const pr = (id: string) => core.listScreens().find((s) => s.id === id)!.priority
+  const [a, b, c] = v().map((s) => s.stage_id)
+  assert.deepEqual(v().map((s) => s.status), ['late', 'next', 'next'])
+  assert.equal(pr('5'), 1)
+  // перестановка меняет номера и приоритет экранов
+  core.plan.update(u('vitaly'), [{ op: 'move', stage_id: b, place: 1 }])
+  assert.deepEqual(v().map((s) => s.title), ['Б', 'А', 'В'])
+  assert.deepEqual([pr('5'), pr('41')], [1, 2])
+  assert.equal(v()[1].due_before_priority, 1)
+  // сдвиг этого и следующих, конец месяца
+  const r = core.plan.update(m, [{ op: 'shift', from_stage_id: a, days: 7 }], 'задержка')
+  assert.deepEqual(v().map((s) => s.due), ['2027-01-20', '2027-01-12', '2027-03-07'])
+  assert.equal(r.changes.length, 2)
+  // проверка без сохранения
+  const dry = core.plan.update(m, [{ op: 'remove', stage_id: c }], undefined, true)
+  assert.deepEqual([dry.saved, dry.stages.length, v().length], [false, 2, 3])
+  // ошибка в одной правке отменяет все
+  assert.throws(() => core.plan.update(m, [{ op: 'set', stage_id: b, title: 'Испорчено' }, { op: 'screens', stage_id: b, add: ['777'] }]), err(404, /777/))
+  assert.equal(v()[0].title, 'Б')
+  for (const due of ['2027-02-30', '15.01.2027', '2027-1-5', 5]) assert.throws(() => core.plan.update(m, [{ op: 'set', stage_id: b, due }]), err(400, /дата/))
+  assert.throws(() => core.plan.update(u('agent-vitaly'), [{ op: 'shift', days: 1 }]), err(403, /общие/))
+  assert.throws(() => core.plan.update(u('vitaly'), [{ op: 'set', stage_id: b, done: true }]), err(403, /Готовность/))
+  core.plan.update(u('andrey'), [{ op: 'set', stage_id: b, done: true }, { op: 'remove', stage_id: a }])
+  assert.deepEqual(v().map((s) => s.status), ['done', 'now'])
+  assert.equal(pr('41'), null)
+  assert.match(core.plan.markdown(), /\| 2 \| В \| 07\.03\.2027 \| сейчас/)
+  assert.equal(core.plan.view().changes[0].changes.length, 2)
+})
+
+test('таблицы: CSV и TSV туда и обратно, версии, правки', () => {
+  const src = '\uFEFFНомер;Пункт;Часы\r\n2.2.1;"Стенд; ""новый""\nдизайн";4,5\r\n2.2.2;Чат;-3\r\n;;\r\n'
+  const g = parseTable(src)
+  assert.deepEqual(g.rows, [['2.2.1', 'Стенд; "новый"\nдизайн', '4,5'], ['2.2.2', 'Чат', '-3']])
+  assert.deepEqual(parseTable(toCsv(g)), g)
+  assert.deepEqual(parseTable(toTsv(g)), g)
+  assert.deepEqual(parseTable('a,b\n1,2').rows, [['1', '2']])
+  assert.match(toCsv({ columns: ['a'], rows: [['=HYPERLINK(1)'], ['-5'], ['+cmd']] }), /'=HYPER[^]*\r\n-5\r\n'\+cmd/)
+  for (const bad of ['', 'a;a\n1;2', 'a;;b\n1;2;3', 'a;b\n1;2;3', 'a;b\n"1;2']) assert.throws(() => parseTable(bad), (e: any) => e.status === 400, bad)
+
+  const { core, u } = make()
+  const t = core.tables
+  assert.throws(() => t.create(u('agent-vitaly'), { title: 'x', text: 'a' }), err(403, /люди/))
+  t.create(u('andrey'), { id: 'vedomost', title: 'Ведомость', text: src })
+  const r = t.update(u('agent-maxim'), 'vedomost', { base_n: 1, ops: [{ op: 'remove', row: 1 }, { op: 'set', row: 2, column: 'Часы', value: 8 }, { op: 'add', values: { Номер: '2.2.0' }, before: 2 }, { op: 'add_column', column: 'Спринт' }] })
+  assert.deepEqual(t.get('vedomost').rows, [['2.2.0', '', '', ''], ['2.2.2', 'Чат', '8', '']])
+  assert.match(r.summary!, /колонка «Спринт», изменено строк 1, добавлено 1, убрано 1/)
+  assert.throws(() => t.update(u('andrey'), 'vedomost', { base_n: 1, text: 'a' }), err(409, /заново/))
+  assert.throws(() => t.update(u('andrey'), 'vedomost', { base_n: 2, ops: [{ op: 'set', row: 9, column: 'Часы', value: 1 }] }), err(400, /строки 9/))
+  assert.throws(() => t.update(u('andrey'), 'vedomost', { base_n: 2, ops: [{ op: 'set', row: 1, column: 'Нет', value: 1 }] }), err(400, /Есть: Номер/))
+  assert.equal(t.update(u('andrey'), 'vedomost', { base_n: 2, text: toTsv(t.get('vedomost')) }).unchanged, true)
+  assert.equal(t.update(u('andrey'), 'vedomost', { base_n: 2, restore_n: 1 }, true).saved, false)
+  t.update(u('andrey'), 'vedomost', { base_n: 2, restore_n: 1 })
+  assert.deepEqual(t.get('vedomost').rows, g.rows)
+  for (let n = 3; n < 40; n++) t.update(u('andrey'), 'vedomost', { base_n: n, ops: [{ op: 'set', row: 1, column: 'Часы', value: n }] })
+  assert.equal(t.get('vedomost').history.length, 30)
+  core.plan.update(u('andrey'), [{ op: 'add', title: 'Запуск', due: '2027-01-15', screens: ['41'] }])
+  assert.equal(t.get('priorities').rows[0][1], 'Запуск')
+  assert.equal(t.get('screens').rows[0][3], '1')
+  assert.throws(() => t.update(u('andrey'), 'priorities', { base_n: 1, text: 'a' }), err(409, /сама/))
 })
 
 test('обсуждение, журнал, поиск, чужой комментарий', () => {

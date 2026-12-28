@@ -2,8 +2,9 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import type { Core } from './core.ts'
+import { Core } from './core.ts'
 import type { Db } from './db.ts'
+import { toTsv } from './tables.ts'
 import { fileKey, screenMarkdown } from './export.ts'
 
 const run = promisify(execFile)
@@ -29,7 +30,7 @@ export class Hub {
     this.db = core.db
     this.dir = dir
     this.push = push
-    for (const d of ['screens', 'threads', 'polls', 'spec', EVENTS, 'files']) mkdirSync(join(dir, d), { recursive: true })
+    for (const d of ['screens', 'threads', 'polls', 'tables', 'spec', EVENTS, 'files']) mkdirSync(join(dir, d), { recursive: true })
     const ignore = join(dir, '.gitignore')
     if (!existsSync(ignore)) writeFileSync(ignore, '.git-ignored-tmp/\n')
   }
@@ -68,12 +69,17 @@ export class Hub {
     this.writeTimer = null
     for (const id of this.dirty) this.writeScreen(id)
     for (const m of this.months) this.put(join(EVENTS, `${m}.jsonl`), this.lines(this.db.prepare('SELECT * FROM events WHERE substr(at,1,7) = ? ORDER BY id').all(m) as Row[], ['data']))
+    const plan = this.core.plan.dump()
+    this.put('plan.json', JSON.stringify(plan, null, 2) + '\n')
+    this.put('plan.md', this.core.plan.markdown())
+    for (const t of this.core.tables.files()) this.put(`tables/${t.id}.tsv`, toTsv(t.grid))
+    for (const t of this.core.tables.dump()) this.put(`tables/${t.id}.json`, JSON.stringify(t) + '\n')
     this.put('files/index.jsonl', this.lines(this.db.prepare('SELECT * FROM files ORDER BY at, sha').all() as Row[]))
     this.dirty.clear()
     this.months.clear()
     if (!this.push) this.state.pending_since = null
   }
-  private markAll() {
+  markAll() {
     for (const s of this.db.prepare('SELECT id FROM screens').all() as Row[]) this.dirty.add(s.id)
     for (const m of this.db.prepare('SELECT DISTINCT substr(at,1,7) m FROM events').all() as Row[]) this.months.add(m.m)
   }
@@ -165,6 +171,7 @@ export class Hub {
 /** Собирает пустую базу из файлов хранилища. */
 export function restore(db: Db, dir: string) {
   if ((db.prepare('SELECT count(*) c FROM screens').get() as Row).c) throw new Error('База не пустая: восстановление возможно только в новую базу')
+  const core = new Core(db, [{ id: '-', name: '-', role: '', human: true, canVote: true, canDev: true }])
   const read = (d: string, ext: string) => (existsSync(join(dir, d)) ? readdirSync(join(dir, d)).filter((f) => f.endsWith(ext)).sort().map((f) => readFileSync(join(dir, d, f), 'utf8')) : [])
   const jsonl = (t: string) => t.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Row)
   const ins = (table: string, r: Row) => {
@@ -172,7 +179,7 @@ export function restore(db: Db, dir: string) {
     if (!k.every((x) => /^[a-z_]+$/.test(x))) throw new Error(`Неверное поле в ${table}`)
     db.prepare(`INSERT INTO ${table}(${k.join(',')}) VALUES (${k.map(() => '?').join(',')})`).run(...k.map((x) => (r[x] !== null && typeof r[x] === 'object' ? JSON.stringify(r[x]) : r[x])))
   }
-  const count = { screens: 0, editions: 0, votes: 0, notes: 0, polls: 0, events: 0, files: 0 }
+  const count = { screens: 0, editions: 0, votes: 0, notes: 0, polls: 0, tables: 0, events: 0, files: 0 }
   db.exec('BEGIN')
   try {
     for (const t of read('screens', '.json')) {
@@ -193,6 +200,9 @@ export function restore(db: Db, dir: string) {
         for (const v of votes) ins('poll_votes', { ...v, poll_id: p.id })
       }
     for (const t of read(EVENTS, '.jsonl')) for (const e of jsonl(t)) ins('events', e), count.events++
+    for (const t of read('tables', '.json')) core.tables.load(JSON.parse(t)), count.tables++
+    const plan = join(dir, 'plan.json')
+    if (existsSync(plan)) core.plan.load(JSON.parse(readFileSync(plan, 'utf8')))
     const index = join(dir, 'files/index.jsonl')
     if (existsSync(index)) for (const f of jsonl(readFileSync(index, 'utf8'))) ins('files', f), count.files++
     db.exec('COMMIT')

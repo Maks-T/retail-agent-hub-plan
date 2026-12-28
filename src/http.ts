@@ -9,6 +9,7 @@ import { collect, toMarkdown, toZip } from './export.ts'
 import { Files } from './files.ts'
 import { guide, guideText } from './guide.ts'
 import { Hub } from './hub.ts'
+import { toCsv, toTsv } from './tables.ts'
 import { AppError, type User } from './types.ts'
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
@@ -29,8 +30,11 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const say = (data: unknown) => {
     for (const r of live) r.write(`data: ${JSON.stringify(data)}\n\n`)
   }
+  core.plan.upgrade()
   core.onEvent = (e) => {
-    hub.touch(e.screen_id, e.at, e.kind === 'accepted')
+    // правка плана меняет приоритеты сразу у многих экранов
+    if (e.kind === 'plan') hub.markAll()
+    hub.touch(e.screen_id, e.at, e.kind === 'accepted' || e.kind === 'plan')
     say({ type: 'event', event: e })
   }
   hub.onState = () => say({ type: 'storage', storage: hub.state })
@@ -47,7 +51,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     let size = 0
     for await (const c of req) {
       size += c.length
-      if (size > 1 << 20) throw new AppError(413, 'Слишком большой запрос')
+      if (size > 4 << 20) throw new AppError(413, 'Слишком большой запрос')
       parts.push(c)
     }
     try {
@@ -105,11 +109,12 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     createReadStream(path).on('error', () => res.destroy()).pipe(res)
   }
 
+  const linkTo = (id: string, at = '') => `${cfg.publicUrl}/#/s/${encodeURIComponent(id)}${at && `/${at}`}`
   /** Агенту добавляем временные ссылки на картинки и файлы. */
   const withLinks = (user: User, screen: any) => {
     const link = (sha: string | null) => (sha ? cfg.publicUrl + auth.sign('GET', `/files/${sha}`, user) : null)
     const ed = (e: any) => e && { ...e, phone_url: link(e.phone_sha), tablet_url: link(e.tablet_sha) }
-    return { ...screen, actual: ed(screen.actual), proposal: ed(screen.proposal), notes: screen.notes.map((n: any) => ({ ...n, files: n.files.map((f: any) => ({ ...f, url: link(f.sha) })) })) }
+    return { ...screen, link: linkTo(screen.id), polls: screen.polls.map((p: any) => ({ ...p, link: linkTo(screen.id, `poll-${p.id}`) })), actual: ed(screen.actual), proposal: ed(screen.proposal), notes: screen.notes.map((n: any) => ({ ...n, link: linkTo(screen.id, `note-${n.id}`), files: n.files.map((f: any) => ({ ...f, url: link(f.sha) })) })) }
   }
 
   const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
@@ -135,6 +140,22 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       return json(res, 200, { ok: true })
     }
     if (key === 'GET /me') return json(res, 200, { me, users: [...core.users.values()], seen: core.seen(me), last_event: core.events(0, 1).at(-1)?.id ?? 0, storage: hub.state })
+    if (key === 'GET /plan') return json(res, 200, core.plan.view(me))
+    if (key === 'POST /plan') { const b = await body(req); return json(res, 200, core.plan.update(me, b.ops, b.why, b.dry_run === true)) }
+    if (key === 'GET /tables') return json(res, 200, core.tables.list())
+    if (key === 'POST /tables') return json(res, 201, core.tables.create(me, await body(req)))
+    const tab = p.match(/^\/tables\/([a-z0-9-]+)(\/file)?$/)
+    if (tab) {
+      const n = q.get('n') ? int(q.get('n'), 'n') : undefined
+      if (req.method === 'POST' && !tab[2]) { const b = await body(req); return json(res, 200, core.tables.update(me, tab[1], b, b.dry_run === true)) }
+      if (req.method === 'GET') {
+        const t = core.tables.get(tab[1], n)
+        if (!tab[2]) return json(res, 200, { ...t, link: `${cfg.publicUrl}/#/tables/${t.id}` })
+        const csv = q.get('format') !== 'tsv'
+        const name = encodeURIComponent(`${t.title} ${core.now().slice(0, 10)}.${csv ? 'csv' : 'tsv'}`)
+        return void res.writeHead(200, { 'content-type': csv ? 'text/csv; charset=utf-8' : 'text/tab-separated-values; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': `attachment; filename*=UTF-8''${name}` }).end(csv ? toCsv(t) : toTsv(t))
+      }
+    }
     if (key === 'GET /guide') {
       const sections = guide(me, cfg)
       return json(res, 200, { sections, text: guideText(`Инструкция: ${me.name}`, sections) })
@@ -153,7 +174,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       if (q.get('priority')) list = list.filter((s) => s.priority === int(q.get('priority'), 'priority'))
       return json(res, 200, list)
     }
-    if (key === 'POST /screens') return json(res, 201, core.createScreen(me, await body(req)))
+    if (key === 'POST /screens') { const r = core.createScreen(me, await body(req)); return json(res, 201, { ...r, link: linkTo(r.id) }) }
     if (key === 'GET /events') return json(res, 200, q.get('since') ? core.eventsSince(q.get('since')!) : core.events(int(q.get('after') ?? 0, 'after')))
     if (key === 'POST /seen') { core.markSeen(me, (await body(req)).event_id); return json(res, 200, { ok: true }) }
     if (key === 'POST /votes') return json(res, 200, core.voteMany(me, (await body(req)).editions))
@@ -190,9 +211,9 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       const k = `${req.method} ${m[2] ?? ''}`
       if (k === 'GET ') return json(res, 200, via === 'token' ? withLinks(me, core.getScreen(id)) : core.getScreen(id))
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
-      if (k === 'POST /editions') return json(res, 201, core.propose(me, id, await body(req)))
-      if (k === 'POST /notes') { const b = await body(req); return json(res, 201, core.addNote(me, id, b.text, b.files ?? [])) }
-      if (k === 'POST /polls') return json(res, 201, core.createPoll(me, id, await body(req)))
+      if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
+      if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? []); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
+      if (k === 'POST /polls') { const r = core.createPoll(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `poll-${r.poll_id}`) }) }
       if (k === 'POST /dev') return json(res, 200, core.setDev(me, id, (await body(req)).status))
     }
     m = p.match(/^\/editions\/(\d+)\/(vote|reject)$/)
