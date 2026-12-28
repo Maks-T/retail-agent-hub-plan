@@ -284,7 +284,7 @@ function login() {
 // ---------- каркас ----------
 let view = null // { key, render }
 /** Фото участников: public/ava-<логин>.webp. У остальных первая буква имени. */
-const PHOTOS = new Set(['anastasia', 'andrey', 'maxim'])
+const PHOTOS = new Set(['anastasia', 'andrey', 'maxim', 'vitaly'])
 const avatar = (id, cls = '') => {
   const u = S.users[id]
   const owner = u && !u.human ? id.replace(/^agent-/, '') : id
