@@ -75,7 +75,9 @@ export function openDb(path: string): Db {
   `)
   // базы, созданные до появления веток и замечаний. issue: вид замечания, у обычных комментариев пусто
   const has = new Set((db.prepare('PRAGMA table_info(notes)').all() as { name: string }[]).map((c) => c.name))
-  for (const [c, type] of [['parent_id', 'INTEGER REFERENCES notes(id)'], ['resolved_at', 'TEXT'], ['resolved_by', 'TEXT'], ['issue', 'TEXT'], ['state', 'TEXT'], ['urgent', 'INTEGER'], ['doer', 'TEXT'], ['ed_n', 'INTEGER'], ['reactions', "TEXT NOT NULL DEFAULT '{}'"], ['ref', 'TEXT'], ['decision', 'TEXT'], ['spot', 'TEXT'], ['shots', 'TEXT']]) if (!has.has(c)) db.exec(`ALTER TABLE notes ADD COLUMN ${c} ${type}`)
+  for (const [c, type] of [['parent_id', 'INTEGER REFERENCES notes(id)'], ['resolved_at', 'TEXT'], ['resolved_by', 'TEXT'], ['issue', 'TEXT'], ['state', 'TEXT'], ['urgent', 'INTEGER'], ['doer', 'TEXT'], ['ed_n', 'INTEGER'], ['reactions', "TEXT NOT NULL DEFAULT '{}'"], ['ref', 'TEXT'], ['decision', 'TEXT'], ['spot', 'TEXT'], ['shots', 'TEXT'], ['theme', 'TEXT']]) if (!has.has(c)) db.exec(`ALTER TABLE notes ADD COLUMN ${c} ${type}`)
+  // и до общих тем: опрос может стоять в теме
+  if (!(db.prepare('PRAGMA table_info(polls)').all() as { name: string }[]).some((c) => c.name === 'theme_id')) db.exec('ALTER TABLE polls ADD COLUMN theme_id INTEGER')
   // и до появления страницы UI kit
   if (!(db.prepare('PRAGMA table_info(editions)').all() as { name: string }[]).some((c) => c.name === 'page_sha')) db.exec('ALTER TABLE editions ADD COLUMN page_sha TEXT')
   // и до пометки «экран не нужен» у связей

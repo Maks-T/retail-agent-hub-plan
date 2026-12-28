@@ -85,7 +85,7 @@ function menu(trigger, items) {
   return pop(trigger, layer)
 }
 /** Список с поиском, когда вариантов много. options: [[значение, подпись]] */
-function combo(options, value, label) {
+function combo(options, value, label, onpick) {
   const text = h('span', { cls: 'cut' })
   const btn = h('button', { type: 'button', cls: 'combo', role: 'combobox', 'aria-label': label }, text, ic('updown'))
   const find = h('input', { type: 'text', placeholder: 'Найти', 'aria-label': 'Найти', autocomplete: 'off', autofocus: true })
@@ -97,12 +97,12 @@ function combo(options, value, label) {
     const q = find.value.trim().toLocaleLowerCase('ru')
     shown = options.filter((o) => !q || o[1].toLocaleLowerCase('ru').includes(q)).slice(0, 80)
     cur = Math.max(0, Math.min(cur, shown.length - 1))
-    list.replaceChildren(...(shown.length ? shown.map((o, i) => h('button', { type: 'button', tabIndex: -1, role: 'option', 'aria-selected': String(o[0] === value), cls: i === cur ? 'cur' : '', onclick: () => { set(o[0]); btn.focus() } }, h('span', { cls: 'grow' }, o[1]), o[0] === value && ic('check'))) : [h('p', { cls: 'mute' }, 'Ничего не найдено')]))
+    list.replaceChildren(...(shown.length ? shown.map((o, i) => h('button', { type: 'button', tabIndex: -1, role: 'option', 'aria-selected': String(o[0] === value), cls: i === cur ? 'cur' : '', onclick: () => { set(o[0]); btn.focus(); onpick?.(o[0]) } }, h('span', { cls: 'grow' }, o[1]), o[0] === value && ic('check'))) : [h('p', { cls: 'mute' }, 'Ничего не найдено')]))
     list.children[cur]?.scrollIntoView?.({ block: 'nearest' })
   }
   find.addEventListener('input', () => { cur = 0; draw() })
   find.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { cur += e.key === 'ArrowDown' ? 1 : -1; draw() } else if (e.key === 'Enter') { if (shown[cur]) { set(shown[cur][0]); btn.focus() } } else return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { cur += e.key === 'ArrowDown' ? 1 : -1; draw() } else if (e.key === 'Enter') { if (shown[cur]) { set(shown[cur][0]); btn.focus(); onpick?.(shown[cur][0]) } } else return
     e.preventDefault()
   })
   layer.addEventListener('beforetoggle', (e) => { if (e.newState === 'open') { find.value = ''; cur = Math.max(0, options.findIndex((o) => o[0] === value)); if (cur >= 80) cur = 0; draw() } })
@@ -405,19 +405,19 @@ const grip = () => {
 }
 setSide((() => { try { return Number(localStorage.getItem('side')) || WIDE } catch { return WIDE } })())
 function shell(tab, ...content) {
-  const waits = S.list.filter((s) => s.waits_me).length + S.list.reduce((n, s) => n + s.polls_wait_me, 0)
+  const waits = S.list.filter((s) => s.waits_me).length + S.list.reduce((n, s) => n + s.polls_wait_me + s.theme_polls.length, 0)
   const t = (id, href, label, n, call) => h('a', { cls: `tab i-${id}`, href, 'aria-current': tab === id ? 'page' : null }, ic(id), h('span', null, label), n ? h('b', { cls: `num ${call ? 'call' : ''}`, 'aria-label': call ? `ждут вашего ответа: ${n}` : null }, String(n > 999 ? '999+' : n)) : null)
   const focus = document.activeElement?.dataset?.draft
   const sel = focus && [document.activeElement.selectionStart, document.activeElement.selectionEnd]
   const next = [
     h('header', { cls: 'side' }, h('a', { cls: 'brand', href: '#/', 'aria-label': 'Vistegra Discussion Platform, на карту экранов' }, h('img', { cls: 'mark', src: '/mark.png', alt: '' }), h('span', { cls: 'bname' }, h('img', { cls: 'word', src: '/wordmark.png', alt: '' }), h('small', null, 'Discussion Platform'))),
-      h('nav', { 'aria-label': 'Разделы' }, h('small', null, 'Работа'), t('map', '#/', 'Карта'), t('flow', '#/flow', 'Схема'), t('issues', '#/issues', 'Замечания', S.issues.filter((x) => x.waits_me).length, true), t('talk', '#/talk', 'Обсуждения', S.mentions.length, true), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('news', '#/news', 'Новое', S.unread), h('small', null, 'Материалы'), t('proto', '#/proto', 'Прототип'), t('plan', '#/plan', 'План'), t('progress', '#/progress', 'Ход работ'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit')),
+      h('nav', { 'aria-label': 'Разделы' }, h('small', null, 'Работа'), t('map', '#/', 'Карта'), t('issues', '#/issues', 'Замечания', S.issues.filter((x) => x.waits_me).length, true), t('talk', '#/talk', 'Обсуждения', S.mentions.length, true), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('news', '#/news', 'Новое', S.unread), h('small', null, 'Материалы'), t('proto', '#/proto', 'Прототип'), t('plan', '#/plan', 'План'), t('progress', '#/progress', 'Ход работ'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit')),
       h('div', { cls: 'user' }, menu(h('button', { type: 'button', cls: 'userbtn', 'aria-label': `Меню, ${S.me.name}` }, avatar(S.me.id), h('span', { cls: 'who' }, h('b', null, S.me.name), h('small', null, S.me.role)), ic('updown')), [
-        ['flow', 'Схема', '#/flow', 'only-s'], ['plan', 'План', '#/plan', 'only-s'], ['proto', 'Прототип', '#/proto', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], S.me.canVote && ['plus', 'Добавить экран', '#/new', 'only-s'],
+        ['plan', 'План', '#/plan', 'only-s'], ['proto', 'Прототип', '#/proto', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], S.me.canVote && ['plus', 'Добавить экран', '#/new', 'only-s'],
         ['zip', 'Скачать ТЗ и снимки, ZIP', '/api/export?format=zip'], ['file', 'Скачать ТЗ текстом', '/api/export?format=md'], '-',
         ['settings', 'Профиль и уведомления', '#/settings'], ['book', 'Как пользоваться', '#/guide'], ['logout', 'Выйти', act(async () => { await pushOff().catch(() => {}); await api('POST', '/logout'); location.reload() })], verLine()]), verLine()), grip()),
     S.storage?.error ? h('div', { cls: 'warn', role: 'status' }, ic('alert'), S.storage.error) : '',
-    h('main', { cls: tab === 'flow' || tab === 'map' && !location.hash.startsWith('#/s/') ? 'wide' : null }, content)]
+    h('main', { cls: tab === 'map' && !location.hash.startsWith('#/s/') ? 'wide' : null }, content)]
   // страницу UI kit при живом обновлении не трогаем: иначе она перезагрузится под рукой
   const was = $app.querySelector('main > .kitlive'), now = next[2].querySelector(':scope > .kitlive')
   if (was && now && was.dataset.key === now.dataset.key) {
@@ -443,7 +443,7 @@ const badge = (s) => s.skip ? h('span', { cls: 'tag no' }, ic('ban'), s.state ==
   : h('span', { cls: 'tag' }, ic('x'), 'Отклонено')
 
 // ---------- карта ----------
-const FICON = { all: 'map', me: 'user', ok: 'review', chg: 'branch', ask: 'help', poll: 'poll', nospec: 'nofile', dev: 'code', open: 'talk', done: 'check' }
+const FICON = { theme: 'layers', all: 'map', me: 'user', ok: 'review', chg: 'branch', ask: 'help', poll: 'poll', nospec: 'nofile', dev: 'code', open: 'talk', done: 'check' }
 const FILTERS = [
   ['all', 'Все', () => true],
   ['me', 'Ждут меня', (s) => s.waits_me],
@@ -454,15 +454,36 @@ const FILTERS = [
   ['nospec', 'Без ТЗ', (s) => !s.has_spec && !s.skip],
   ['dev', 'В разработке', (s) => s.dev === 'doing' || s.dev === 'review'],
 ]
+const byPrio = (s) => S.prio === '' || (S.prio === 'any' ? s.priority !== null : s.priority === Number(S.prio))
+const filterFn = () => FILTERS.find((f) => f[0] === S.filter)[2]
+/** Один раздел, два вида: карточки и схема. Поиск, фильтр и приоритет у них общие. */
+const mapSwitch = (flow) => h('nav', { cls: 'seg mapsw', 'aria-label': 'Вид карты' }, [['map', 'Карточки', '#/', !flow], ['flow', 'Схема', '#/flow', flow]].map(([i, t, href, on]) => h('a', { cls: 'chip', href, 'aria-current': on ? 'page' : null }, ic(i), t)))
+const prioSelect = (onchange) => {
+  const prios = [...new Set(S.list.map((s) => s.priority).filter((p) => p !== null))].sort((a, b) => a - b)
+  const sel = h('select', { 'aria-label': 'Приоритет', onchange: () => { S.prio = sel.value; onchange() } }, h('option', { value: '' }, 'Любой приоритет'), h('option', { value: 'any' }, 'Только с приоритетом'), prios.map((p) => h('option', { value: String(p) }, `Приоритет ${p}`)))
+  sel.value = S.prio
+  return sel
+}
+/** Для схемы: какие экраны подходят под фильтр (null, если фильтра нет), и сами поля. */
+const mapFilter = {
+  ids: () => (S.filter === 'all' && S.prio === '' && !S.found ? null : new Set(S.list.filter((s) => (!S.found || S.found.has(s.id)) && byPrio(s) && filterFn()(s)).map((s) => s.id))),
+  controls: (onchange) => {
+    const base = S.list.filter((s) => /^\d/.test(s.id) && (!S.found || S.found.has(s.id)) && byPrio(s))
+    const f = h('select', { 'aria-label': 'Фильтр', onchange: () => { S.filter = f.value; onchange() } }, FILTERS.filter(([id]) => id !== 'me' || S.me.canVote).map(([id, label, fn]) => h('option', { value: id }, id === 'all' ? 'Все экраны' : `${label}: ${base.filter(fn).length}`)))
+    f.value = S.filter
+    return [f, prioSelect(onchange), S.found && h('span', { cls: 'fq' }, h('span', { cls: 'cut' }, `Поиск: ${S.q.trim()}`), h('button', { type: 'button', 'aria-label': 'Убрать поиск', onclick: () => { S.q = ''; S.found = null; onchange() } }, ic('x')))]
+  },
+  clear: () => { S.filter = 'all'; S.prio = ''; S.q = ''; S.found = null },
+}
 let searchTimer
 function mapPage() {
   const box = h('div')
   const all = h('button', { type: 'button', cls: 'btn ghost sm foldall' })
   const chips = h('div', { cls: 'chips', role: 'group', 'aria-label': 'Фильтры' })
   const draw = () => {
-    const base = S.list.filter((s) => s.id !== KIT && (!S.found || S.found.has(s.id)) && (S.prio === '' || (S.prio === 'any' ? s.priority !== null : s.priority === Number(S.prio))))
+    const base = S.list.filter((s) => s.id !== KIT && (!S.found || S.found.has(s.id)) && byPrio(s))
     chips.replaceChildren(...FILTERS.filter(([id]) => id !== 'me' || S.me.canVote).map(([id, label, fn]) => h('button', { cls: 'chip', 'aria-pressed': String(S.filter === id), onclick: () => { S.filter = id; draw() } }, ic(FICON[id]), label, h('b', null, String(base.filter(fn).length)))))
-    const fn = FILTERS.find((f) => f[0] === S.filter)[2]
+    const fn = filterFn()
     const list = base.filter(fn)
     const groups = Map.groupBy(list, (s) => s.group)
     // При поиске и фильтрах разделы раскрыты, чтобы найденное не пряталось
@@ -497,12 +518,10 @@ function mapPage() {
       } catch (e) { toast(e.message) }
     }, 250)
   })
-  const prios = [...new Set(S.list.map((s) => s.priority).filter((p) => p !== null))].sort((a, b) => a - b)
-  const sel = h('select', { 'aria-label': 'Приоритет', onchange: () => { S.prio = sel.value; draw() } }, h('option', { value: '' }, 'Любой приоритет'), h('option', { value: 'any' }, 'Только с приоритетом'), prios.map((p) => h('option', { value: String(p) }, `Приоритет ${p}`)))
-  sel.value = S.prio
+  const sel = prioSelect(() => draw())
   const size = h('div', { cls: 'seg', role: 'group', 'aria-label': 'Размер экранов' }, [[true, 'big', 'Крупно'], [false, 'small', 'Мелко']].map(([v, i, l]) => h('button', { 'aria-pressed': String(S.big === v), 'aria-label': l, 'data-tip': l, onclick: () => { S.big = v; try { localStorage.setItem('big', v ? '1' : '0') } catch {} for (const [k, b] of [...size.children].entries()) b.setAttribute('aria-pressed', String((k === 0) === v)); draw() } }, ic(i))))
   draw()
-  shell('map', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Карта экранов'), S.me.canVote && h('a', { cls: 'btn pri addbtn', href: '#/new' }, ic('plus'), 'Добавить экран')), h('div', { cls: 'tools' }, h('div', { cls: 'find' }, ic('search'), search), sel, size), h('div', { cls: 'row filters' }, chips, all), box)
+  shell('map', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Карта экранов'), mapSwitch(false), S.me.canVote && h('a', { cls: 'btn pri addbtn', href: '#/new' }, ic('plus'), 'Добавить экран')), h('div', { cls: 'tools' }, h('div', { cls: 'find' }, ic('search'), search), sel, size), h('div', { cls: 'row filters' }, chips, all), box)
 }
 /** Этапы экрана по порядку: [ключ, название, процент]. Процент приходит с сервера. */
 const STEPS = [['empty', 'ТЗ нет', 0], ['spec', 'ТЗ написано', 10], ['agreed', 'ТЗ согласовано', 25], ['doing', 'В работе', 50], ['review', 'На проверке', 80], ['done', 'Готово', 100]]
@@ -810,7 +829,7 @@ function kitPage(ed, before) {
 const iconLink = (icon, label, href, file) => h('a', { cls: 'icon', href, download: file, 'aria-label': label, 'data-tip': label }, ic(icon))
 async function screenPage(id) {
   const s = await api('GET', `/screens/${encodeURIComponent(id)}`)
-  return () => {
+  const draw = () => {
     const { actual, proposal } = s
     const both = actual && proposal
     const tab = both ? (S.tab[id] ?? 'new') : proposal ? 'new' : 'now'
@@ -830,7 +849,7 @@ async function screenPage(id) {
     const live = id === KIT && kitPage(ed, before)
     const meta = [s.group, s.base].filter(Boolean).join(' · ')
     shell(id === KIT ? 'kit' : 'map',
-      id !== KIT && h('div', { cls: 'row nav' }, h('a', { cls: 'btn ghost back', href: '#/' }, ic('left'), 'К карте'), h('span', { cls: 'grow' }), go(-1, 'Предыдущий'), go(1, 'Следующий')),
+      id !== KIT && h('div', { cls: 'row nav' }, h('a', { cls: 'btn ghost back', href: '#/' }, ic('left'), 'К карте'), h('span', { cls: 'grow' }), go(-1, 'Предыдущий'), go(1, 'Следующий')), themeBars(s),
       h('div', { cls: 'row' }, h('h1', { cls: 'grow' }, full(s)), shareBtn(s, '', '', 'Поделиться')),
       id === KIT ? h('p', { cls: 'mute' }, 'Единые правила оформления. Все экраны рисуют только по ним.') : h('p', { cls: 'mute' }, meta, ' ', S.me.canVote && h('button', { cls: 'link small', onclick: () => metaDialog(s) }, 'Изменить')),
       s.plan.length > 0 && h('p', { cls: 'small' }, 'План: ', s.plan.map((p, i) => [i > 0 && '; ', h('a', { href: `#/plan/${p.stage_id}` }, `${p.n}. ${p.title}`), p.done_at ? ', готово' : p.due ? `, до ${day(p.due)}` : ''])),
@@ -851,6 +870,7 @@ async function screenPage(id) {
           actual && !actual.skip && id !== KIT && devBox(s),
           decisionsBox(s), notesBox(s), historyBox(s))))
   }
+  return Object.assign(draw, { themes: s.themes })
 }
 function editionHead(s, ed, tab) {
   if (!ed) return h('p', { cls: 'mute' }, 'Действующей редакции нет. Последнее предложение отклонили.')
@@ -993,7 +1013,7 @@ function noteView(s, n) {
   const root = n.parent_id ? s.notes.find((x) => x.id === n.parent_id) : n
   const del = act(async () => { if (await ask('Удалить комментарий?', s.notes.some((x) => x.parent_id === n.id) ? 'Текст исчезнет у всех, вернуть его будет нельзя. Ответы останутся.' : 'Он исчезнет у всех, вернуть его будет нельзя.', { label: 'Удалить', danger: true })) { await api('DELETE', `/notes/${n.id}`); await refresh() } })
   return h('article', { cls: `msg ${n.author === S.me.id ? 'my' : S.users[n.author]?.human ? '' : 'bot'}`, id: `at-note-${n.id}` }, avatar(n.author), h('div', { cls: 'msgbody' },
-    h('div', { cls: 'msgtop' }, who(n.author, n.at, n.edited_at ? ', изменён' : ''), menu(iconBtn('more', 'Действия'), [n.text && openAsk(s, root) && ['review', 'Записать как решение', () => decideDialog(s, root, n.text)], ['link', 'Скопировать ссылку', () => shareLink(s, `note-${n.id}`, what)], n.author === S.me.id && n.text && ['edit', 'Править', () => editNote(n)], mine(n.author) && '-', mine(n.author) && ['trash', 'Удалить', del, 'red']])),
+    h('div', { cls: 'msgtop' }, who(n.author, n.at, n.edited_at ? ', изменён' : ''), menu(iconBtn('more', 'Действия'), [n.text && openAsk(s, root) && ['review', 'Записать как решение', () => decideDialog(s, root, n.text)], ['link', 'Скопировать ссылку', () => shareLink(s, `note-${n.id}`, what)], !s.theme && s.id !== KIT && !n.parent_id && !n.issue && !n.shots && !n.decision && (S.me.canVote || n.author === S.me.id) && ['layers', 'Обсудить вместе с другими экранами', () => startTheme([s.id], { note: n })], n.author === S.me.id && n.text && ['edit', 'Править', () => editNote(n)], mine(n.author) && '-', mine(n.author) && ['trash', 'Удалить', del, 'red']])),
     n.text && h('p', { cls: 'bubble' }, linkify(n.text)), n.files.length > 0 && h('div', { cls: 'files' }, n.files.map(fileLink)), reacts(n),
     S.mentions.some((x) => x.note_id === n.id) && h('div', { cls: 'row small' }, h('span', { cls: 'tag no' }, ic('at'), n.shots?.state === 'waiting' && ownsShots() ? 'Ждёт вашего решения' : 'Ждёт вашего ответа'), !(n.shots?.state === 'waiting' && ownsShots()) && doneBtn(n.id))))
 }
@@ -1091,11 +1111,13 @@ const issueRow = (x) => {
 }
 /** Форма нового комментария или ответа в ветке. */
 function noteForm(s, parent = null) {
-  const key = parent ? `reply:${parent}` : `note:${s.id}`
+  const T = s.theme
+  if (T) parent = T.id
+  const key = T ? `theme:${T.id}` : parent ? `reply:${parent}` : `note:${s.id}`
   const files = (S.drafts[`${key}:files`] ??= [])
   const up = attach(files)
   const { list, pick } = up
-  const label = parent ? 'Ответ' : 'Новая тема'
+  const label = T ? 'Сообщение' : parent ? 'Ответ' : 'Новая тема'
   const area = draft(key, h('textarea', { placeholder: `${label}. Напишите @, чтобы позвать участника`, 'aria-label': label, rows: parent ? 2 : 3, maxLength: 10000 }))
   const ref = !parent && S.drafts[`${key}:ref`]
   const spot = !parent && S.drafts[`${key}:spot`]
@@ -1106,15 +1128,31 @@ function noteForm(s, parent = null) {
     await api('POST', `/screens/${encodeURIComponent(s.id)}/notes`, { text: area.value, files: files.map((f) => f.sha), reply_to: parent, about: ref || undefined, spot: spot || undefined })
     clear()
     await refresh()
-  }) }, spot && spotQuote(s, spot, null, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать место', onclick: () => { delete S.drafts[`${key}:spot`]; view.render() } }, ic('x'))), ref && quote(s, ref, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать ссылку на пункт', onclick: () => { delete S.drafts[`${key}:ref`]; view.render() } }, ic('x'))), withNames(area), list, h('div', { cls: 'composebar' }, iconBtn('clip', 'Приложить файл', () => pick.click()), iconBtn('at', 'Позвать участника', () => { area.focus(); area.setRangeText(/(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '@' : ' @', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')) }), !parent && iconBtn('poll', 'Создать опрос', () => pollDialog(s)),
-    h('span', { cls: 'grow' }), parent && h('button', { cls: 'btn ghost sm', type: 'button', onclick: act(async () => { clear(); await refresh() }) }, 'Отмена'), h('button', { cls: 'btn pri sm', type: 'submit' }, ic('send'), parent ? 'Ответить' : 'Отправить'), pick))
+  }) }, spot && spotQuote(s, spot, null, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать место', onclick: () => { delete S.drafts[`${key}:spot`]; view.render() } }, ic('x'))), ref && quote(s, ref, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать ссылку на пункт', onclick: () => { delete S.drafts[`${key}:ref`]; view.render() } }, ic('x'))), withNames(area), list, h('div', { cls: 'composebar' }, iconBtn('clip', 'Приложить файл', () => pick.click()), iconBtn('at', 'Позвать участника', () => { area.focus(); area.setRangeText(/(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '@' : ' @', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')) }), (!parent || (T && T.state !== 'closed')) && iconBtn('poll', 'Создать опрос', () => pollDialog(s)), !parent && s.id !== KIT && iconBtn('layers', 'Обсудить вместе с другими экранами', () => startTheme([s.id], { text: area.value })),
+    h('span', { cls: 'grow' }), parent && !T && h('button', { cls: 'btn ghost sm', type: 'button', onclick: act(async () => { clear(); await refresh() }) }, 'Отмена'), h('button', { cls: 'btn pri sm', type: 'submit' }, ic('send'), parent && !T ? 'Ответить' : 'Отправить'), pick))
 }
+const NAMES = (xs) => { const n = xs.map((x) => (/^\d/.test(x.id) ? `№${x.id}` : `«${x.title}»`)); return n.length > 1 ? `${n.slice(0, -1).join(', ')} и ${n.at(-1)}` : n[0] }
+/** Экран обсуждают или согласуют вместе с другими: предупреждаем, но не запрещаем. */
+const themeBars = (s) => s.themes.filter((t) => t.state !== 'closed').map((t) => {
+  const rest = t.screens.filter((x) => x.id !== s.id), me = t.screens.find((x) => x.id === s.id), left = rest.filter((x) => x.point === 'waiting'), bad = rest.filter((x) => x.point === 'rejected')
+  const [head, text] = t.state === 'open' ? [`Обсуждаем вместе с ${NAMES(rest)}`, 'Решение может изменить и это ТЗ. Перед согласованием лучше его дождаться.']
+    : t.state === 'again' ? ['Проверьте этот экран ещё раз', bad.length ? `На ${NAMES(bad)} общее решение не приняли.` : 'Общее решение здесь не приняли, его нужно обсудить снова.']
+    : me.point === 'same' ? [`Решение уже есть, этот экран не меняем`, `Ждём согласия по ${NAMES(left)}.`]
+    : left.length ? [`Согласуйте вместе с ${NAMES(left)}`, `${me.point === 'accepted' ? 'Этот экран уже согласован. ' : ''}${left.length > 1 ? 'Те экраны ещё не согласованы: если их' : 'Тот экран ещё не согласован: если его'} изменят, этот тоже придётся менять.`] : ['Осталось согласовать этот экран', 'Остальные экраны темы уже согласованы.']
+  return h('a', { cls: 'thbar', href: `#/t/${t.id}` }, ic('talk'), h('span', { cls: 'grow' }, h('b', null, head), h('small', null, `Общая тема «${t.title}». ${text}`)), h('span', { cls: 'btn' }, 'Открыть тему'))
+})
+const TSTATE = { open: ['Обсуждаем', 'new'], waiting: ['Ждём согласия', 'ask'], again: ['Проверить решение', 'no'], closed: ['Закрыта', 'ok'] }
+const themeLinks = (s) => s.themes.length > 0 && h('div', { cls: 'thlinks' }, h('h3', null, 'Общие темы'), s.themes.map((t) => h('a', { href: `#/t/${t.id}` }, h('span', { cls: 'grow' }, h('b', null, t.title), h('small', { cls: 'mute' }, t.decision ? `Решили: ${t.decision}` : `Вместе с ${NAMES(t.screens.filter((x) => x.id !== s.id))}`)), h('span', { cls: `tag ${TSTATE[t.state][1]}` }, TSTATE[t.state][0]))))
+/** Страница общей темы и окно новой темы лежат отдельно и грузятся по необходимости. */
+let themesKit
+const themeKit = async () => (themesKit ??= (await import('/themes.js')).default({ S, h, ic, api, act, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, name, when, avatar, noteView, noteForm, pollView, specView, fieldsOf, copyText, withNames, draft, spotCrop, SPEC, KIT, mine }))
+const startTheme = (ids, o) => themeKit().then((k) => k.start(ids, o)).catch((e) => toast(e.message))
 function notesBox(s) {
   const all = [...s.notes.filter((n) => !n.parent_id).map((n) => [n.at, () => threadView(s, n)]), ...s.polls.map((p) => [p.at, () => pollView(s, p)])].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
   const label = (iso) => { const d = new Date(iso), n = new Date(); return d.toDateString() === n.toDateString() ? 'Сегодня' : d.toDateString() === new Date(n - 864e5).toDateString() ? 'Вчера' : d.toLocaleDateString('ru', { day: 'numeric', month: 'long', year: d.getFullYear() === n.getFullYear() ? undefined : 'numeric' }) }
   let last = ''
   return h('section', { cls: 'panel talk', id: 'at-talk' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, ic('talk'), 'Обсуждение'), h('button', { cls: 'btn ghost sm', onclick: () => issueDialog(s.id) }, ic('bug'), 'Сообщить о проблеме'), shareBtn(s, 'talk', 'обсуждение')),
-    !all.length && h('p', { cls: 'mute' }, 'Пока никто не писал. Начните первую тему.'),
+    themeLinks(s), !all.length && !s.themes.length && h('p', { cls: 'mute' }, 'Пока никто не писал. Начните первую тему.'),
     all.map(([at, view]) => { const d = label(at), sep = d !== last && h('p', { cls: 'marker' }, h('span', null, d)); last = d; return [sep, view()] }), noteForm(s))
 }
 function pollView(s, p) {
@@ -1153,7 +1191,7 @@ function pollDialog(s, p) {
   const f = h('form', { onsubmit: act(async () => {
     const options = [...opts.children].map((i) => i.value.trim()).filter(Boolean)
     if (options.length < 2) return toast('Нужно хотя бы два варианта')
-    const b = { question: f.question.value, options, multi: f.multi.checked }
+    const b = { question: f.question.value, options, multi: f.multi.checked, topic_id: s.theme?.id }
     await (p ? api('PATCH', `/polls/${p.id}`, b) : api('POST', `/screens/${encodeURIComponent(s.id)}/polls`, b))
     if (p) delete S.drafts[`poll:${p.id}`]
     d.close(); await refresh()
@@ -1439,7 +1477,8 @@ function reviewPage() {
   }) }, ''))
   const groups = Map.groupBy(list, (s) => s.group)
   const polls = S.list.filter((s) => s.polls_wait_me)
-  shell('review', h('h1', null, 'Ждут вашего ответа'), polls.length > 0 && h('section', { cls: 'panel' }, h('h2', null, ic('poll'), 'Опросы'), polls.map((s) => h('a', { cls: 'note pollink', href: url(s.id) }, h('b', null, full(s)), ` · ${plural(s.polls_wait_me, 'опрос', 'опроса', 'опросов')}`))), !list.length && !polls.length ? h('div', { cls: 'empty' }, ic('review'), 'Всё согласовано, новых предложений нет') : [...groups].map(([g, items]) => {
+  const themed = S.list.flatMap((s) => s.theme_polls)
+  shell('review', h('h1', null, 'Ждут вашего ответа'), polls.length + themed.length > 0 && h('section', { cls: 'panel' }, h('h2', null, ic('poll'), 'Опросы'), themed.map((t) => h('a', { cls: 'note pollink', href: `#/t/${t.id}/poll-${t.poll_id}` }, h('b', null, t.title), ' · общая тема')), polls.map((s) => h('a', { cls: 'note pollink', href: url(s.id) }, h('b', null, full(s)), ` · ${plural(s.polls_wait_me, 'опрос', 'опроса', 'опросов')}`))), !list.length && !polls.length && !themed.length ? h('div', { cls: 'empty' }, ic('review'), 'Всё согласовано, новых предложений нет') : [...groups].map(([g, items]) => {
     const free = items.filter(can)
     return h('section', { cls: 'panel' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, g), free.length > 1 && h('button', { cls: 'link', onclick: () => { const all = free.every((s) => S.picked.has(s.open.id)); for (const s of free) all ? S.picked.delete(s.open.id) : S.picked.add(s.open.id); view.render() } }, free.every((s) => S.picked.has(s.open.id)) ? 'Снять' : `Выбрать ${free.length}`)),
       items.map((s) => {
@@ -1451,7 +1490,7 @@ function reviewPage() {
         })
         const sha = s.phone_sha ?? s.tablet_sha
         return h('div', { cls: 'rev' }, h('label', { cls: 'check' }, box), sha && h('img', { cls: 'pic', src: `/files/${sha}`, alt: '', loading: 'lazy', onclick: () => zoom(`/files/${sha}`, s.title) }),
-          h('div', { cls: 'grow' }, h('a', { href: url(s.id) }, h('b', null, full(s))), h('div', { cls: 'row' }, badge(s), s.state === 'changing' && h('span', { cls: 'tag' }, `редакция ${s.open.n}`), s.questions > 0 && h('span', { cls: 'tag ask' }, 'Сначала ответьте на вопросы'), !s.has_spec && !s.skip && h('span', { cls: 'tag' }, 'Только снимки, без ТЗ')), det))
+          h('div', { cls: 'grow' }, h('a', { href: url(s.id) }, h('b', null, full(s))), h('div', { cls: 'row' }, badge(s), s.state === 'changing' && h('span', { cls: 'tag' }, `редакция ${s.open.n}`), s.questions > 0 && h('span', { cls: 'tag ask' }, 'Сначала ответьте на вопросы'), !s.has_spec && !s.skip && h('span', { cls: 'tag' }, 'Только снимки, без ТЗ'), s.themes.map((t) => h('a', { cls: 'tag new', href: `#/t/${t.id}` }, ic('layers'), `Вместе с другими: ${t.title}`))), det))
       }))
   }), bar)
   count()
@@ -1469,6 +1508,11 @@ const EV = {
   prototype: (d) => `прототип, версия ${d.proto_n}: ${d.why}`,
   dev: (d) => `разработка: ${DEV[d.to].toLowerCase()}`,
   note: (d) => (d.reply_to ? 'ответ: ' : '') + (d.text || plural(d.files, 'файл', 'файла', 'файлов')),
+  theme: (d) => `общая тема на ${plural(d.screens.length, 'экран', 'экрана', 'экранов')}${d.text ? `: ${d.text}` : ''}`,
+  theme_set: (d) => `в теме ${d.changes.join(', ')}`,
+  theme_draft: (d) => `черновик решения: ${d.text}`,
+  theme_decided: (d) => `решение: ${d.text}`,
+  theme_closed: () => 'тема закрыта: всё согласовано',
   issue: (d) => `новое замечание${d.urgent ? ', срочно' : ''}: ${d.text}`,
   issue_set: (d) => `замечание «${d.text}»: ${[...d.changes, d.comment].filter(Boolean).join(', ')}`,
   issue_moved: (d) => `замечание перенесено на экран №${d.to}`,
@@ -1491,7 +1535,7 @@ const EV = {
   talk_deleted: () => 'обсуждения экрана очищены',
   meta: () => 'изменены название, группа или приоритет',
 }
-const EVI = { groups: 'flow', links: 'branch', shots: 'image', shots_set: 'image', screen_deleted: 'trash', talk_deleted: 'trash', react: 'thumbup', vote_back: 'undo', issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
+const EVI = { theme: 'layers', theme_set: 'layers', theme_draft: 'ai', theme_decided: 'check', theme_closed: 'check', groups: 'flow', links: 'branch', shots: 'image', shots_set: 'image', screen_deleted: 'trash', talk_deleted: 'trash', react: 'thumbup', vote_back: 'undo', issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
 /** Значок события и его цвет: зелёный согласие и готово, красный несогласие и ошибки, жёлтый ждёт действия, серый отмена и удаление. */
 function evMark(e) {
   const d = e.data
@@ -1502,7 +1546,7 @@ function evMark(e) {
   if (e.kind === 'accepted') return [EVI.accepted, d.skip ? 'dim' : 'good']
   if (e.kind === 'dev') return { done: ['check', 'good'], review: ['code', 'wait'], none: ['code', 'dim'] }[d.to] ?? ['code', '']
   if (e.kind === 'issue_set') { const to = d.changes?.find((x) => x.includes('→')) ?? ''; return / → (Закрыто|В ТЗ.*)$/.test(to) ? ['check', 'good'] : to.endsWith('Проверить') ? ['bug', 'wait'] : to.endsWith('Не делаем') ? ['ban', 'dim'] : ['bug', ''] }
-  return [EVI[e.kind] ?? 'edit', { rejected: 'bad', issue: 'bad', note_resolved: 'good', vote_back: 'dim', screen_deleted: 'dim', talk_deleted: 'dim', note_deleted: 'dim', poll_deleted: 'dim', poll_closed: 'dim' }[e.kind] ?? '']
+  return [EVI[e.kind] ?? 'edit', { rejected: 'bad', issue: 'bad', note_resolved: 'good', theme_decided: 'good', theme_closed: 'good', vote_back: 'dim', screen_deleted: 'dim', talk_deleted: 'dim', note_deleted: 'dim', poll_deleted: 'dim', poll_closed: 'dim' }[e.kind] ?? '']
 }
 // ---------- прототип ----------
 const mb = (n) => `${(n / 1048576).toFixed(1).replace('.', ',')} МБ`
@@ -1530,6 +1574,7 @@ async function protoPage() {
 const TOPICS = [
   ['open', 'Открытые', (t) => !t.closed && !t.issue],
   ['me', 'Ждут меня', (t) => !t.closed && (t.kind === 'poll' ? S.me.canVote && !t.voted.includes(S.me.id) : t.note_ids.some((id) => S.mentions.some((m) => m.note_id === id)))],
+  ['theme', 'Общие', (t) => t.kind === 'theme'],
   ['poll', 'Опросы', (t) => t.kind === 'poll'],
   ['done', 'Решённые', (t) => t.closed && !t.issue],
   ['all', 'Все', (t) => !t.issue],
@@ -1544,32 +1589,18 @@ async function talkPage() {
       box.replaceChildren(show.length ? h('div', { cls: 'panel topics' }, show.map(topicRow)) : h('div', { cls: 'empty' }, ic('talk'), S.topics === 'me' ? 'Вашего ответа никто не ждёт' : 'Здесь пока нет тем'))
     }
     draw()
-    shell('talk', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Обсуждения'), h('button', { cls: 'btn pri', onclick: topicDialog }, ic('plus'), 'Новая тема')), chips, box)
+    shell('talk', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Обсуждения'), h('button', { cls: 'btn pri', onclick: () => startTheme([]) }, ic('plus'), 'Новая тема')), chips, box)
   }
 }
 const topicRow = (t) => {
   const wait = TOPICS[1][2](t)
   const word = t.kind === 'poll' ? ['голос', 'голоса', 'голосов'] : ['ответ', 'ответа', 'ответов']
-  return h('a', { cls: 'topic', href: `${url(t.screen_id)}/${t.kind}-${t.id}` }, avatar(t.author),
-    h('div', { cls: 'grow' }, h('b', { cls: 'subj' }, t.text || (t.files ? plural(t.files, 'файл', 'файла', 'файлов') : 'Комментарий удалён')),
-      h('div', { cls: 'row small mute' }, h('span', { cls: 'where' }, full({ id: t.screen_id, title: t.title })), t.ref && h('span', { cls: 'where cut about' }, `${fieldsOf(t.screen_id)[t.ref.field]}: ${t.ref.text}`), t.spot && h('span', { cls: 'where about' }, `Место на снимке: ${SHOT[t.spot.side].toLowerCase()}`), t.kind === 'poll' && h('span', { cls: 'tag new' }, ic('poll'), 'Опрос'), t.shots && h('span', { cls: 'tag new' }, ic('image'), 'Новый снимок'), wait && h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вас'), t.closed && h('span', { cls: 'tag ok' }, ic('check'), t.kind === 'poll' ? 'Закрыт' : ended(t)))),
+  return h('a', { cls: 'topic', href: t.theme ? `#/t/${t.id}` : `${url(t.screen_id)}/${t.kind}-${t.id}` }, avatar(t.author),
+    h('div', { cls: 'grow' }, h('b', { cls: 'subj' }, t.theme?.title || t.text || (t.files ? plural(t.files, 'файл', 'файла', 'файлов') : 'Комментарий удалён')),
+      h('div', { cls: 'row small mute' }, t.theme ? h('span', { cls: 'where' }, ic('layers'), `Общая тема: ${t.theme.screens.map((x) => (/^\d/.test(x) ? `№${x}` : S.list.find((y) => y.id === x)?.title ?? x)).join(', ')}`) : h('span', { cls: 'where' }, full({ id: t.screen_id, title: t.title })), t.theme && !t.closed && h('span', { cls: `tag ${TSTATE[t.theme.state][1]}` }, TSTATE[t.theme.state][0]), t.ref && !t.theme && h('span', { cls: 'where cut about' }, `${fieldsOf(t.screen_id)[t.ref.field]}: ${t.ref.text}`), t.spot && h('span', { cls: 'where about' }, `Место на снимке: ${SHOT[t.spot.side].toLowerCase()}`), t.kind === 'poll' && h('span', { cls: 'tag new' }, ic('poll'), 'Опрос'), t.shots && h('span', { cls: 'tag new' }, ic('image'), 'Новый снимок'), wait && h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вас'), t.closed && h('span', { cls: 'tag ok' }, ic('check'), t.kind === 'poll' ? 'Закрыт' : ended(t)))),
     h('div', { cls: 'faces', 'aria-hidden': 'true' }, t.people.slice(0, 4).map((id) => avatar(id, 's'))),
     h('div', { cls: 'last small' }, h('b', null, plural(t.replies, ...word)), h('span', { cls: 'mute' }, t.replies ? `${name(t.last_by)}, ${when(t.last_at)}` : when(t.at))))
 }
-function topicDialog() {
-  const sel = combo(S.list.map((s) => [s.id, full(s)]), S.list.some((s) => s.id === 'общие') ? 'общие' : S.list[0].id, 'К какому экрану')
-  const area = h('textarea', { required: true, maxLength: 10000, placeholder: 'Напишите @, чтобы позвать участника', 'aria-label': 'Сообщение' })
-  const d = h('dialog', { onclose: () => d.remove() }, h('form', { onsubmit: act(async () => {
-    const r = await api('POST', `/screens/${encodeURIComponent(sel.value)}/notes`, { text: area.value })
-    d.close()
-    location.hash = `${url(sel.value)}/note-${r.note_id}`
-  }) }, h('h2', null, 'Новая тема'), h('div', { cls: 'f' }, h('span', null, 'К какому экрану'), sel.el), h('label', { cls: 'f' }, h('span', null, 'Сообщение'), withNames(area)),
-    h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Создать'), h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена'))))
-  document.body.append(d)
-  openDialog(d)
-  area.focus()
-}
-
 /** Подробности события: о каком пункте, что изменилось, и куда перейти. */
 function newsMore(e) {
   if (e.kind === 'links' || e.kind === 'groups') return [e.data.total > 1 && h('ul', { cls: 'evl small' }, e.data.changes.slice(0, 5).map((t) => h('li', null, t))), e.data.total > 5 && h('p', { cls: 'mute small' }, `и ещё ${e.data.total - 5}`), e.screen_id && h('a', { cls: 'small', href: `${url(e.screen_id)}/links` }, 'Открыть связи')]
@@ -1580,9 +1611,9 @@ function newsMore(e) {
   const link = (at, t) => h('a', { cls: 'small', href: `${url(e.screen_id)}/${at}` }, t)
   if ('topic' in a) return [
     a.offer && h('div', { cls: 'offerpics' }, offerSides(a.offer).map(([k, l]) => h('img', { src: `/files/${a.offer[k]}`, alt: l, loading: 'lazy' }))),
-    a.ref ? h('div', { cls: 'evq' }, h('small', null, ic(SPEC[a.ref.field]), f[a.ref.field]), a.ref.text) : a.spot ? h('div', { cls: 'evq' }, h('small', null, ic('spot'), `Место на снимке: ${SHOT[a.spot.side].toLowerCase()}`), spotCrop(a.spot)) : a.topic && h('div', { cls: 'evq' }, h('small', null, ic('reply'), 'В теме'), a.topic),
+    a.ref ? h('div', { cls: 'evq' }, h('small', null, ic(SPEC[a.ref.field]), f[a.ref.field]), a.ref.text) : a.spot ? h('div', { cls: 'evq' }, h('small', null, ic('spot'), `Место на снимке: ${SHOT[a.spot.side].toLowerCase()}`), spotCrop(a.spot)) : a.topic && !a.theme && h('div', { cls: 'evq' }, h('small', null, ic('reply'), 'В теме'), a.topic),
     e.kind === 'note_resolved' && a.ref && h('p', { cls: 'small' }, a.decision ? ['Решили: ', h('b', null, a.decision)] : 'Пункт оставили как есть'),
-    link(`note-${e.data.note_id}`, 'Открыть обсуждение')]
+    a.theme ? h('a', { cls: 'small', href: `#/t/${a.theme_id}` }, 'Открыть тему') : link(`note-${e.data.note_id}`, 'Открыть обсуждение')]
   const rows = (a.diff ?? []).flatMap((d) => [...d.removed.map((t) => [d.field, 'del', '−', t]), ...d.added.map((t) => [d.field, 'add', '+', t]), ...(d.moved ? [[d.field, '', '', 'изменён порядок']] : [])])
   const show = rows.slice(0, 6)
   return [
@@ -1609,7 +1640,7 @@ async function newsPage() {
     e.kind === 'prototype' && h('a', { href: '#/proto' }, h('b', null, 'Прототип')),
     e.kind === 'plan' && h('a', { href: '#/plan' }, h('b', null, 'План')),
     e.kind === 'table' && h('a', { href: `#/tables/${e.data.table_id}` }, h('b', null, e.data.title)),
-    e.screen_id && h('a', { href: url(e.screen_id) + (e.kind.endsWith('_deleted') ? '' : e.data.note_id ? `/note-${e.data.note_id}` : e.data.poll_id ? `/poll-${e.data.poll_id}` : '') }, h('b', null, full({ id: e.screen_id, title: titles[e.screen_id] ?? '' }))),
+    e.about?.theme ? h('a', { href: `#/t/${e.about.theme_id}/note-${e.data.note_id}` }, h('b', null, `Общая тема «${e.about.theme}»`)) : e.screen_id && h('a', { href: url(e.screen_id) + (e.kind.endsWith('_deleted') ? '' : e.data.note_id ? `/note-${e.data.note_id}` : e.data.poll_id ? `/poll-${e.data.poll_id}` : '') }, h('b', null, full({ id: e.screen_id, title: titles[e.screen_id] ?? '' }))),
     h('p', null, e.kind === 'accepted' ? '' : h('b', null, `${name(e.actor)}: `), (EV[e.kind] ?? (() => e.kind))(e.data)), newsMore(e), h('span', { cls: 'mute small' }, when(e.at))))
   return () => {
     const box = h('div', { cls: 'panel' }), foot = h('div', { cls: 'more' })
@@ -1991,7 +2022,7 @@ function jump(at) {
   setTimeout(() => el.classList.remove('hit'), 3000)
 }
 /** Чем пользуется страница «Схема»: она лежит отдельно и грузится, только когда её открыли. */
-const FLOW = { copyText, S, h, ic, api, act, act2, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, linkDialog, redraw: () => view.render() }
+const FLOW = { startTheme, mapSwitch, mapFilter, copyText, S, h, ic, api, act, act2, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, linkDialog, redraw: () => view.render() }
 let run = 0
 async function route(keep = false) {
   if (!S.me) return
@@ -2015,6 +2046,7 @@ async function route(keep = false) {
     else if (path === '/settings') render = await settingsPage()
     else if (/^\/flow(\/(all|g-(\d+|none)|s-[^/]+|p-[^/]+))?$/.test(path)) render = await (await import('/flow.js')).flowPage(FLOW, path)
     else if (path === '/proto') render = await protoPage()
+    else if (/^\/t\/\d+(\/(note|poll)-\d+)?$/.test(path)) render = await (await themeKit()).page(path.split('/')[2])
     else if (path === '/talk') render = await talkPage()
     else if (path === '/news') render = await newsPage()
     else render = mapPage
@@ -2023,12 +2055,17 @@ async function route(keep = false) {
     render = () => shell('map', h('p', { cls: 'empty' }, e.message, h('br'), h('a', { href: '#/' }, 'К карте')))
   }
   if (my !== run) return
+  // комментарий из общей темы: старые и общие ссылки ведут на экран, а показать нужно тему
+  const [kind, at] = m?.[2]?.split('-') ?? []
+  const inside = at && render.themes?.find((t) => t[`${kind}_ids`]?.includes(Number(at)))
+  if (inside) { history.replaceState(null, '', `#/t/${inside.id}/${m[2]}`); oldHash = location.hash; return route(keep) }
   const editing = /\/(edit|new)$/.test(path)
   view = { key: path, editing, render: () => { const at = scrollY; render(); scrollTo(0, at) } }
   render()
   scrollTo(0, keep ? y : path === '/' ? S.scroll : 0)
   if (!keep && /^\/plan\/\d+$/.test(path)) jump(`stage-${path.slice(6)}`)
   if (m?.[2] && m[2] !== 'edit' && !keep) jump(m[2])
+  if (/^\/t\/\d+\//.test(path) && !keep) jump(path.split('/')[3])
 }
 async function refresh() {
   await loadList()

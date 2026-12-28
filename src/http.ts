@@ -19,7 +19,7 @@ const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js
 const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 // прототипы открываются в изоляции: без доступа к платформе, вместо localStorage даём временную память
 /** Что может менять участник обсуждений. Новое действие закрыто для него, пока его не добавят сюда. */
-const GUEST = /^((PUT|POST|DELETE) \/push|POST \/(logout|seen|push\/test|links|issues|screens\/[^/]+\/(notes|polls|shots)|notes\/\d+\/(done|reaction)|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues)\/\d+|DELETE \/(notes|polls)\/\d+)$/
+const GUEST = /^((PUT|POST|DELETE) \/push|POST \/(logout|seen|push\/test|links|issues|themes|themes\/\d+\/suggest|notes\/\d+\/theme|screens\/[^/]+\/(notes|polls|shots)|notes\/\d+\/(done|reaction)|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues|themes)\/\d+|DELETE \/(notes|polls)\/\d+)$/
 
 const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
 
@@ -297,6 +297,25 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (key === 'POST /issues') { const r = core.issues.add(me, await body(req)); return json(res, 201, { ...r, link: linkTo(r.screen_id, `note-${r.issue_id}`) }) }
     m = p.match(/^\/issues\/(\d+)$/)
     if (m && req.method === 'PATCH') return json(res, 200, core.issues.update(me, Number(m[1]), await body(req)))
+    const themeLink = (id: number) => `${cfg.publicUrl}/#/t/${id}`
+    if (key === 'GET /themes') return json(res, 200, core.themes.list(q.get('state') || undefined).map((t) => (via === 'token' ? { ...t, link: themeLink(t.id) } : t)))
+    if (key === 'POST /themes') { const r = core.themes.add(me, await body(req)); return json(res, 201, { ...r, link: themeLink(r.topic_id) }) }
+    m = p.match(/^\/themes\/(\d+)(\/suggest|\/draft|\/decide)?$/)
+    if (m) {
+      const id = Number(m[1]), k = `${req.method} ${m[2] ?? ''}`
+      if (k === 'GET ') {
+        const t = core.themes.get(id)
+        if (via !== 'token') return json(res, 200, t)
+        const file = (sha: string) => cfg.publicUrl + auth.sign('GET', `/files/${sha}`, me)
+        return json(res, 200, { ...t, link: themeLink(id), notes: t.notes.map((n) => ({ ...n, files: n.files.map((f) => ({ ...f, url: file(f.sha) })) })) })
+      }
+      if (k === 'PATCH ') return json(res, 200, core.themes.set(me, id, await body(req)))
+      if (k === 'POST /suggest') return json(res, 201, { ...core.themes.suggest(me, id, await body(req)), link: themeLink(id) })
+      if (k === 'POST /draft') return json(res, 200, { ...core.themes.draft(me, id, await body(req)), link: themeLink(id) })
+      if (k === 'POST /decide') return json(res, 201, core.themes.decide(me, id, await body(req)))
+    }
+    m = p.match(/^\/notes\/(\d+)\/(theme|suggested)$/)
+    if (m && req.method === 'POST') { const b = await body(req); return json(res, 200, m[2] === 'theme' ? core.themes.turn(me, Number(m[1]), b) : core.themes.accept(me, Number(m[1]), b.take)) }
     if (key === 'GET /topics') return json(res, 200, core.topics())
     if (key === 'GET /mentions') return json(res, 200, core.mentions(me).map((x) => (via === 'token' ? { ...x, link: linkTo(x.screen_id, `note-${x.note_id}`) } : x)))
     m = p.match(/^\/notes\/(\d+)\/resolve$/)

@@ -5,6 +5,7 @@ import { LISTS, cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
 import { Drafts } from './drafts.ts'
 import { Issues } from './issues.ts'
 import { Links } from './links.ts'
+import { Themes } from './themes.ts'
 import { Groups } from './groups.ts'
 import { History } from './history.ts'
 import { AppError, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Spot, type Decision, type ShotsOffer } from './types.ts'
@@ -25,7 +26,7 @@ const text = (v: unknown, name: string, max: number, required = true) => {
 
 /** Все правила платформы. Страницы, API и MCP меняют данные только через этот класс. */
 /** Виды событий в фильтре ленты. */
-const NEWS: Record<string, RegExp> = { spec: /^(screen|screen_deleted|proposed|accepted|rejected|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk|shots)/, other: /^(plan|table|prototype|dev|links|groups)$/ }
+const NEWS: Record<string, RegExp> = { spec: /^(screen|screen_deleted|proposed|accepted|rejected|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk|shots|theme)/, other: /^(plan|table|prototype|dev|links|groups)$/ }
 
 export class Core {
   db: Db
@@ -36,6 +37,7 @@ export class Core {
   drafts: Drafts
   links: Links
   groups: Groups
+  themes: Themes
   history: History
   onEvent: (e: Event) => void = () => {}
   now: () => string = () => new Date().toISOString()
@@ -48,6 +50,7 @@ export class Core {
     this.drafts = new Drafts(this)
     this.links = new Links(this)
     this.groups = new Groups(this)
+    this.themes = new Themes(this)
     this.history = new History(this)
     this.users = new Map(users.map((u) => [u.id, u]))
     if (!this.voters().length) throw new Error('В списке участников нет никого с правом голоса')
@@ -141,9 +144,11 @@ export class Core {
     }
     const votes = new Map<number, Vote[]>()
     for (const v of this.db.prepare("SELECT v.* FROM votes v JOIN editions e ON e.id = v.edition_id WHERE e.status = 'proposed' ORDER BY v.at").all() as unknown as Vote[]) votes.set(v.edition_id, [...(votes.get(v.edition_id) ?? []), v])
-    const polls = new Map((this.db.prepare('SELECT p.screen_id, count(*) c, count(*) - count(v.user_id) w FROM polls p LEFT JOIN poll_votes v ON v.poll_id = p.id AND v.user_id = ? WHERE p.closed_at IS NULL GROUP BY p.screen_id').all(me?.id ?? '') as Row[]).map((r) => [r.screen_id, r]))
+    const polls = new Map((this.db.prepare('SELECT p.screen_id, count(*) c, count(*) - count(v.user_id) w FROM polls p LEFT JOIN poll_votes v ON v.poll_id = p.id AND v.user_id = ? WHERE p.closed_at IS NULL AND p.theme_id IS NULL GROUP BY p.screen_id').all(me?.id ?? '') as Row[]).map((r) => [r.screen_id, r]))
     const notes = new Map((this.db.prepare("SELECT screen_id, count(*) c FROM notes WHERE text <> '' OR files <> '[]' GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r.c]))
     const talks = new Map((this.db.prepare("SELECT screen_id, count(*) c, count(resolved_at) d FROM notes WHERE parent_id IS NULL AND issue IS NULL AND (text <> '' OR files <> '[]') GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r]))
+    const themes = this.themes.live()
+    const asked = me?.canVote ? (this.db.prepare("SELECT p.id poll_id, p.screen_id, n.id, json_extract(n.theme, '$.title') title FROM polls p JOIN notes n ON n.id = p.theme_id WHERE p.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM poll_votes v WHERE v.poll_id = p.id AND v.user_id = ?)").all(me.id) as Row[]) : []
     const bugs = new Map((this.db.prepare("SELECT screen_id, sum(issue = 'bug' AND state <> 'dropped') c, sum(issue = 'bug' AND state = 'done') d, sum(state NOT IN ('done','spec','dropped')) o FROM notes WHERE issue IS NOT NULL GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r]))
     return (this.db.prepare('SELECT * FROM screens ORDER BY sort, id').all() as Row[]).map((s) => {
       const { actual, open } = eds.get(s.id) ?? { actual: null, open: null }
@@ -172,6 +177,8 @@ export class Core {
         actual_n: actual?.n ?? null,
         open: open ? { id: open.id, n: open.n, author: open.author, at: open.at, votes: v.map((x) => ({ user_id: x.user_id, vote: x.vote })) } : null,
         waits_me: !!(me?.canVote && open && !v.some((x) => x.user_id === me.id)),
+        themes: themes.get(s.id) ?? [],
+        theme_polls: asked.filter((p) => p.screen_id === s.id).map((p) => ({ id: p.id as number, poll_id: p.poll_id as number, title: p.title as string })),
         phone_sha: cur?.phone_sha ?? null,
         tablet_sha: cur?.tablet_sha ?? null,
         notes: (notes.get(s.id) ?? 0) as number,
@@ -191,6 +198,7 @@ export class Core {
     for (const e of this.db.prepare("SELECT screen_id, spec, why FROM editions WHERE status IN ('accepted','proposed')").all() as Row[]) add(e.screen_id, `${(Object.values(JSON.parse(e.spec)) as any[]).flat().join(' ')} ${e.why}`)
     for (const n of this.db.prepare('SELECT screen_id, text FROM notes').all() as Row[]) add(n.screen_id, n.text)
     for (const p of this.db.prepare('SELECT screen_id, question, options FROM polls').all() as Row[]) add(p.screen_id, `${p.question} ${JSON.parse(p.options).join(' ')}`)
+    for (const [id, t] of this.themes.texts()) add(id, t)
     return [...hay].filter(([, t]) => words.every((w) => t.includes(w))).map(([id]) => id)
   }
 
@@ -211,6 +219,7 @@ export class Core {
       links: this.links.of(s.id),
       notes: this.notes(s.id),
       polls: this.polls(s.id),
+      themes: this.themes.of(s.id),
       plan: (this.db.prepare('SELECT p.id stage_id, p.n, p.title, p.due, p.done_at FROM stages p JOIN stage_screens x ON x.stage_id = p.id WHERE x.screen_id = ? ORDER BY p.n').all(s.id) as Row[]).map((r) => ({ ...r })),
       history,
     }
@@ -223,8 +232,17 @@ export class Core {
     return ed ? { n: ed.n, accepted: !!actual } : null
   }
 
+  /** Обсуждение экрана. Общие темы живут на своих страницах, экран показывает только ссылку на них. */
   notes(screen: string): Note[] {
-    return (this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((n) => ({ ...n, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), decision: this.decision(n), shots: this.offer(n) }) as Note)
+    return (this.db.prepare('SELECT * FROM notes n WHERE screen_id = ? AND NOT EXISTS (SELECT 1 FROM notes r WHERE r.id = coalesce(n.parent_id, n.id) AND r.theme IS NOT NULL) ORDER BY id').all(screen) as Row[]).map((n) => this.noteView(n))
+  }
+  /** Первый комментарий ветки и ответы. */
+  notesIn(root: number): Note[] {
+    return (this.db.prepare('SELECT * FROM notes WHERE id = ? OR parent_id = ? ORDER BY id').all(root, root) as Row[]).map((n) => this.noteView(n))
+  }
+  private noteView(n: Row): Note {
+    const { theme, ...x } = n
+    return { ...x, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), decision: this.decision(n), shots: this.offer(n), suggest: n.parent_id && theme ? JSON.parse(theme) : null } as Note
   }
   private offer(n: Row): ShotsOffer | null {
     if (!n.shots) return null
@@ -236,10 +254,16 @@ export class Core {
   private decision(n: Row): Decision | null {
     if (!n.decision) return null
     const d = JSON.parse(n.decision) as Decision
-    // редакцию могли заменить следующей, которая её продолжает: смотрим, чем кончилось
-    const list = this.db.prepare('SELECT status, accepted_at FROM editions WHERE screen_id = ? AND n >= ? ORDER BY n').all(n.screen_id, d.n) as Row[]
+    return { ...d, state: this.fate(n.screen_id, d.n) }
+  }
+  /** Чем кончилась редакция. Её могли заменить следующей, которая её продолжает. */
+  fate(screen: string, n: number): 'accepted' | 'rejected' | 'waiting' {
+    const list = this.db.prepare('SELECT status, accepted_at FROM editions WHERE screen_id = ? AND n >= ? ORDER BY n').all(screen, n) as Row[]
     const last = list.find((e) => e.accepted_at || e.status !== 'replaced')
-    return { ...d, state: last?.accepted_at ? 'accepted' : last?.status === 'rejected' ? 'rejected' : 'waiting' }
+    return last?.accepted_at ? 'accepted' : last?.status === 'rejected' ? 'rejected' : 'waiting'
+  }
+  baseOf(screen: string) {
+    return this.base(screen)
   }
   /** Пункт в последней редакции: точный текст или -1. */
   private specItem(e: Edition | null, ref: SpecRef) {
@@ -267,7 +291,7 @@ export class Core {
       const id = this.screenRow(screen).id
       const ref = this.refTo(id, { field: 'ask', text: p.question })
       const t = text(p.text, 'Ответ', 1000)
-      const open = (this.db.prepare('SELECT id, ref FROM notes WHERE screen_id = ? AND parent_id IS NULL AND ref IS NOT NULL AND resolved_at IS NULL ORDER BY id').all(id) as Row[]).find((n) => { const r = JSON.parse(n.ref) as SpecRef; return r.field === 'ask' && r.text === ref.text })
+      const open = (this.db.prepare('SELECT id, ref FROM notes WHERE screen_id = ? AND parent_id IS NULL AND ref IS NOT NULL AND theme IS NULL AND resolved_at IS NULL ORDER BY id').all(id) as Row[]).find((n) => { const r = JSON.parse(n.ref) as SpecRef; return r.field === 'ask' && r.text === ref.text })
       let note = open?.id as number | undefined
       if (!note) {
         note = this.noteIn(me, id, t, [], null, true).note_id
@@ -278,6 +302,7 @@ export class Core {
   }
   private decideIn(me: User, id: number, p: { text?: unknown; field?: unknown; with_question?: unknown; base_n?: number }) {
     const n = this.note(id)
+    if (n.theme) throw new AppError(400, 'Это общая тема: решение записывают сразу для всех её экранов')
     if (!n.ref) throw new AppError(400, 'Ветка не связана с пунктом ТЗ')
     const ref = JSON.parse(n.ref) as SpecRef
     const from = this.base(n.screen_id)
@@ -312,7 +337,8 @@ export class Core {
     const notes = all.filter((n) => !n.parent_id).map((n) => {
       const list = [n, ...(kids.get(n.id) ?? [])]
       const last = list.at(-1)!
-      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, shots: n.shots ? (JSON.parse(n.shots) as ShotsOffer).state : null, voted: [] as string[] }
+      const theme = n.theme ? this.themes.short(n) : null
+      return { kind: theme ? 'theme' : 'note', theme, id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, shots: n.shots ? (JSON.parse(n.shots) as ShotsOffer).state : null, voted: [] as string[] }
     })
     const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).map((p) => {
       const votes = this.pollVotes(p.id)
@@ -323,7 +349,13 @@ export class Core {
   }
 
   polls(screen: string): Poll[] {
-    return (this.db.prepare('SELECT * FROM polls WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((p) => ({ ...p, options: JSON.parse(p.options), multi: !!p.multi, votes: this.pollVotes(p.id) }) as Poll)
+    return (this.db.prepare('SELECT * FROM polls WHERE screen_id = ? AND theme_id IS NULL ORDER BY id').all(screen) as Row[]).map((p) => this.pollView(p))
+  }
+  pollsIn(theme: number): Poll[] {
+    return (this.db.prepare('SELECT * FROM polls WHERE theme_id = ? ORDER BY id').all(theme) as Row[]).map((p) => this.pollView(p))
+  }
+  private pollView(p: Row) {
+    return { ...p, options: JSON.parse(p.options), multi: !!p.multi, votes: this.pollVotes(p.id) } as Poll
   }
   pollVotes(poll: number): Poll['votes'] {
     return (this.db.prepare('SELECT user_id, choices, at FROM poll_votes WHERE poll_id = ? ORDER BY at, user_id').all(poll) as Row[]).map((v) => ({ user_id: v.user_id, choices: JSON.parse(v.choices), at: v.at }))
@@ -358,7 +390,7 @@ export class Core {
         const root = n?.parent_id ? (this.db.prepare('SELECT * FROM notes WHERE id = ?').get(n.parent_id) as Row) : n
         if (!root) return e
         const last = this.decision(root)
-        return { ...e, about: { ref: JSON.parse(root.ref ?? 'null') as SpecRef | null, spot: JSON.parse(root.spot ?? 'null') as Spot | null, topic: n!.parent_id ? (root.text as string).slice(0, 200) : null, decision: e.kind === 'note_resolved' && last ? last.text : null, offer: e.kind.startsWith('shots') && root.shots ? (JSON.parse(root.shots) as ShotsOffer) : null } }
+        return { ...e, about: { ref: JSON.parse(root.ref ?? 'null') as SpecRef | null, spot: JSON.parse(root.spot ?? 'null') as Spot | null, theme: root.theme ? (JSON.parse(root.theme).title as string) : null, theme_id: root.theme ? (root.id as number) : null, topic: n!.parent_id ? (root.text as string).slice(0, 200) : null, decision: e.kind === 'note_resolved' && last ? last.text : null, offer: e.kind.startsWith('shots') && root.shots ? (JSON.parse(root.shots) as ShotsOffer) : null } }
       }
       const ed = Number.isInteger(d.n) ? all(e.screen_id).find((x) => x.n === d.n) : undefined
       if (!ed) return e
@@ -457,7 +489,7 @@ export class Core {
     return this.tx(() => this.proposeIn(me, this.screenRow(screen).id, p))
   }
 
-  private proposeIn(me: User, screen: string, p: Proposal, first = false) {
+  proposeIn(me: User, screen: string, p: Proposal, first = false) {
     const last = this.latest(screen)
     // отклонённую редакцию не продолжаем: берём действующую
     const from = last && last.status !== 'rejected' ? last : this.byStatus(screen, 'accepted')
@@ -643,6 +675,7 @@ export class Core {
       const s = this.screenRow(e.screen_id)
       if (s.dev !== 'none') this.db.prepare('UPDATE screens SET spec_changed = 1, dev = ? WHERE id = ?').run(s.dev === 'done' ? 'none' : s.dev, s.id)
       this.log(me, 'accepted', e.screen_id, { n: e.n, skip: e.skip })
+      this.themes.accepted(me, e.screen_id)
     }
     return { accepted, votes }
   }
@@ -747,11 +780,13 @@ export class Core {
   }
   noteIn(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, quiet = false) {
     {
-      const s = this.screenRow(screen)
+      let s = this.screenRow(screen)
       if (reply_to !== undefined && reply_to !== null && !Number.isInteger(reply_to)) throw new AppError(400, 'reply_to: номер комментария')
       const up = reply_to ? this.note(reply_to) : null
-      if (up && up.screen_id !== s.id) throw new AppError(400, 'Этот комментарий с другого экрана')
       const root = up ? (up.parent_id ? this.note(up.parent_id) : up) : null
+      // общую тему можно продолжить с любого её экрана
+      if (root && root.screen_id !== s.id && this.themes.home(root, s.id)) s = this.screenRow(root.screen_id)
+      if (up && up.screen_id !== s.id) throw new AppError(400, 'Этот комментарий с другого экрана')
       if (!Array.isArray(files) || files.length > 20) throw new AppError(400, 'Не больше 20 файлов')
       const refs = files.map((sha) => {
         const f = this.db.prepare('SELECT sha, name, mime, size FROM files WHERE sha = ?').get(String(sha)) as unknown as FileRef | undefined
@@ -764,8 +799,8 @@ export class Core {
       if (root) {
         // ответил в ветке: обращения к нему здесь закрыты, а сама ветка снова открыта
         this.db.prepare('UPDATE mentions SET done_at = ? WHERE user_id = ? AND done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), me.id, root.id, root.id)
-        // замечание ответом не открывается: у него своё состояние
-        this.db.prepare('UPDATE notes SET resolved_at = NULL, resolved_by = NULL WHERE id = ? AND issue IS NULL').run(root.id)
+        // замечание и общая тема ответом не открываются: у них своё состояние
+        this.db.prepare('UPDATE notes SET resolved_at = NULL, resolved_by = NULL WHERE id = ? AND issue IS NULL AND theme IS NULL').run(root.id)
       }
       const to = this.setMentions(id, me, t)
       if (!quiet) this.log(me, 'note', s.id, { note_id: id, text: t.slice(0, 200), files: refs.length, to: to.length ? to : undefined, reply_to: root?.id })
@@ -785,8 +820,9 @@ export class Core {
       if (resolved && n.shots && JSON.parse(n.shots).state === 'waiting') throw new AppError(409, 'Сначала решите, заменить снимок или нет')
       if (!!n.resolved_at === resolved) return { unchanged: true }
       this.db.prepare('UPDATE notes SET resolved_at = ?, resolved_by = ? WHERE id = ?').run(resolved ? this.now() : null, resolved ? me.id : null, id)
+      if (!resolved && n.theme) this.themes.reopen(id)
       if (resolved) this.db.prepare('UPDATE mentions SET done_at = ? WHERE done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), id, id)
-      this.log(me, resolved ? 'note_resolved' : 'note_reopened', n.screen_id, { note_id: id, text: n.text.slice(0, 200) })
+      this.log(me, resolved ? 'note_resolved' : 'note_reopened', n.screen_id, { note_id: id, text: n.theme ? JSON.parse(n.theme).title : n.text.slice(0, 200) })
       return { ok: true }
     })
   }
@@ -848,6 +884,7 @@ export class Core {
       const n = this.note(id)
       if (!n.text && n.files === '[]') throw new AppError(404, 'Комментарий удалён')
       if (!this.owns(me, n.author)) throw new AppError(403, 'Удалить можно только свой комментарий')
+      if (n.theme && !n.parent_id && (this.db.prepare('SELECT 1 FROM notes WHERE parent_id = ? UNION ALL SELECT 1 FROM polls WHERE theme_id = ?').get(id, id) || JSON.parse(n.theme).decision || JSON.parse(n.theme).past.length)) throw new AppError(409, 'В общей теме уже есть ответы или решение. Закройте её, а не удаляйте')
       const replies = (x: number) => (this.db.prepare('SELECT count(*) c FROM notes WHERE parent_id = ?').get(x) as Row).c as number
       if (replies(id)) {
         // чужие ответы остаются: от комментария сохраняем только место
@@ -872,12 +909,14 @@ export class Core {
     if (input.multi !== undefined && typeof input.multi !== 'boolean') throw new AppError(400, 'multi: true или false')
     return { question, options, multi: input.multi ? 1 : 0 }
   }
-  createPoll(me: User, screen: string, input: { question?: string; options?: unknown; multi?: unknown }) {
+  createPoll(me: User, screen: string, input: { question?: string; options?: unknown; multi?: unknown; topic_id?: unknown }) {
     const p = this.pollInput(input)
     return this.tx(() => {
-      const s = this.screenRow(screen)
+      const theme = input.topic_id === undefined || input.topic_id === null ? null : this.themes.get(input.topic_id as number)
+      if (theme?.state === 'closed') throw new AppError(409, 'Тема закрыта: сначала откройте её снова')
+      const s = this.screenRow(theme?.home ?? screen)
       const id = this.nextId('polls', 'poll_id')
-      this.db.prepare('INSERT INTO polls(id, screen_id, question, options, multi, author, at) VALUES (?,?,?,?,?,?,?)').run(id, s.id, p.question, JSON.stringify(p.options), p.multi, me.id, this.now())
+      this.db.prepare('INSERT INTO polls(id, screen_id, question, options, multi, author, at, theme_id) VALUES (?,?,?,?,?,?,?,?)').run(id, s.id, p.question, JSON.stringify(p.options), p.multi, me.id, this.now(), theme?.id ?? null)
       this.log(me, 'poll', s.id, { poll_id: id, question: p.question })
       return { poll_id: id }
     })

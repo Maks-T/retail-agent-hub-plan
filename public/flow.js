@@ -60,7 +60,7 @@ function curve(p) {
 }
 
 export async function flowPage(kit, path) {
-  const { copyText, S, h, ic, api, act, act2, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, linkDialog } = kit
+  const { startTheme, mapSwitch, mapFilter, copyText, S, h, ic, api, act, act2, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, linkDialog } = kit
   const D = await api('GET', '/map')
   const can = S.me.canVote
   const by = new Map(S.list.filter((s) => /^\d/.test(s.id)).map((s) => [s.id, s]))
@@ -104,6 +104,8 @@ export async function flowPage(kit, path) {
   const save = async (ops, text) => { const r = await api('POST', '/map', { ops }); toast(text); await refresh(); return r }
 
   // ---------- карточки ----------
+  let fits = null
+  const fit1 = (ids) => (fits ? ids.filter((id) => fits.has(id)).length : ids.length)
   const shot = (id) => { const s = by.get(id), sha = s?.phone_sha ?? s?.tablet_sha; return sha ? h('img', { src: `/files/${sha}`, alt: '', loading: 'lazy', draggable: 'false' }) : h('span', { cls: 'nop' }, ic('image')) }
   const agreed = (ids) => ids.filter((id) => ['accepted', 'changing'].includes(by.get(id)?.state)).length
   const talksOf = (ids) => ids.reduce((n, id) => n + (by.get(id)?.talks ?? 0) - (by.get(id)?.talks_done ?? 0), 0)
@@ -116,8 +118,8 @@ export async function flowPage(kit, path) {
   }
   const groupBody = (g) => {
     const ids = inside(g), marks = pills(ids), room = marks.length ? 3 : 4
-    return [h('b', null, ic('folder'), h('span', { cls: 'cut' }, g.title)), h('small', null, `${plural(ids.length, 'экран', 'экрана', 'экранов')} · согласовано ${agreed(ids)}`),
-      h('span', { cls: 'th' }, ids.slice(0, room).map(shot), ids.length > room && h('i', null, `+${ids.length - room}`), !ids.length && h('i', null, 'Пока пусто'), marks.length > 0 && h('span', { cls: 'pills' }, marks))]
+    return [h('b', null, ic('folder'), h('span', { cls: 'cut' }, g.title)), h('small', { cls: fits ? 'fitn' : null }, fits ? `Подходит ${fit1(ids)} из ${ids.length}` : `${plural(ids.length, 'экран', 'экрана', 'экранов')} · согласовано ${agreed(ids)}`),
+      h('span', { cls: 'th' }, (fits ? [...ids].sort((a, b) => fits.has(b) - fits.has(a)) : ids).slice(0, room).map(shot), ids.length > room && h('i', null, `+${ids.length - room}`), !ids.length && h('i', null, 'Пока пусто'), marks.length > 0 && h('span', { cls: 'pills' }, marks))]
   }
   const eye = (id) => iconBtn('eye', 'Посмотреть', (e) => { e.preventDefault(); look(id) }, { cls: 'icon eyeb', 'data-tip': null, title: 'Посмотреть, не уходя со схемы' })
   const screenBody = (id) => { const marks = pills([id]); return [shot(id), h('span', { cls: `grow${marks.length ? ' has' : ''}` }, h('b', null, full(by.get(id))), marks.length > 0 && h('span', { cls: 'pills' }, marks))] }
@@ -320,6 +322,35 @@ export async function flowPage(kit, path) {
         h('button', { type: 'button', cls: 'btn sm', onclick: act(async () => { await api('POST', '/flow', { ops: [{ op: 'set', link_id: l.link_id, no_screen: true }] }); d.close(); next(); toast(`«${l.action}»: экран не нужен`, ['Вернуть', act2(async () => { await api('POST', '/flow', { ops: [{ op: 'set', link_id: l.link_id, no_screen: false }] }); await refresh() })]); await refresh() }) }, 'Экран не нужен')))
     const d = dialog('Куда ведут эти кнопки?', null, () => {}, h('p', { cls: 'mute small' }, 'Кнопки есть в прототипе или ТЗ, но не указано, что после них открывается. Если это только сообщение или вопрос «Да или нет», отдельный экран не нужен.'), h('ul', { cls: 'fllinks' }, missing(ids).map(row)))
     d.addEventListener('click', (e) => { if (e.target.closest('a')) d.close() })
+  }
+  const noNeed = async (l) => { await api('POST', '/flow', { ops: [{ op: 'set', link_id: l.link_id, no_screen: true }] }); toast(`«${l.action}»: экран не нужен`, ['Вернуть', act2(async () => { await api('POST', '/flow', { ops: [{ op: 'set', link_id: l.link_id, no_screen: false }] }); await refresh() })]); await refresh() }
+  /** Все способы решить пробел в одном месте. */
+  const fixMenu = (l) => menu(h('button', { type: 'button', cls: 'btn sm' }, 'Решить', ic('down')), [can && ['plus', 'Создать новый экран', () => stubDialog(l, () => {})], can && ['link', 'Указать готовый экран', () => editLink(l)], can && ['ban', 'Экран не нужен', act2(() => noNeed(l))], can && '-', ['talk', 'Обсудить', () => startTheme([l.from], { text: `Что откроется после «${l.action}»?` })]])
+  /** Пробел, который заметил человек: не хватает экрана или что-то неясно. */
+  function lackDialog(id = only1()) {
+    const ids = open ? inside(open) : [...by.keys()], rest = [...by.keys()].filter((x) => !ids.includes(x))
+    const where = combo([['', 'Выберите экран'], ...[...ids, ...rest].map((x) => [x, full(by.get(x))])], id ?? '', 'На каком экране')
+    const action = h('input', { maxLength: 200, placeholder: 'Как на кнопке, например «Напомнить»' }), note = h('input', { maxLength: 200, placeholder: 'Необязательно, например «выбор даты и времени»' }), text = h('textarea', { rows: 3, maxLength: 10000, placeholder: 'Что неясно или не сходится' })
+    const a = h('div', null, h('label', { cls: 'f' }, h('span', null, 'После какой кнопки или действия'), action), h('label', { cls: 'f' }, h('span', null, 'Что должно открыться'), note), h('p', { cls: 'mute small' }, 'Пробел станет жёлтым на схеме. Экран потом можно создать или указать готовый через «Решить».')), b = h('div', null, h('label', { cls: 'f' }, h('span', null, 'Вопрос'), text), h('p', { cls: 'mute small' }, 'Вопрос появится в обсуждении этого экрана.'))
+    let kind = can ? 'screen' : 'ask'
+    const seg = can && h('div', { cls: 'seg', role: 'group', 'aria-label': 'Чего не хватает' }, [['screen', 'Нужен экран'], ['ask', 'Есть вопрос']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': String(k === kind), onclick: (e) => { kind = k; for (const x of seg.children) x.setAttribute('aria-pressed', String(x === e.currentTarget)); draw() } }, t)))
+    const draw = () => { a.hidden = kind !== 'screen'; b.hidden = !a.hidden; action.required = !a.hidden; text.required = a.hidden }
+    draw()
+    dialog('Чего не хватает?', 'Добавить', async () => {
+      if (!where.value) { toast('Выберите экран'); return false }
+      if (kind === 'screen') await api('POST', '/flow', { ops: [{ op: 'add', from: where.value, to: null, action: action.value, note: note.value }] })
+      else await api('POST', `/screens/${encodeURIComponent(where.value)}/notes`, { text: text.value })
+      toast(kind === 'screen' ? 'Пробел отмечен на схеме' : 'Вопрос добавлен в обсуждение', ['Открыть экран', () => go(url(where.value) + (kind === 'screen' ? '/links' : '/talk'))]); await refresh()
+    }, seg, h('div', { cls: 'f' }, h('span', null, 'На каком экране'), where.el), a, b)
+    ;(kind === 'screen' ? action : text).focus()
+  }
+  const only1 = () => { const x = [...st.sel].filter((k) => by.has(k)); return x.length === 1 ? x[0] : undefined }
+  const pickedScreens = () => [...new Set([...st.sel].flatMap((k) => (by.has(k) ? [k] : inside(groups.get(k.slice(1))))))]
+  function together() {
+    const ids = pickedScreens()
+    if (!ids.length) return toast('Сначала выделите экраны или группы')
+    if (ids.length > 20) return toast('В одной теме не больше 20 экранов: выделите меньше')
+    startTheme(ids)
   }
   function stubDialog(l, next) {
     const name = h('input', { required: true, maxLength: 200, value: l.action })
@@ -545,7 +576,7 @@ export async function flowPage(kit, path) {
     const viewMenu = menu(iconBtn('layers', 'Что показывать', null), [opt('labels', 'Подписи на линиях'), open && opt('near', 'Соседние группы', () => fit()), open && opt('panel', 'Панель справа', () => fit()), opt('issues', 'Выделить вопросы и пробелы')])
     const tb = h('div', { cls: 'ftb', role: 'toolbar', 'aria-label': 'Инструменты схемы' },
       own('seg2 desk', tool('cursor', 'Выбор', setMode('select'), { key: 'V', on: () => mode === 'select' }), tool('hand', 'Рука: двигать полотно', setMode('hand'), { key: 'H', on: () => mode === 'hand' }), tool('frame', 'Рамка: выделить несколько', setMode('frame'), { key: 'M', on: () => mode === 'frame' }), can && tool('cable', 'Связь: провести от карточки к карточке', setMode('link'), { key: 'L', on: () => mode === 'link' })),
-      own('', tool('eye', 'Посмотреть', () => look(only('screen')[0].id), { key: 'Пробел', off: sel1('screen', 'выделите один экран') }), tool('open', 'Открыть', () => enter(chosen()[0]), { key: 'Enter', off: oneAny }), tool('ai', 'Обсудить с агентом', () => agentDialog([...st.sel]), { off: () => (st.sel.size ? null : 'выделите экраны или группы') }), tool('multi', 'Выбирать несколько', () => { st.more = !st.more; for (const t of tools) t() }, { on: () => st.more, cls: open || all ? 'gone' : '' })),
+      own('', tool('eye', 'Посмотреть', () => look(only('screen')[0].id), { key: 'Пробел', off: sel1('screen', 'выделите один экран') }), tool('open', 'Открыть', () => enter(chosen()[0]), { key: 'Enter', off: oneAny }), menu(iconBtn('talk', 'Обсудить', null), [['talk', 'Обсудить вместе', together], ['ai', 'Обсудить с агентом', () => (st.sel.size ? agentDialog([...st.sel]) : toast('Сначала выделите экраны или группы'))], '-', ['help', 'Указать, чего не хватает', () => lackDialog()]]), tool('multi', 'Выбирать несколько', () => { st.more = !st.more; for (const t of tools) t() }, { on: () => st.more, cls: open || all ? 'gone' : '' })),
       can && own('', tool('branch', 'Соединить', () => connect(...st.sel), { off: () => (st.sel.size === 2 ? null : 'выделите две карточки') }), tool('unlink', 'Убрать связи между выделенными', unlink, { off: () => (between().length ? null : 'выделите связанные карточки') })),
       can && own('', tool('gadd', 'Новая группа из выделенного', () => { const c = chosen(); groupDialog(null, c.filter((n) => n.kind === 'screen').map((n) => n.id), c.filter((n) => n.kind === 'group' && n.g.id !== NONE).map((n) => n.g)) }, { key: 'G', off: () => (open && only('group').length ? 'группы внутри группы дальше не вкладываются' : null) }),
         tool('gin', 'Перенести в группу', () => moveDialog(only('screen').map((n) => n.id)), { off: scr }), tool('gout', 'Убрать из группы', act2(() => save([{ op: 'move', screens: only('screen').map((n) => n.id), group_id: open?.parent_id ?? null }], 'Убрано из группы')), { off: () => scr() ?? (only('screen').some((n) => home.has(n.id)) ? null : 'эти экраны и так без группы') }),
@@ -587,6 +618,7 @@ export async function flowPage(kit, path) {
       n.el = h('div', { cls: n.kind === 'group' ? 'gc' : n.kind === 'near' ? 'ex' : 'sc', tabIndex: 0, role: 'button', 'data-id': n.id }, n.kind === 'group' ? groupBody(n.g) : n.kind === 'near' ? [ic('folder'), h('span', { cls: 'grow' }, h('b', { cls: 'cut' }, n.g.title), h('small', null, `Группа, ${plural(inside(n.g).length, 'экран', 'экрана', 'экранов')}`)), ic('right')] : screenBody(n.id),
         n.kind === 'screen' && eye(n.id), can && open && n.kind === 'screen' && h('i', { cls: 'wire', title: 'Потяните к другому экрану, чтобы соединить' }))
       if (n.kind !== 'near' && !pills(n.kind === 'group' ? inside(n.g) : [n.id]).length) n.el.classList.add('calm')
+      if (fits && n.kind !== 'near' && !fit1(n.kind === 'group' ? inside(n.g) : [n.id])) n.el.classList.add('miss')
       n.el.style.width = `${n.w}px`; n.el.style.height = `${n.h}px`
       put(n)
       n.el.addEventListener('keydown', (e) => { if (e.target !== n.el || (e.key !== 'Enter' && e.key !== ' ')) return; e.preventDefault(); if (n.kind === 'near' || (e.key === 'Enter' && st.sel.has(n.id))) enter(n); else if (e.key === ' ' && n.kind === 'screen' && st.sel.has(n.id)) look(n.id); else pick(n) })
@@ -716,7 +748,7 @@ export async function flowPage(kit, path) {
 
   // ---------- панель группы ----------
   function panel() {
-    const ids = inside(open), talks = ids.map((id) => by.get(id)).filter((s) => s.talks > s.talks_done || s.questions > 0), gaps = missing(ids), near = new Map()
+    const ids = inside(open), talks = ids.map((id) => by.get(id)).filter((s) => s.talks > s.talks_done || s.questions > 0), gaps = missing(ids), near = new Map(), shared = [...new Map(ids.flatMap((id) => by.get(id).themes ?? []).map((t) => [t.id, t])).values()]
     for (const l of links) {
       if (!l.to || ids.includes(l.from) === ids.includes(l.to)) continue
       const g = topOf(ids.includes(l.from) ? l.to : l.from), x = near.get(g) ?? { in: [], out: [] }
@@ -727,20 +759,21 @@ export async function flowPage(kit, path) {
     return h('aside', { cls: 'fpan' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, open.title), groupMenu(open)), h('p', { cls: 'mute small' }, `${plural(ids.length, 'экран', 'экрана', 'экранов')}, согласовано ${agreed(ids)}`),
       can && open.id !== NONE && h('div', { cls: 'row' }, h('button', { type: 'button', cls: 'btn sm', onclick: () => addDialog(open) }, ic('plus'), 'Экраны'), !open.parent_id && h('button', { type: 'button', cls: 'btn sm', onclick: () => groupDialog(null) }, ic('folder'), 'Группа внутри')),
       kids.length > 0 && [h('h3', null, 'Группы внутри'), kids.map((g) => h('a', { cls: 'ln', href: gurl(g) }, h('span', null, g.title), h('span', { cls: 'mute' }, String(g.screens.length))))],
-      h('h3', null, 'Что обсуждают'), talks.length ? talks.map((s) => h('a', { cls: 'ln', href: `${url(s.id)}${s.talks > s.talks_done ? '/talk' : '/spec-ask'}` }, h('span', null, full(s)), h('span', { cls: 'mute' }, [s.talks > s.talks_done && `веток: ${s.talks - s.talks_done}`, s.questions > 0 && `вопросов: ${s.questions}`].filter(Boolean).join(', ')))) : h('p', { cls: 'mute small' }, 'Открытых обсуждений и вопросов нет'),
-      gaps.length > 0 && [h('h3', null, 'Куда ведут эти кнопки?'), gaps.map((l) => h('div', { cls: 'ln gapln' }, h('button', { type: 'button', cls: 'grow', onclick: () => gapsDialog([l.from]) }, h('b', null, l.action), h('small', null, `на экране «${by.get(l.from).title}»`)), can && h('button', { type: 'button', cls: 'btn sm', onclick: () => stubDialog(l, () => {}) }, ic('plus'), 'Создать')))],
+      h('h3', null, 'Что обсуждают'), shared.map((t) => h('a', { cls: 'ln', href: `#/t/${t.id}` }, h('span', null, ic('layers'), ' ', t.title), h('span', { cls: 'mute' }, { open: 'общая тема', waiting: 'ждёт согласия', again: 'проверьте' }[t.state]))), talks.length ? talks.map((s) => h('a', { cls: 'ln', href: `${url(s.id)}${s.talks > s.talks_done ? '/talk' : '/spec-ask'}` }, h('span', null, full(s)), h('span', { cls: 'mute' }, [s.talks > s.talks_done && `веток: ${s.talks - s.talks_done}`, s.questions > 0 && `вопросов: ${s.questions}`].filter(Boolean).join(', ')))) : !shared.length && h('p', { cls: 'mute small' }, 'Открытых обсуждений и вопросов нет'),
+      h('h3', null, gaps.length ? `Чего не хватает: ${gaps.length}` : 'Чего не хватает'), gaps.length > 0 && h('p', { cls: 'mute small' }, 'Эти кнопки есть, но не указано, что после них откроется.'), gaps.map((l) => h('div', { cls: 'gapbox' }, h('span', { cls: 'grow' }, h('b', null, l.action), h('small', null, `Кнопка на экране «${by.get(l.from).title}»`), l.note && h('small', null, l.note)), fixMenu(l))), h('button', { type: 'button', cls: 'btn sm', onclick: () => lackDialog() }, ic('plus'), 'Указать, чего не хватает'),
       near.size > 0 && [h('h3', null, 'Связана с группами'), [...near].map(([g, x]) => h('button', { type: 'button', cls: 'ln', onclick: () => linksDialog(`${open.title} и ${g.title}`, [...x.in, ...x.out]) }, h('span', null, g.title), h('span', { cls: 'mute' }, [x.in.length && `${x.in.length} сюда`, x.out.length && `${x.out.length} отсюда`].filter(Boolean).join(', '))))])
   }
 
   // ---------- телефон, списком ----------
   function asList() {
     const to = (ids, name, href) => { const m = new Map(); for (const l of links) if (l.to && ids.includes(l.from) && !ids.includes(l.to)) m.set(name(l.to), href(l.to)); return m.size > 0 && h('div', { cls: 'mm' }, h('span', { cls: 'mute small' }, 'Ведёт в:'), [...m].map(([t, u]) => h('a', { href: u }, t))) }
-    if (!open) return h('div', { cls: 'mc' }, [...groups.values()].filter((g) => !g.parent_id).map((g) => h('div', { cls: 'mcard' }, h('a', { cls: 'gc', href: gurl(g) }, groupBody(g)), to(inside(g), (id) => topOf(id).title, (id) => gurl(topOf(id))))))
-    return h('div', { cls: 'mc' }, kidsOf(open).map((g) => h('div', { cls: 'mcard' }, h('a', { cls: 'gc', href: gurl(g) }, groupBody(g)))),
-      open.screens.map((id) => h('div', { cls: `mcard${id === focus ? ' on' : ''}`, id: id === focus ? 'fhit' : null }, h('div', { cls: 'row lrow2' }, h('a', { cls: 'sc grow', href: url(id) }, screenBody(id)), eye(id)), to([id], (x) => full(by.get(x)), (x) => `#/flow/s-${encodeURIComponent(x)}`))))
+    if (!open) return h('div', { cls: 'mc' }, [...groups.values()].filter((g) => !g.parent_id && (!fits || fit1(inside(g)))).map((g) => h('div', { cls: 'mcard' }, h('a', { cls: 'gc', href: gurl(g) }, groupBody(g)), to(inside(g), (id) => topOf(id).title, (id) => gurl(topOf(id))))))
+    return h('div', { cls: 'mc' }, kidsOf(open).filter((g) => !fits || fit1(inside(g))).map((g) => h('div', { cls: 'mcard' }, h('a', { cls: 'gc', href: gurl(g) }, groupBody(g)))),
+      open.screens.filter((id) => !fits || fits.has(id)).map((id) => h('div', { cls: `mcard${id === focus ? ' on' : ''}`, id: id === focus ? 'fhit' : null }, h('div', { cls: 'row lrow2' }, h('a', { cls: 'sc grow', href: url(id) }, screenBody(id)), eye(id)), to([id], (x) => full(by.get(x)), (x) => `#/flow/s-${encodeURIComponent(x)}`))))
   }
 
   return () => {
+    fits = mapFilter.ids()
     const phone = TOUCH.matches, list = phone && listMode && !all
     const b = list ? null : board()
     const parent = open?.parent_id && groups.get(String(open.parent_id))
@@ -748,10 +781,11 @@ export async function flowPage(kit, path) {
     const flip = (x) => () => { listMode = x; st.view = null; if (all && x) go('#/flow'); else page() }
     const page = () => kit.redraw()
     const hint = list ? null : !can ? 'Нажмите карточку, чтобы увидеть её пути' : all ? 'Нажмите экран, чтобы увидеть все его пути' : open ? 'Нажмите экран, чтобы выделить. Двойное нажатие откроет.' : 'Нажмите группу, чтобы увидеть её пути. Двойное нажатие откроет экраны внутри.'
-    shell('flow', h('div', { cls: `sx${list ? ' asl' : ''}` },
-      h('div', { cls: 'row' }, h('h1', { cls: 'grow' }, open ? `Схема: ${open.title}` : 'Схема'), list && can && [undoBtn, redoBtn], list && can && h('button', { type: 'button', cls: `btn${open ? '' : ' pri'}`, onclick: () => groupDialog(null) }, ic('plus'), open && open.id !== NONE && !open.parent_id ? 'Группа внутри' : 'Группа')),
+    const total = fits && fit1([...by.keys()]), here = fits && open && fit1(inside(open))
+    shell('map', h('div', { cls: `sx${list ? ' asl' : ''}` },
+      h('div', { cls: 'row' }, h('h1', { cls: 'grow' }, open ? open.title : 'Карта экранов'), mapSwitch(true), list && can && h('button', { type: 'button', cls: `btn${open ? '' : ' pri'}`, onclick: () => groupDialog(null) }, ic('plus'), open && open.id !== NONE && !open.parent_id ? 'Группа внутри' : 'Группа')),
       h('div', { cls: 'sxb' }, open && h('a', { cls: 'btn', href: parent ? gurl(parent) : '#/flow' }, ic('left'), parent ? parent.title : 'Все группы'), finder(),
-        phone && seg([['Списком', list, flip(true)], ['Схемой', !list, flip(false)]], 'Вид'), !open && !list && seg([['Группы', !all, () => go('#/flow')], ['Все экраны', all, () => go('#/flow/all')]], 'Что показать'), hint && h('span', { cls: 'mute small fhint' }, hint)),
+        phone && seg([['Список', list, flip(true)], ['Полотно', !list, flip(false)]], 'Вид схемы'), !open && !list && seg([['Группы', !all, () => go('#/flow')], ['Все экраны', all, () => go('#/flow/all')]], 'Что показать'), h('div', { cls: 'fflt' }, mapFilter.controls(page)), fits ? h('span', { cls: 'fres2' }, open ? `Подходит здесь ${here}, всего ${total}` : `Подходит: ${total}`, h('button', { type: 'button', cls: 'link', onclick: () => { mapFilter.clear(); page() } }, 'Сбросить')) : hint && h('span', { cls: 'mute small fhint' }, hint)),
       D.draft && can && h('div', { cls: 'fdraft' }, h('span', { cls: 'grow' }, `Групп пока нет. Есть готовая раскладка: ${plural(D.draft.groups, 'группа', 'группы', 'групп')}, ${plural(D.draft.screens, 'экран', 'экрана', 'экранов')}. Потом всё можно перенести и переименовать.`), h('button', { type: 'button', cls: 'btn pri', onclick: act(() => save([{ op: 'draft' }], 'Экраны разложены по группам')) }, 'Разложить')),
       list ? [open && panelShort(), asList()] : h('div', { cls: 'rw' }, b.el, open && panel())))
     if (can) { removeEventListener('keydown', keys); addEventListener('keydown', keys) }

@@ -53,6 +53,7 @@ export function clean(core: Core, me: User, id: string, whole: boolean) {
       run('DELETE FROM stage_screens WHERE screen_id = ?')
       core.links.forget(id, s.title)
       core.groups.forget(id)
+      core.themes.forget(id)
       run('DELETE FROM screens WHERE id = ?')
     }
     return s
