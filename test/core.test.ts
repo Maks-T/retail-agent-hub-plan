@@ -880,6 +880,20 @@ test('схема: группы, перенос, вложенность, мест
   const made = g.stub(m, gap.link_id, 'Оплата курьером').id
   assert.deepEqual([core.getScreen('45').links.to[0].screen!.id, core.getScreen('45').links.to[0].no_screen, by()['Заказы'].includes(made), core.getScreen(made).proposal!.spec.ask.length], [made, false, true, 1])
   assert.throws(() => g.stub(m, gap.link_id, 'Ещё'), err(409, /уже указан/))
+  // со схемы: действие и экран одним разом, сразу на выбранном месте
+  const spot = g.stub(m, { from: '45', action: 'Напомнить' }, 'Напоминание', { x: 500, y: 60, spots: { 45: [10, 20] } }).id
+  assert.deepEqual([core.links.list().find((l) => l.action === 'Напомнить')!.to, g.view(m).places[spot], g.view(m).places['45']], [spot, [500, 60], [10, 20]])
+  assert.throws(() => g.stub(m, { from: '45', action: 'Напомнить2' }, 'Б', { x: 'a', y: 1 }), err(400, /числа/))
+  assert.equal(core.links.list().some((l) => l.action === 'Напомнить2'), false)
+  // соседняя группа на схеме другой группы тоже запоминает место, и отмена его возвращает
+  core.history.track(m, () => 'перемещение', () => g.place(m, orders, { [`<${sale}`]: [-300, 40], '>999': [1, 1] }))
+  assert.deepEqual(g.view(m).near, { [`${orders}<${sale}`]: [-300, 40] })
+  assert.equal(core.history.step(m, false).done, true)
+  assert.deepEqual(g.view(m).near, {})
+  core.history.step(m, true)
+  g.place(m, orders, null)
+  clean(core, m, spot, true)
+  assert.deepEqual(g.view(m).near, {})
   clean(core, m, made, true)
   g.update(m, [{ op: 'move', screens: ['45'], group_id: null }])
   // удалили группы: экраны не пропадают

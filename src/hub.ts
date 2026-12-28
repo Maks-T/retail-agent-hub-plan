@@ -222,9 +222,10 @@ export function restore(db: Db, dir: string) {
     if (existsSync(links)) for (const l of jsonl(readFileSync(links, 'utf8'))) ins('links', l), count.links++
     const map = join(dir, 'groups.json')
     if (existsSync(map)) {
-      const m = JSON.parse(readFileSync(map, 'utf8')) as { groups: Row[]; places: Row[] }
+      const m = JSON.parse(readFileSync(map, 'utf8')) as { groups: Row[]; places: Row[]; near?: Row[] }
       for (const g of [...m.groups].sort((a, b) => Number(a.parent_id !== null) - Number(b.parent_id !== null))) ins('flow_groups', g)
       for (const x of m.places) ins('flow_places', x)
+      for (const x of m.near ?? []) ins('flow_near', x)
     }
     const protos = join(dir, 'prototypes.jsonl')
     if (existsSync(protos)) for (const p of jsonl(readFileSync(protos, 'utf8'))) ins('prototypes', p)

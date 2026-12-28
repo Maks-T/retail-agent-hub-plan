@@ -42,12 +42,13 @@ export class Groups {
     return {
       groups,
       places: Object.fromEntries(at.filter((p) => p.x !== null).map((p) => [p.screen_id, [p.x, p.y]])) as Record<string, [number, number]>,
+      near: Object.fromEntries((this.db.prepare('SELECT * FROM flow_near').all() as Row[]).map((p) => [p.key, [p.x, p.y]])) as Record<string, [number, number]>,
       links: this.core.links.list(),
       draft: draft.length ? { groups: draft.length, screens: draft.reduce((n, g) => n + g.ids.length, 0) } : null,
     }
   }
   dump() {
-    return { groups: this.db.prepare('SELECT * FROM flow_groups ORDER BY id').all() as Row[], places: this.db.prepare('SELECT * FROM flow_places ORDER BY screen_id').all() as Row[] }
+    return { groups: this.db.prepare('SELECT * FROM flow_groups ORDER BY id').all() as Row[], places: this.db.prepare('SELECT * FROM flow_places ORDER BY screen_id').all() as Row[], near: this.db.prepare('SELECT * FROM flow_near ORDER BY key').all() as Row[] }
   }
   forget(id: string) {
     this.db.prepare('DELETE FROM flow_places WHERE screen_id = ?').run(id)
@@ -135,6 +136,7 @@ export class Groups {
         if (g.parent_id === null) this.db.prepare('DELETE FROM flow_places WHERE group_id = ?').run(g.id)
         else this.db.prepare('UPDATE flow_places SET group_id = ?, x = NULL, y = NULL WHERE group_id = ?').run(g.parent_id, g.id)
         this.db.prepare('UPDATE flow_groups SET parent_id = NULL, x = NULL, y = NULL WHERE parent_id = ?').run(g.id)
+        this.db.prepare('DELETE FROM flow_near WHERE group_id = ? OR near_id = ?').run(g.id, g.id)
         this.db.prepare('DELETE FROM flow_groups WHERE id = ?').run(g.id)
         changes.push(`удалена группа «${g.title}»`)
         return null
@@ -165,9 +167,11 @@ export class Groups {
   }
 
   /** Пустой экран для действия, которому некуда вести: создаёт его, соединяет и кладёт в ту же группу. */
-  stub(me: User, link: unknown, title: unknown) {
+  stub(me: User, link: unknown, title: unknown, at?: unknown) {
     if (isGuest(me)) throw new AppError(403, 'Экраны добавляют Виталий, Андрей, Максим и их агенты')
     return this.core.tx(() => {
+      // вместо номера связи можно прислать { from, action }: действие добавится сразу вместе с экраном
+      if (typeof link === 'object' && link) link = this.core.links.update(me, [{ op: 'add', from: (link as Row).from, action: (link as Row).action, to: null }]).link_ids![0]
       const l = this.db.prepare('SELECT l.*, s.grp, s.title FROM links l JOIN screens s ON s.id = l.from_id WHERE l.id = ?').get(Number(link)) as Row | undefined
       if (!l) throw new AppError(404, 'Этой связи уже нет, обновите схему')
       if (l.to_id) throw new AppError(409, `Экран уже указан: №${l.to_id}`)
@@ -176,6 +180,8 @@ export class Groups {
       this.core.links.update(me, [{ op: 'set', link_id: l.id, to: id, no_screen: false }])
       const g = this.db.prepare('SELECT group_id FROM flow_places WHERE screen_id = ?').get(l.from_id) as Row | undefined
       if (g) this.put([id], g.group_id)
+      // at = { x, y, spots }: место нового экрана и места остальных карточек этого полотна
+      if (g && at && typeof at === 'object') { const a = at as Row; this.place(me, g.group_id, { ...(a.spots as Row), [id]: [a.x, a.y] }) }
       return { id }
     })
   }
@@ -189,6 +195,7 @@ export class Groups {
       if (at === null) {
         this.db.prepare('UPDATE flow_groups SET x = NULL, y = NULL WHERE parent_id IS ?').run(g)
         if (g !== null) this.db.prepare('UPDATE flow_places SET x = NULL, y = NULL WHERE group_id = ?').run(g)
+        if (g !== null) this.db.prepare('DELETE FROM flow_near WHERE group_id = ?').run(g)
         return
       }
       if (typeof at !== 'object' || at === undefined || Array.isArray(at)) throw new AppError(400, 'at: места карточек')
@@ -197,6 +204,10 @@ export class Groups {
         const [x, y] = p.map(Math.round)
         // карточку могли тем временем унести в другую группу: её пропускаем
         if (/^g\d+$/.test(k)) this.db.prepare('UPDATE flow_groups SET x = ?, y = ? WHERE id = ? AND parent_id IS ?').run(x, y, Number(k.slice(1)), g)
+        else if (/^[<>]\d+$/.test(k)) {
+          const near = Number(k.slice(1))
+          if (g !== null && this.db.prepare('SELECT 1 FROM flow_groups WHERE id = ?').get(near)) this.db.prepare('INSERT INTO flow_near(key, group_id, near_id, x, y) VALUES (?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET x = excluded.x, y = excluded.y').run(`${g}${k}`, g, near, x, y)
+        }
         else if (g !== null) this.db.prepare('UPDATE flow_places SET x = ?, y = ? WHERE screen_id = ? AND group_id = ?').run(x, y, k, g)
       }
     })

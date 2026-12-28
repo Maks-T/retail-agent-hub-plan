@@ -5,7 +5,7 @@ type Row = Record<string, any>
 type Change = { table: string; key: string | number; before: Row | null; after: Row | null }
 const KEEP = 50
 /** Что можно отменить на схеме. Порядок важен: группы раньше карточек, которые в них лежат. */
-const TABLES: Record<string, string> = { flow_groups: 'id', flow_places: 'screen_id', links: 'id' }
+const TABLES: Record<string, string> = { flow_groups: 'id', flow_places: 'screen_id', flow_near: 'key', links: 'id' }
 
 /**
  * Отмена и повтор правок схемы, у каждого человека свои.
@@ -69,7 +69,7 @@ export class History {
       const mine = new Set(rows.filter((r) => r.table !== 'links').map((r) => `${r.table}${r.key}`))
       // в исчезающую группу кто-то успел положить экран, или группы, куда возвращаем, уже нет
       const busy = [...gone].some((id) => (this.db.prepare('SELECT screen_id k FROM flow_places WHERE group_id = ?').all(id) as Row[]).some((r) => !mine.has(`flow_places${r.k}`)) || (this.db.prepare('SELECT id k FROM flow_groups WHERE parent_id = ?').all(id) as Row[]).some((r) => !mine.has(`flow_groups${r.k}`)))
-      const lost = rows.some((r) => { const to = redo ? r.after : r.before, g = to?.group_id ?? to?.parent_id; return g !== undefined && g !== null && !back.has(g) && !have('SELECT 1 FROM flow_groups WHERE id = ?', g) })
+      const lost = rows.some((r) => { const to = redo ? r.after : r.before, g = to?.group_id ?? to?.parent_id; if (to?.near_id && !back.has(to.near_id) && !have('SELECT 1 FROM flow_groups WHERE id = ?', to.near_id)) return true; return g !== undefined && g !== null && !back.has(g) && !have('SELECT 1 FROM flow_groups WHERE id = ?', g) })
       if (!free || busy || lost || rows.some((r) => r.table === 'links' && this.taken(redo ? r.after : r.before, rows))) {
         this.db.prepare('DELETE FROM flow_undo WHERE id = ?').run(u.id)
         return false
@@ -82,7 +82,7 @@ export class History {
       }
       this.db.prepare('UPDATE flow_undo SET undone = ? WHERE id = ?').run(Number(!redo), u.id)
       // простое перемещение карточек в ленту не пишем, как и само перемещение
-      const moved = rows.every(({ before: a, after: b }) => a && b && JSON.stringify({ ...a, x: 0, y: 0 }) === JSON.stringify({ ...b, x: 0, y: 0 }))
+      const moved = rows.every(({ table, before: a, after: b }) => table === 'flow_near' || (a && b && JSON.stringify({ ...a, x: 0, y: 0 }) === JSON.stringify({ ...b, x: 0, y: 0 })))
       if (!moved) this.core.log(me, 'groups', null, { changes: [`${redo ? 'возвращено' : 'отменено'}: ${u.label}`], total: 1 })
       return moved ? 'moved' : 'saved'
     })

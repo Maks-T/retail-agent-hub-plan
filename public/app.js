@@ -2093,7 +2093,7 @@ function connect(again) {
       if (d.status === 'filled') { toast(`Агент заполнил черновик экрана №${d.screen_id}`); if (!view?.editing) refresh().catch(() => {}) }
       return
     }
-    if (d.type === 'places') { if (d.by === S.me.id || !view?.key.startsWith('/flow') || document.querySelector('dialog[open],:popover-open,.cv.busy')) return; route(true); return }
+    if (d.type === 'places') { if (d.by === S.me.id || !view?.key.startsWith('/flow') || document.querySelector('dialog[open],:popover-open,.cv.busy,.fpop,.finl:focus-within')) return; route(true); return }
     if (d.type === 'storage') { S.storage = d.storage; if (!view?.editing) view?.render(); return }
     const e = d.event
     if (e.actor !== S.me.id) {
@@ -2101,7 +2101,9 @@ function connect(again) {
       if (view?.editing && view.key.startsWith(`/s/${encodeURIComponent(e.screen_id)}/`) && ['proposed', 'accepted', 'rejected'].includes(e.kind)) toast(`${name(e.actor)}: ТЗ этого экрана изменилось. Скопируйте свой текст и откройте экран заново`)
     }
     clearTimeout(liveTimer)
-    liveTimer = setTimeout(() => { if (!document.querySelector('dialog[open],:popover-open,.bcard.drag,.marking,.cv.busy') && !S.busyFiles && ![...document.querySelectorAll('video')].some((v) => !v.paused)) refresh().catch(() => {}); else liveTimer = setTimeout(() => refresh().catch(() => {}), 5000) }, 300)
+    // пока на схеме отвечают на вопрос рядом с карточкой, страницу не перерисовываем совсем
+    const live = () => { if (document.querySelector('.fpop,.finl:focus-within')) liveTimer = setTimeout(live, 1500); else if (!document.querySelector('dialog[open],:popover-open,.bcard.drag,.marking,.cv.busy') && !S.busyFiles && ![...document.querySelectorAll('video')].some((v) => !v.paused)) refresh().catch(() => {}); else liveTimer = setTimeout(() => refresh().catch(() => {}), 5000) }
+    liveTimer = setTimeout(live, 300)
   }
 }
 let oldHash = location.hash

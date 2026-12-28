@@ -58,6 +58,8 @@ export function openDb(path: string): Db {
     );
     CREATE TABLE IF NOT EXISTS flow_undo (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, at TEXT NOT NULL, label TEXT NOT NULL, rows TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS flow_places (screen_id TEXT PRIMARY KEY REFERENCES screens(id), group_id INTEGER NOT NULL REFERENCES flow_groups(id), x INTEGER, y INTEGER);
+    -- место карточки соседней группы на схеме другой группы. key: «группа, сторона, сосед», например 3<12
+    CREATE TABLE IF NOT EXISTS flow_near (key TEXT PRIMARY KEY, group_id INTEGER NOT NULL REFERENCES flow_groups(id), near_id INTEGER NOT NULL REFERENCES flow_groups(id), x INTEGER NOT NULL, y INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS tables (id TEXT PRIMARY KEY, title TEXT NOT NULL, sort INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS table_versions (
       table_id TEXT NOT NULL REFERENCES tables(id), n INTEGER NOT NULL, data TEXT NOT NULL, why TEXT NOT NULL, summary TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (table_id, n)
