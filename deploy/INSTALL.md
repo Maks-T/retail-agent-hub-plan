@@ -1,14 +1,19 @@
 # Установка на сервер
 
 1. В DNS добавьте A-записи `plan` и `mcp` на адрес сервера.
-2. Загрузите в одну папку на сервере `install.sh`, `retail-agent-hub-plan.zip`, `retail-agent-hub-mcp.zip`, `retail-agent-hub.zip`.
-3. Запустите от root:
+2. На сервере от root:
 
 ```bash
-bash install.sh
+git clone git@github.com:Maks-T/retail-agent-hub-plan.git /root/plan-setup
 ```
 
-Скрипт остановится один раз и покажет ключ: добавьте его в GitHub, `retail-agent-hub` → Settings → Deploy keys, с отметкой Allow write access. Хранилище должно быть приватным. Пустое хранилище скрипт заполнит сам.
+```bash
+bash /root/plan-setup/deploy/install.sh
+```
+
+Доступ к GitHub идёт по одному ключу: `/root/.ssh/id_ed25519_work_github`. Скрипт копирует его в `/var/lib/plan/.ssh`, чтобы служба могла отправлять данные. Другой ключ: `SSH_KEY=/путь/к/ключу bash install.sh`.
+
+`retail-agent-hub` должен быть приватным: в нём все ТЗ, снимки и ведомости.
 
 ## Где что лежит
 
@@ -22,7 +27,13 @@ bash install.sh
 
 ## Обновление
 
-Положите новые архивы рядом с `install.sh` и запустите его снова. Данные, пароли и токены сохранятся. Если новая версия не запустится, вернётся прежняя.
+Отправьте новый код в GitHub, в ветку `main`, затем на сервере:
+
+```bash
+plan update
+```
+
+Данные, пароли и токены сохранятся, перед обновлением делается копия базы. Если новая версия не запустится, вернётся прежняя.
 
 ## Команды
 
