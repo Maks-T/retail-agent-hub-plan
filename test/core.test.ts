@@ -921,6 +921,12 @@ test('схема: отмена и повтор своих правок, чужи
   assert.equal(h.view(m).redo, null)
   assert.throws(() => edit(m, [{ op: 'add', title: 'Четыре' }, { op: 'add', title: 'три' }]), err(409, /уже есть/))
   assert.match(h.view(m).undo!, /Три/)
+  // новая группа вокруг готовых
+  const kid = g.view().groups.find((x) => x.title === 'Три')!.id, outer = edit(m, [{ op: 'add', title: 'Снаружи', groups: [kid] }]).group_ids![0]
+  assert.equal(g.view().groups.find((x) => x.id === kid)!.parent_id, outer)
+  assert.match(h.view(m).undo!, /Снаружи.*«Три»/)
+  h.step(m, false)
+  assert.equal(g.view().groups.find((x) => x.id === kid)!.parent_id, null)
   // в мою новую группу положили экран: отмена её не удалит
   const three = g.view().groups.find((x) => x.title === 'Три')!.id
   edit(v, [{ op: 'move', screens: ['3'], group_id: three }])

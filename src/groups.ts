@@ -114,7 +114,13 @@ export class Groups {
         const title = this.title(o.title), parent = this.parent(o.parent_id)
         const id = add(title, parent)
         const moved = o.screens?.length ? this.put(o.screens, id) : []
-        changes.push(`новая группа «${title}»${parent ? ` в группе «${this.group(parent).title}»` : ''}${moved.length ? `: ${nums(moved)}` : ''}`)
+        const kids = Array.isArray(o.groups) ? o.groups.map((x: unknown) => this.group(x)) : []
+        for (const k of kids) {
+          this.parent(id, k.id)
+          this.db.prepare('UPDATE flow_groups SET parent_id = ?, x = NULL, y = NULL WHERE id = ?').run(id, k.id)
+        }
+        if (kids.length) moved.push(...kids.map((k) => k.title as string))
+        changes.push(`новая группа «${title}»${parent ? ` в группе «${this.group(parent).title}»` : ''}${moved.length ? `: ${moved.map((x) => (/^\d/.test(x) && !kids.some((k) => k.title === x) ? `№${x}` : `«${x}»`)).join(', ')}` : ''}`)
         return id
       }
       if (o.op === 'move') {
