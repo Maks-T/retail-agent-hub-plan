@@ -1133,9 +1133,11 @@ const EV = {
   note_deleted: () => 'комментарий удалён',
   poll_edit: (d) => `опрос исправлен: ${d.question}`,
   poll_deleted: () => 'опрос удалён',
+  screen_deleted: (d) => `удалён экран №${d.id} «${d.title}»`,
+  talk_deleted: () => 'обсуждения экрана очищены',
   meta: () => 'изменены название, группа или приоритет',
 }
-const EVI = { react: 'thumbup', vote_back: 'undo', issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
+const EVI = { screen_deleted: 'trash', talk_deleted: 'trash', react: 'thumbup', vote_back: 'undo', issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
 // ---------- прототип ----------
 const mb = (n) => `${(n / 1048576).toFixed(1).replace('.', ',')} МБ`
 async function protoPage() {
@@ -1222,19 +1224,62 @@ function newsMore(e) {
     a.shots && h('p', { cls: 'small' }, 'Изменены снимки'),
     link(a.many ? `ed-${e.data.n}` : 'spec', `Открыть редакцию ${e.data.n}`)]
 }
+const NEWS = [['', 'Всё', 'list'], ['spec', 'ТЗ и голоса', 'file'], ['talk', 'Обсуждения', 'talk'], ['other', 'План и прочее', 'plan']]
+/** Лента частями: следующая подгружается при прокрутке, кнопка остаётся на всякий случай. */
 async function newsPage() {
-  const list = (await api('GET', '/events?after=0&view=1')).reverse()
+  const PAGE = 30
+  const st = (S.news ??= { kind: '', who: '', q: '', shown: PAGE })
+  const load = (o) => api('GET', `/events?${new URLSearchParams({ view: 1, kind: st.kind, who: st.who, q: st.q, ...o })}`)
+  // живое обновление возвращает столько же, сколько уже было открыто
+  let r = await load({ limit: Math.min(st.shown, 300) })
+  let list = r.items
   const from = S.seen
-  if (list[0] && list[0].id > S.seen) { await api('POST', '/seen', { event_id: list[0].id }); S.seen = list[0].id }
+  if (r.last > S.seen) { await api('POST', '/seen', { event_id: r.last }); S.seen = r.last }
   S.unread = 0
   const titles = Object.fromEntries(S.list.map((s) => [s.id, s.title]))
-  return () => shell('news', h('h1', null, 'Что нового'),
-    h('div', { cls: 'panel' }, list.length ? list.map((e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, h('span', { cls: 'evava' }, avatar(e.actor), h('span', null, ic(EVI[e.kind] ?? 'edit'))), h('div', { cls: 'grow evbody' },
+  const row = (e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, h('span', { cls: 'evava' }, avatar(e.actor), h('span', null, ic(EVI[e.kind] ?? 'edit'))), h('div', { cls: 'grow evbody' },
     e.kind === 'prototype' && h('a', { href: '#/proto' }, h('b', null, 'Прототип')),
     e.kind === 'plan' && h('a', { href: '#/plan' }, h('b', null, 'План')),
     e.kind === 'table' && h('a', { href: `#/tables/${e.data.table_id}` }, h('b', null, e.data.title)),
     e.screen_id && h('a', { href: url(e.screen_id) + (e.kind.endsWith('_deleted') ? '' : e.data.note_id ? `/note-${e.data.note_id}` : e.data.poll_id ? `/poll-${e.data.poll_id}` : '') }, h('b', null, full({ id: e.screen_id, title: titles[e.screen_id] ?? '' }))),
-    h('p', null, e.kind === 'accepted' ? '' : h('b', null, `${name(e.actor)}: `), (EV[e.kind] ?? (() => e.kind))(e.data)), newsMore(e), h('span', { cls: 'mute small' }, when(e.at))))) : h('div', { cls: 'empty' }, ic('news'), 'Пока ничего не происходило')))
+    h('p', null, e.kind === 'accepted' ? '' : h('b', null, `${name(e.actor)}: `), (EV[e.kind] ?? (() => e.kind))(e.data)), newsMore(e), h('span', { cls: 'mute small' }, when(e.at))))
+  return () => {
+    const box = h('div', { cls: 'panel' }), foot = h('div', { cls: 'more' })
+    let ask = 0, busy = false, eye = null
+    const footer = () => {
+      eye?.disconnect()
+      foot.replaceChildren(...(r.more ? [h('button', { cls: 'btn', onclick: next }, 'Показать ещё')] : list.length > PAGE ? [h('span', { cls: 'mute small' }, 'Это вся история')] : []))
+      if (r.more) { eye = new IntersectionObserver((x) => { if (x.some((y) => y.isIntersecting)) next() }, { rootMargin: '300px' }); eye.observe(foot) }
+    }
+    const next = async () => {
+      if (busy || !r.more) return
+      busy = true
+      const mine = ask
+      try {
+        const n = await load({ before: list.at(-1).id, limit: PAGE })
+        // пока грузили, фильтр могли поменять
+        if (mine !== ask || !box.isConnected) return
+        r = n; list = [...list, ...n.items]; st.shown = list.length
+        box.append(...n.items.map(row)); footer()
+      } catch (e) { toast(e.message); eye?.disconnect() } finally { busy = false }
+    }
+    const fill = () => {
+      box.replaceChildren(...(list.length ? list.map(row) : [h('div', { cls: 'empty' }, ic('news'), st.q || st.kind || st.who ? 'Ничего не нашлось' : 'Пока ничего не происходило')]))
+      footer()
+    }
+    const again = async () => {
+      const mine = ++ask
+      st.shown = PAGE
+      try { const n = await load({ limit: PAGE }); if (mine !== ask || !box.isConnected) return; r = n; list = n.items; fill() } catch (e) { toast(e.message) }
+    }
+    const chips = h('div', { cls: 'chips', role: 'group', 'aria-label': 'Что показать' }, NEWS.map(([k, l, i]) => h('button', { cls: 'chip', 'aria-pressed': String(st.kind === k), onclick: (e) => { st.kind = k; for (const b of chips.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); again() } }, ic(i), l)))
+    const who = h('select', { 'aria-label': 'Чьи события', onchange: () => { st.who = who.value; again() } }, h('option', { value: '' }, 'Все участники'), Object.values(S.users).map((u) => h('option', { value: u.id }, u.name)))
+    who.value = st.who
+    let timer
+    const search = h('input', { type: 'search', placeholder: 'Экран, текст, имя', 'aria-label': 'Поиск по событиям', 'data-draft': 'news', value: st.q, oninput: () => { st.q = search.value; clearTimeout(timer); timer = setTimeout(again, 250) } })
+    fill()
+    shell('news', h('h1', null, 'Что нового'), h('div', { cls: 'newsbar' }, chips, who, h('div', { cls: 'find' }, ic('search'), search)), box, foot)
+  }
 }
 
 // ---------- план ----------

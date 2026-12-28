@@ -87,6 +87,8 @@ export class Hub {
   }
   writeAll() {
     this.markAll()
+    // экран удалили на сервере: его файлы тоже уходят
+    for (const f of readdirSync(join(this.dir, 'screens'))) if (f.endsWith('.json')) this.dirty.add(JSON.parse(readFileSync(join(this.dir, 'screens', f), 'utf8')).id)
     this.write()
     if (this.push) {
       this.state.pending_since ??= this.core.now()
@@ -98,6 +100,11 @@ export class Hub {
   }
   private writeScreen(id: string) {
     const s = this.db.prepare('SELECT * FROM screens WHERE id = ?').get(id) as Row
+    if (!s) {
+      const k = fileKey(id)
+      for (const f of [`screens/${k}.json`, `threads/${k}.jsonl`, `polls/${k}.jsonl`, `spec/${k}.md`]) rmSync(join(this.dir, f), { force: true })
+      return
+    }
     const editions = (this.db.prepare('SELECT * FROM editions WHERE screen_id = ? ORDER BY n').all(id) as Row[]).map(({ screen_id: _, ...e }) => ({ ...e, spec: JSON.parse(e.spec), votes: this.core.votes(e.id).map(({ edition_id: __, ...v }) => v) }))
     const key = fileKey(id)
     this.put(`screens/${key}.json`, JSON.stringify({ ...s, editions }, null, 2) + '\n')

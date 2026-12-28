@@ -171,12 +171,12 @@ echo 'plan-app и plan-mcp работают'
 
 cat > /usr/local/bin/plan <<W
 #!/bin/sh
-# plan update: обновить из GitHub. plan load: занести папку inbox из хаба. plan password vitaly, plan token add agent-vitaly, plan guide vitaly, plan user add anastasia Анастасия Дизайнер
+# plan update: обновить из GitHub. plan load: занести папку inbox из хаба. plan password vitaly, plan token add agent-vitaly, plan guide vitaly, plan user add anastasia Анастасия Дизайнер, plan screen delete 130, plan clean 41
 if [ "\$1" = update ]; then t=\$(mktemp) && cp $APP/deploy/install.sh "\$t" && exec bash "\$t"; fi
 cd $APP || exit 1
 runuser -u plan -- env HOME=$DATA PLAN_ENV=$DATA/app.env $NODE_DIR/bin/node --no-warnings src/cli.ts "\$@" || exit \$?
-# список участников служба читает при запуске
-if [ "\$1" = user ] && [ -n "\$2" ]; then systemctl restart plan-app; fi
+# список участников служба читает при запуске, а после удаления заново собирает файлы хаба
+case "\$1" in user|screen|clean) [ -z "\$2" ] || systemctl restart plan-app;; esac
 W
 chmod 755 /usr/local/bin/plan
 

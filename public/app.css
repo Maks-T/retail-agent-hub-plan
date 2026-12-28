@@ -394,3 +394,7 @@ a.aibar{text-decoration:none}.aibar.ready,.aibar.wait{background:var(--bluebg);b
 .itemby{margin-left:6px;padding:2px 7px;border:0;border-radius:7px;background:var(--soft);color:var(--mute);font:inherit;font-size:11.5px;white-space:nowrap;cursor:pointer}.itemby:hover{color:var(--blue)}
 
 .metadlg .uploads{display:grid;grid-template-columns:1fr 1fr;gap:10px}.metadlg .drop img{max-height:90px}#at-shots>.btn{margin-top:10px}@media(max-width:559px){.metadlg .uploads{grid-template-columns:1fr}}
+
+/* лента: фильтры и продолжение */
+.newsbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}.newsbar .chips{margin:0}.newsbar>select{width:auto;flex:0 1 190px}.more{display:flex;justify-content:center;min-height:20px;padding:14px 0}
+@media(max-width:559px){.newsbar>select,.newsbar .find{flex:1 1 100%}}

@@ -21,6 +21,9 @@ const text = (v: unknown, name: string, max: number, required = true) => {
 }
 
 /** Все правила платформы. Страницы, API и MCP меняют данные только через этот класс. */
+/** Виды событий в фильтре ленты. */
+const NEWS: Record<string, RegExp> = { spec: /^(screen|screen_deleted|proposed|accepted|rejected|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk)/, other: /^(plan|table|prototype|dev)$/ }
+
 export class Core {
   db: Db
   users: Map<string, User>
@@ -287,13 +290,18 @@ export class Core {
     return (this.db.prepare('SELECT * FROM (SELECT * FROM events WHERE id > ? ORDER BY id DESC LIMIT ?) ORDER BY id').all(since, limit) as Row[]).map((e) => ({ ...e, data: JSON.parse(e.data) }) as Event)
   }
   /** Лента с пояснениями: о каком пункте речь, с чем согласились, что изменила редакция. Считается при чтении, поэтому видно и у старых событий. */
-  news(since: number) {
+  news(p: { before?: number; limit?: number; kind?: string; who?: string; q?: string } = {}) {
+    const limit = Math.min(Math.max(p.limit ?? 30, 1), 300)
+    if (p.kind && !Object.hasOwn(NEWS, p.kind)) throw new AppError(400, `kind: ${Object.keys(NEWS).join(', ')}`)
+    const kinds = p.kind ? NEWS[p.kind] : null
+    const words = (p.q ?? '').toLocaleLowerCase('ru').split(/\s+/).filter(Boolean)
+    const titles = new Map((this.db.prepare('SELECT id, title FROM screens').all() as Row[]).map((s) => [s.id, s.title as string]))
     const eds = new Map<string, Edition[]>()
     const all = (id: string) => {
       if (!eds.has(id)) eds.set(id, (this.db.prepare('SELECT * FROM editions WHERE screen_id = ? ORDER BY n').all(id) as Row[]).map((r) => this.edition(r)!))
       return eds.get(id)!
     }
-    return this.events(since).map((e) => {
+    const more = (e: Event): Event & { about?: unknown } => {
       if (!e.screen_id) return e
       const d = e.data as Row
       if (d.note_id && !e.kind.endsWith('_deleted')) {
@@ -307,7 +315,27 @@ export class Core {
       if (!ed) return e
       const from = this.madeFrom(all(e.screen_id), ed)
       return { ...e, about: { goal: ed.spec.goal, empty: !hasSpec(ed.spec), many: all(e.screen_id).length > 1, first: !from, diff: from ? diffSpec(from.spec, ed.spec) : null, shots: !!from && (from.phone_sha !== ed.phone_sha || from.tablet_sha !== ed.tablet_sha || from.page_sha !== ed.page_sha) } }
-    })
+    }
+    const strings = (v: unknown): string => (typeof v === 'string' ? v : v && typeof v === 'object' ? Object.values(v).map(strings).join(' ') : '')
+    const items: (Event & { about?: unknown })[] = []
+    // идём от свежих к старым, пока не наберём страницу и ещё одно: по нему видно, есть ли продолжение
+    const page = this.db.prepare('SELECT * FROM events WHERE id < ? ORDER BY id DESC LIMIT 200')
+    for (let at = p.before ?? Number.MAX_SAFE_INTEGER; items.length <= limit;) {
+      const rows = page.all(at) as Row[]
+      if (!rows.length) break
+      at = rows.at(-1)!.id
+      for (const r of rows) {
+        if ((kinds && !kinds.test(r.kind)) || (p.who && r.actor !== p.who)) continue
+        const e = more({ ...r, data: JSON.parse(r.data) } as Event)
+        if (words.length) {
+          const all = [r.screen_id && `№${r.screen_id} ${titles.get(r.screen_id) ?? ''}`, this.users.get(r.actor)?.name, strings(e.data), strings(e.about)].join(' ').toLocaleLowerCase('ru')
+          if (!words.every((w) => all.includes(w))) continue
+        }
+        items.push(e)
+        if (items.length > limit) break
+      }
+    }
+    return { items: items.slice(0, limit), more: items.length > limit, last: ((this.db.prepare('SELECT max(id) m FROM events').get() as Row).m ?? 0) as number }
   }
   /** Из какой редакции сделали эту: предыдущая, а если её отклонили, действовавшая тогда. */
   private madeFrom(list: Edition[], e: Edition) {
@@ -648,7 +676,7 @@ export class Core {
   }
 
   /** Номера удалённых не выдаются снова: иначе старая ссылка откроет чужой комментарий. */
-  private nextId(table: 'notes' | 'polls', key: 'note_id' | 'poll_id') {
+  nextId(table: 'notes' | 'polls', key: 'note_id' | 'poll_id') {
     const a = (this.db.prepare(`SELECT max(id) m FROM ${table}`).get() as Row).m ?? 0
     const b = (this.db.prepare('SELECT max(json_extract(data, ?)) m FROM events').get(`$.${key}`) as Row).m ?? 0
     return Math.max(a, b) + 1

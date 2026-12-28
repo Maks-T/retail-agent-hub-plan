@@ -1,7 +1,9 @@
 import { randomInt } from 'node:crypto'
+import { createInterface } from 'node:readline/promises'
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { Auth } from './auth.ts'
+import { backup, clean, summary } from './clean.ts'
 import { config, loadUsers } from './config.ts'
 import { Core } from './core.ts'
 import { openDb } from './db.ts'
@@ -73,6 +75,24 @@ try {
     const token = auth.addToken(arg)
     print(arg, token)
     console.log('Токен уже вписан в команды выше и показан один раз.')
+  } else if ((cmd === 'screen' && sub === 'delete' && arg) || (cmd === 'clean' && sub)) {
+    const whole = cmd === 'screen'
+    const core = new Core(db, [...users.values()])
+    const id = whole ? arg : sub
+    if (whole && !/^\d/.test(id)) throw new Error('Удалить можно только экран с номером. Обсуждения общей карточки и UI kit: plan clean')
+    const s = summary(core, id)
+    console.log(`${whole ? 'УДАЛИТЬ ЭКРАН' : 'ОЧИСТИТЬ ОБСУЖДЕНИЯ'}: №${s.id} «${s.title}»`)
+    console.log(`Будет удалено: ${[whole && `редакций ТЗ ${s.editions}`, `комментариев ${s.notes}`, `опросов ${s.polls}`, whole && `замечаний ${s.issues}`, `черновиков агента ${s.drafts}`].filter(Boolean).join(', ')}`)
+    if (!whole) console.log(`Останется: ТЗ, голоса, замечания (${s.issues})${s.decisions ? `. Исчезнет список решений (${s.decisions}), в ТЗ они останутся` : ''}`)
+    if (whole && s.accepted) console.log('ВНИМАНИЕ: у экрана есть согласованное ТЗ')
+    const rl = createInterface({ input: process.stdin, output: process.stdout })
+    const answer = await new Promise<string>((ok) => { rl.once('close', () => ok('')); rl.question(`Для подтверждения введите номер ${s.id}: `).then(ok, () => ok('')) })
+    rl.close()
+    if (answer.trim() !== s.id) throw new Error('Отменено, ничего не удалено')
+    const copy = backup(core, config.dbPath)
+    clean(core, users.get('maxim') ?? core.voters()[0], s.id, whole)
+    console.log(`Готово. Копия базы до удаления: ${copy}`)
+    console.log(`Вернуть всё, как было до удаления (более поздняя работа пропадёт):\nsystemctl stop plan-app && cat ${copy} > ${config.dbPath} && systemctl start plan-app`)
   } else if (cmd === 'plan') {
     console.log(new Core(db, [...users.values()]).plan.markdown() || 'План пуст')
   } else if (cmd === 'load') {
@@ -93,6 +113,8 @@ try {
   npm run cli -- guide <участник>          инструкция без пароля и токена
   npm run cli -- plan                      план: приоритеты, сроки, готовность
   npm run cli -- load                      занести в платформу файлы из папки inbox хаба
+  npm run cli -- screen delete <номер>     удалить тестовый экран со всем содержимым
+  npm run cli -- clean <номер>             очистить обсуждения экрана, ТЗ останется
   npm run cli -- token list                список токенов
   npm run cli -- token revoke <агент|id>   отозвать`)
   }

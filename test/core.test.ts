@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Plan } from '../src/plan.ts'
 import { Core } from '../src/core.ts'
+import { clean, summary } from '../src/clean.ts'
 import { openDb } from '../src/db.ts'
 import { toMarkdown } from '../src/export.ts'
 import { parseTable, toCsv, toTsv } from '../src/tables.ts'
@@ -626,10 +627,59 @@ test('лента объясняет, о чём событие', () => {
   core.addNote(u('maxim'), '41', 'Согласен', [], id)
   core.resolveNote(u('maxim'), id, true)
   core.reject(u('andrey'), core.propose(u('andrey'), '41', { base_n: 1, spec: { goal: 'Плохая' }, why: 'x' }).edition_id!, 'нет')
-  const last = (kind: string) => (core.news(0) as any[]).filter((x) => x.kind === kind).at(-1)
+  const last = (kind: string) => (core.news().items as any[]).find((x) => x.kind === kind)
   assert.deepEqual([last('vote').about.goal, last('vote').about.first], ['Закрыть заказ', true])
   assert.deepEqual([last('note_resolved').about.ref.text, last('note_resolved').about.decision, last('note').about.topic], ['Возврат уменьшает кассу', null, 'Спорно'])
   assert.deepEqual(last('proposed').about.diff.map((d: any) => [d.field, d.added, d.removed]), [['goal', ['Плохая'], ['Закрыть заказ']]])
   core.deleteNote(u('andrey'), id)
-  assert.ok(core.news(0).length)
+  assert.ok(core.news().items.length)
+})
+
+test('удаление тестового экрана и очистка обсуждений', () => {
+  const { core, u, e } = make()
+  const b = core.createScreen(u('andrey'), { id: '42', title: 'Настоящий', group: 'Заказы', spec: { goal: 'Цель' } }).edition_id!
+  const fill = (id: string) => {
+    const n = core.addNote(u('andrey'), id, 'Тест @Максим', [], null).note_id
+    core.addNote(u('maxim'), id, 'Ответ', [], n)
+    core.createPoll(u('andrey'), id, { question: 'Да?', options: ['а', 'б'], multi: false })
+    core.issues.add(u('vitaly'), { text: 'Не работает', screen_id: id })
+    core.drafts.ask(u('maxim'), { screen_id: id })
+    return n
+  }
+  fill('41'); const keep = fill('42')
+  core.vote(u('maxim'), e, 'yes'); core.vote(u('maxim'), b, 'yes')
+  const max = Math.max(...core.events(0).map((x) => x.id))
+  assert.throws(() => clean(core, u('maxim'), 'ui-kit', true), err(400, /UI kit/))
+  assert.throws(() => clean(core, u('maxim'), '999', true), err(404, /нет/))
+  assert.deepEqual([summary(core, '41').notes, summary(core, '41').issues, summary(core, '41').polls], [2, 1, 1])
+  clean(core, u('maxim'), '41', true)
+  assert.throws(() => core.getScreen('41'), err(404, /нет/))
+  assert.equal(core.events(0).filter((x) => x.screen_id === '41').length, 0)
+  assert.ok(core.events(0).at(-1)!.id > max)
+  assert.equal(core.getScreen('42').notes.length, 3)
+  clean(core, u('maxim'), '42', false)
+  const s = core.getScreen('42')
+  assert.deepEqual([s.notes.map((n) => n.text), s.polls.length, s.proposal!.votes.length, s.proposal!.spec.goal], [['Не работает'], 0, 1, 'Цель'])
+  assert.deepEqual(core.events(0).filter((x) => x.screen_id === '42').map((x) => x.kind).sort(), ['issue', 'proposed', 'screen', 'talk_deleted', 'vote'])
+  const next = core.addNote(u('andrey'), '42', 'Новый').note_id
+  assert.equal(next, keep + 3)
+  clean(core, u('maxim'), '42', false)
+  // номер удалённого не выдаётся снова
+  assert.equal(core.addNote(u('andrey'), '42', 'Ещё').note_id, next + 1)
+  assert.equal((core.db.prepare('PRAGMA foreign_key_check').all()).length, 0)
+  assert.ok(core.news().items.length)
+})
+
+test('лента частями, с фильтрами и поиском', () => {
+  const { core, u } = make()
+  for (let i = 0; i < 450; i++) core.addNote(u(i % 2 ? 'maxim' : 'vitaly'), '41', i === 3 ? 'Редкое Слово' : `Сообщение ${i}`)
+  const ids: number[] = []
+  let r = core.news({ limit: 100 })
+  for (;;) { ids.push(...r.items.map((x) => x.id)); if (!r.more) break; r = core.news({ limit: 100, before: ids.at(-1) }) }
+  assert.deepEqual([ids.length, new Set(ids).size, ids[0] > ids.at(-1)!], [452, 452, true])
+  assert.deepEqual(core.news({ q: 'слово редкое' }).items.map((x) => x.actor), ['maxim'])
+  assert.equal(core.news({ q: '№41 отмена', kind: 'spec' }).items.length, 2)
+  assert.ok(core.news({ who: 'vitaly' }).items.every((x) => x.actor === 'vitaly'))
+  assert.deepEqual(core.news({ q: 'ничего такого' }), { items: [], more: false, last: ids[0] })
+  assert.throws(() => core.news({ kind: 'constructor' }), err(400, /kind/))
 })
