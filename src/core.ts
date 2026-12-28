@@ -149,7 +149,7 @@ export class Core {
         tablet_sha: cur?.tablet_sha ?? null,
         notes: (notes.get(s.id) ?? 0) as number,
         polls: (polls.get(s.id)?.c ?? 0) as number,
-        polls_wait_me: (me?.human ? (polls.get(s.id)?.w ?? 0) : 0) as number,
+        polls_wait_me: (me?.canVote ? (polls.get(s.id)?.w ?? 0) : 0) as number,
       }
     })
   }
@@ -462,6 +462,7 @@ export class Core {
   /** «Решено» сворачивает ветку, но ничего не удаляет и ТЗ не меняет. */
   resolveNote(me: User, id: number, resolved: unknown) {
     if (!me.human) throw new AppError(403, 'Закрывать обсуждение могут только люди')
+    if (!me.canVote) throw new AppError(403, 'Закрывать обсуждение могут Виталий, Андрей и Максим')
     if (typeof resolved !== 'boolean') throw new AppError(400, 'resolved: true или false')
     return this.tx(() => {
       const n = this.note(id)
@@ -596,6 +597,7 @@ export class Core {
 
   answerPoll(me: User, id: number, choices: unknown) {
     if (!me.human) throw new AppError(403, 'На опросы отвечают только люди')
+    if (!me.canVote) throw new AppError(403, 'Отвечают те, у кого есть право голоса. Своё мнение напишите комментарием')
     return this.tx(() => {
       const p = this.openPoll(id)
       const options = JSON.parse(p.options) as string[]
@@ -611,7 +613,7 @@ export class Core {
   closePoll(me: User, id: number) {
     return this.tx(() => {
       const p = this.openPoll(id)
-      if (!me.human && p.author !== me.id) throw new AppError(403, 'Агент может закрыть только свой опрос')
+      if (!me.canVote && p.author !== me.id) throw new AppError(403, 'Без права голоса можно закрыть только свой опрос')
       this.db.prepare('UPDATE polls SET closed_at = ?, closed_by = ? WHERE id = ?').run(this.now(), me.id, id)
       this.log(me, 'poll_closed', p.screen_id, { poll_id: id, question: p.question })
       return { ok: true }

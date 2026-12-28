@@ -1,4 +1,6 @@
-export type User = { id: string; name: string; role: string; human: boolean; canVote: boolean; canDev: boolean }
+export type User = { id: string; name: string; role: string; human: boolean; canVote: boolean; canDev: boolean; guest?: boolean }
+/** Участник обсуждений: человек без права голоса или его агент (guest). Читает и пишет комментарии, но ничего не решает, и его ответа никто не ждёт. */
+export const isGuest = (u: User) => !!u.guest || (u.human && !u.canVote)
 
 /** ТЗ экрана: один и тот же состав у людей и агентов. */
 export type Spec = {

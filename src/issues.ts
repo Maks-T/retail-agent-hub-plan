@@ -27,7 +27,7 @@ export class Issues {
   }
   /** Закрывает тот, кто сообщил (или хозяин агента), либо заказчик. Разработчик сам себе работу не принимает. */
   private closer(me: User, author: string) {
-    return me.human && (author === me.id || author === `agent-${me.id}` || !me.canDev)
+    return me.human && (author === me.id || author === `agent-${me.id}` || (me.canVote && !me.canDev))
   }
   private can(me: User, n: Row) {
     const closed = CLOSED.includes(n.state)
@@ -38,8 +38,8 @@ export class Issues {
       ready: me.canDev && n.state === 'doing',
       drop: me.human && me.canDev && !closed,
       close: this.closer(me, n.author) && n.state === 'check',
-      back: me.human && (n.state === 'check' || n.state === 'done'),
-      reopen: me.human && n.state === 'dropped',
+      back: (me.canVote || (me.human && n.author === me.id)) && (n.state === 'check' || n.state === 'done'),
+      reopen: me.canVote && n.state === 'dropped',
       spec: n.issue === 'change' && !closed,
     }
   }
@@ -152,7 +152,7 @@ export class Issues {
       need('Напишите, почему не делаем')
     } else if (to === 'new') {
       if (from !== 'dropped' && !(from === 'doing' && me.canDev)) throw new AppError(409, 'Вернуть в новые можно из «Не делаем» или «В работе»')
-      if (from === 'dropped' && !me.human) throw new AppError(403, 'Открыть снова могут только люди')
+      if (from === 'dropped' && !can.reopen) throw new AppError(403, 'Открыть снова могут Виталий, Андрей и Максим')
     }
     set('state', to)
     const shut = CLOSED.includes(to)

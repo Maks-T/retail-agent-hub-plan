@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { Auth } from './auth.ts'
 import { config, loadUsers } from './config.ts'
@@ -8,7 +8,7 @@ import { openDb } from './db.ts'
 import { guide, guideText } from './guide.ts'
 import { load } from './load.ts'
 
-const [cmd, sub, arg] = process.argv.slice(2)
+const [cmd, sub, arg, ...rest] = process.argv.slice(2)
 mkdirSync(dirname(config.dbPath), { recursive: true })
 const db = openDb(config.dbPath)
 const users = new Map(loadUsers(config.usersFile).map((u) => [u.id, u]))
@@ -19,13 +19,56 @@ const print = (id: string, token?: string) => {
   console.log(guideText(`Vistegra Discussion Platform: ${u.name}`, guide(u, config, token)))
 }
 
+const password = async (id: string) => {
+  const abc = 'abcdefghjkmnpqrstuvwxyz23456789'
+  const pass = Array.from({ length: 16 }, () => abc[randomInt(abc.length)]).join('').replace(/(.{4})(?=.)/g, '$1-')
+  await auth.setPassword(id, pass)
+  print(id)
+  console.log(`Логин: ${id}\nПароль: ${pass}\n\nПароль показан один раз. Прежние входы этого человека закрыты.`)
+}
+const genitive = (n: string) => (/[А-Яа-яЁё]$/.test(n) ? n.replace(/ия$/, 'ии').replace(/([гкхжшщч])а$/, '$1и').replace(/а$/, 'ы').replace(/[ья]$/, (x) => (x === 'ь' ? 'я' : 'и')).replace(/й$/, 'я').replace(/([бвгджзклмнпрстфхцчшщ])$/, '$1а') : n)
+const saveUsers = () => {
+  const tmp = `${config.usersFile}.new`
+  writeFileSync(tmp, `[\n${[...users.values()].map((u) => `  ${JSON.stringify(u)}`).join(',\n')}\n]\n`, { mode: 0o600 })
+  renameSync(tmp, config.usersFile)
+}
+const person = (id: string) => {
+  const u = users.get(id ?? '')
+  if (!u?.human) throw new Error(`Нет такого человека: ${id}`)
+  return u
+}
+
 try {
-  if (cmd === 'password' && sub) {
-    const abc = 'abcdefghjkmnpqrstuvwxyz23456789'
-    const pass = Array.from({ length: 16 }, () => abc[randomInt(abc.length)]).join('').replace(/(.{4})(?=.)/g, '$1-')
-    await auth.setPassword(sub, pass)
-    print(sub)
-    console.log(`Логин: ${sub}\nПароль: ${pass}\n\nПароль показан один раз. Прежние входы этого человека закрыты.`)
+  if (cmd === 'password' && sub) await password(sub)
+  else if (cmd === 'user' && sub === 'add' && arg) {
+    const [name, role] = rest
+    if (!/^[a-z][a-z0-9]{1,30}$/.test(arg)) throw new Error('Логин: латинские буквы и цифры, например anastasia')
+    if (!/^[А-ЯЁа-яёA-Za-z]{2,30}$/.test(name ?? '') || !role?.trim() || role.length > 40) throw new Error('Пример: plan user add anastasia Анастасия Дизайнер')
+    if (users.has(arg) || [...users.values()].some((u) => u.name.toLowerCase() === name.toLowerCase())) throw new Error('Такой участник уже есть')
+    users.set(arg, { id: arg, name, role: role.trim(), human: true, canVote: false, canDev: false })
+    users.set(`agent-${arg}`, { id: `agent-${arg}`, name: `Агент ${genitive(name)}`, role: 'ИИ', human: false, canVote: false, canDev: false, guest: true })
+    saveUsers()
+    // прежняя история не показывается новому участнику как непрочитанная
+    db.prepare('INSERT OR IGNORE INTO seen SELECT ?, max(id) FROM events HAVING max(id) IS NOT NULL').run(arg)
+    await password(arg)
+    console.log('\nУчастник обсуждений: читает всё и пишет комментарии, права голоса нет.')
+    console.log(`Подключить агента с теми же правами: plan token add agent-${arg}`)
+  } else if (cmd === 'user' && sub === 'vote' && arg && ['on', 'off'].includes(rest[0])) {
+    const u = person(arg)
+    u.canVote = rest[0] === 'on'
+    // агент получает те же ограничения, что и его человек
+    const a = users.get(`agent-${arg}`)
+    if (a) a.guest = u.canVote ? undefined : true
+    if (![...users.values()].some((x) => x.canVote)) throw new Error('Должен остаться хотя бы один человек с правом голоса')
+    saveUsers()
+    console.log(u.canVote ? `${u.name} теперь согласует ТЗ: без этого ответа новое ТЗ не примут.` : `${u.name} больше не согласует ТЗ.`)
+  } else if (cmd === 'user' && sub === 'off' && arg) {
+    const u = person(arg)
+    if (u.canVote) throw new Error(`Сначала заберите право голоса: plan user vote ${arg} off`)
+    db.prepare('DELETE FROM passwords WHERE user_id = ?').run(arg)
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(arg)
+    auth.revoke(`agent-${arg}`)
+    console.log(`Вход закрыт, агент отключён: ${u.name}. Комментарии остались. Вернуть: plan password ${arg}`)
   } else if (cmd === 'token' && sub === 'add' && arg) {
     const token = auth.addToken(arg)
     print(arg, token)
@@ -43,6 +86,9 @@ try {
   } else {
     console.log(`Команды:
   npm run cli -- password <логин>          новый пароль и инструкция: ${[...users.values()].filter((u) => u.human).map((u) => u.id).join(', ')}
+  npm run cli -- user add <логин> <Имя> <Роль>   участник обсуждений без права голоса
+  npm run cli -- user vote <логин> on|off  дать или забрать право голоса
+  npm run cli -- user off <логин>          закрыть вход, комментарии останутся
   npm run cli -- token add <агент>         новый токен и инструкция: ${[...users.values()].filter((u) => !u.human).map((u) => u.id).join(', ')}
   npm run cli -- guide <участник>          инструкция без пароля и токена
   npm run cli -- plan                      план: приоритеты, сроки, готовность

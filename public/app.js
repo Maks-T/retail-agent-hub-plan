@@ -251,7 +251,7 @@ function login() {
 // ---------- каркас ----------
 let view = null // { key, render }
 /** Фото участников: public/ava-<логин>.webp. У остальных первая буква имени. */
-const PHOTOS = new Set(['andrey', 'maxim'])
+const PHOTOS = new Set(['anastasia', 'andrey', 'maxim'])
 const avatar = (id, cls = '') => {
   const u = S.users[id]
   const owner = u && !u.human ? id.replace(/^agent-/, '') : id
@@ -290,7 +290,7 @@ function shell(tab, ...content) {
     h('header', { cls: 'side' }, h('a', { cls: 'brand', href: '#/', 'aria-label': 'Vistegra Discussion Platform, на карту экранов' }, h('img', { cls: 'mark', src: '/mark.png', alt: '' }), h('span', { cls: 'bname' }, h('img', { cls: 'word', src: '/wordmark.png', alt: '' }), h('small', null, 'Discussion Platform'))),
       h('nav', { 'aria-label': 'Разделы' }, h('small', null, 'Работа'), t('map', '#/', 'Карта'), t('issues', '#/issues', 'Замечания', S.issues.filter((x) => x.waits_me).length, true), t('talk', '#/talk', 'Обсуждения', S.mentions.length, true), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('news', '#/news', 'Новое', S.unread), h('small', null, 'Материалы'), t('proto', '#/proto', 'Прототип'), t('plan', '#/plan', 'План'), t('progress', '#/progress', 'Ход работ'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit')),
       h('div', { cls: 'user' }, menu(h('button', { type: 'button', cls: 'userbtn', 'aria-label': `Меню, ${S.me.name}` }, avatar(S.me.id), h('span', { cls: 'who' }, h('b', null, S.me.name), h('small', null, S.me.role)), ic('updown')), [
-        ['plan', 'План', '#/plan', 'only-s'], ['proto', 'Прототип', '#/proto', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], ['plus', 'Добавить экран', '#/new', 'only-s'],
+        ['plan', 'План', '#/plan', 'only-s'], ['proto', 'Прототип', '#/proto', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], S.me.canVote && ['plus', 'Добавить экран', '#/new', 'only-s'],
         ['zip', 'Скачать ТЗ и снимки, ZIP', '/api/export?format=zip'], ['file', 'Скачать ТЗ текстом', '/api/export?format=md'], '-',
         ['book', 'Как пользоваться', '#/guide'], ['logout', 'Выйти', act(async () => { await api('POST', '/logout'); location.reload() })]])), grip()),
     S.storage?.error ? h('div', { cls: 'warn', role: 'status' }, ic('alert'), S.storage.error) : '',
@@ -379,7 +379,7 @@ function mapPage() {
   sel.value = S.prio
   const size = h('div', { cls: 'seg', role: 'group', 'aria-label': 'Размер экранов' }, [[true, 'big', 'Крупно'], [false, 'small', 'Мелко']].map(([v, i, l]) => h('button', { 'aria-pressed': String(S.big === v), 'aria-label': l, 'data-tip': l, onclick: () => { S.big = v; try { localStorage.setItem('big', v ? '1' : '0') } catch {} for (const [k, b] of [...size.children].entries()) b.setAttribute('aria-pressed', String((k === 0) === v)); draw() } }, ic(i))))
   draw()
-  shell('map', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Карта экранов'), h('a', { cls: 'btn pri addbtn', href: '#/new' }, ic('plus'), 'Добавить экран')), h('div', { cls: 'tools' }, h('div', { cls: 'find' }, ic('search'), search), sel, size), h('div', { cls: 'row filters' }, chips, all), box)
+  shell('map', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Карта экранов'), S.me.canVote && h('a', { cls: 'btn pri addbtn', href: '#/new' }, ic('plus'), 'Добавить экран')), h('div', { cls: 'tools' }, h('div', { cls: 'find' }, ic('search'), search), sel, size), h('div', { cls: 'row filters' }, chips, all), box)
 }
 /** Этапы экрана по порядку: [ключ, название, процент]. Процент приходит с сервера. */
 const STEPS = [['empty', 'ТЗ нет', 0], ['spec', 'ТЗ написано', 10], ['agreed', 'ТЗ согласовано', 25], ['doing', 'В работе', 50], ['review', 'На проверке', 80], ['done', 'Готово', 100]]
@@ -445,7 +445,7 @@ async function screenPage(id) {
     shell(id === KIT ? 'kit' : 'map',
       id !== KIT && h('div', { cls: 'row nav' }, h('a', { cls: 'btn ghost back', href: '#/' }, ic('left'), 'К карте'), h('span', { cls: 'grow' }), go(-1, 'Предыдущий'), go(1, 'Следующий')),
       h('div', { cls: 'row' }, h('h1', { cls: 'grow' }, full(s)), shareBtn(s, '', '', 'Поделиться')),
-      id === KIT ? h('p', { cls: 'mute' }, 'Единые правила оформления. Все экраны рисуют только по ним.') : h('p', { cls: 'mute' }, meta, ' ', h('button', { cls: 'link small', onclick: () => metaDialog(s) }, 'Изменить')),
+      id === KIT ? h('p', { cls: 'mute' }, 'Единые правила оформления. Все экраны рисуют только по ним.') : h('p', { cls: 'mute' }, meta, ' ', S.me.canVote && h('button', { cls: 'link small', onclick: () => metaDialog(s) }, 'Изменить')),
       s.plan.length > 0 && h('p', { cls: 'small' }, 'План: ', s.plan.map((p, i) => [i > 0 && '; ', h('a', { href: `#/plan/${p.stage_id}` }, `${p.n}. ${p.title}`), p.done_at ? ', готово' : p.due ? `, до ${day(p.due)}` : ''])),
       live && [choice, live],
       h('div', { cls: `screen ${live ? 'kit' : ''}` },
@@ -454,7 +454,7 @@ async function screenPage(id) {
         h('div', null,
           h('section', { cls: 'panel', id: 'at-spec' }, editionHead(s, ed, tab), ed ? specView(ed.spec, before?.spec, fieldsOf(id), s) : null,
             tab === 'new' ? voteBox(s, proposal) : null,
-            !(tab === 'new' && S.me.canVote) && h('p', null, h('a', { cls: 'btn', href: `${url(id)}/edit` }, ic('edit'), ed ? 'Предложить изменение' : 'Написать ТЗ'))),
+            tab !== 'new' && S.me.canVote && h('p', null, h('a', { cls: 'btn', href: `${url(id)}/edit` }, ic('edit'), ed ? 'Предложить изменение' : 'Написать ТЗ'))),
           actual && !actual.skip && id !== KIT && devBox(s),
           notesBox(s), historyBox(s))))
   }
@@ -555,7 +555,7 @@ function threadView(s, n) {
   const x = n.issue && S.issues.find((i) => i.id === n.id)
   const mark = (resolved) => act(async () => { await api('POST', `/notes/${n.id}/resolve`, { resolved }); S.open.delete(n.id); await refresh() })
   const body = [x && issueBar(s, x), noteView(s, n), h('div', { cls: 'replies' }, replies.map((r) => noteView(s, r)),
-    S.reply === n.id ? noteForm(s, n.id) : h('div', { cls: 'row' }, h('button', { cls: 'btn ghost sm', onclick: act(reply) }, ic('reply'), 'Ответить'), S.me.human && !x && h('button', { cls: 'btn ghost sm', onclick: mark(!n.resolved_at) }, ic(n.resolved_at ? 'undo' : 'check'), n.resolved_at ? 'Открыть снова' : 'Решено')))]
+    S.reply === n.id ? noteForm(s, n.id) : h('div', { cls: 'row' }, h('button', { cls: 'btn ghost sm', onclick: act(reply) }, ic('reply'), 'Ответить'), S.me.canVote && !x && h('button', { cls: 'btn ghost sm', onclick: mark(!n.resolved_at) }, ic(n.resolved_at ? 'undo' : 'check'), n.resolved_at ? 'Открыть снова' : 'Решено')))]
   if (!n.resolved_at) return h('div', { cls: `thread ${x ? 'issue' : ''}` }, body)
   const d = h('details', { cls: 'thread solved', ontoggle: () => (d.open ? S.open.add(n.id) : S.open.delete(n.id)) },
     h('summary', null, x ? stateTag(x) : h('span', { cls: 'tag ok' }, ic('check'), 'Решено'), h('span', { cls: 'grow cut' }, gone(n) ? 'Комментарий удалён' : n.text || n.files[0].name), h('span', { cls: 'mute small' }, replies.length ? plural(replies.length, 'ответ', 'ответа', 'ответов') : '')),
@@ -588,7 +588,7 @@ function issueBar(s, x) {
     c.sort && x.type === 'idea' && h('p', { cls: 'mute small' }, 'Идея ждёт. Решили делать: смените вид на «Изменение».'),
     h('div', { cls: 'row' }, c.start && h('button', { cls: 'btn pri sm', onclick: go('doing', 'Взято в работу') }, ic('play'), 'Взять в работу'), c.ready && h('button', { cls: 'btn pri sm', onclick: go('check', 'Отдано на проверку') }, ic('check'), 'Исправлено, проверить'),
       c.close && h('button', { cls: 'btn pri sm', onclick: go('done', 'Замечание закрыто') }, ic('check'), 'Работает, закрыть'), c.back && h('button', { cls: 'btn sm', onclick: why('doing', 'Вернуть в работу?', 'Что осталось не так', 'Вернуть') }, ic('undo'), 'Не исправлено'),
-      c.spec && S.me.human && h('a', { cls: 'btn pri sm', href: `${url(x.screen_id)}/edit`, onclick: () => (S.fromIssue = x) }, ic('file'), 'Внести в ТЗ'), c.reopen && h('button', { cls: 'btn sm', onclick: go('new', 'Замечание снова открыто') }, ic('undo'), 'Открыть снова'),
+      c.spec && S.me.canVote && h('a', { cls: 'btn pri sm', href: `${url(x.screen_id)}/edit`, onclick: () => (S.fromIssue = x) }, ic('file'), 'Внести в ТЗ'), c.reopen && h('button', { cls: 'btn sm', onclick: go('new', 'Замечание снова открыто') }, ic('undo'), 'Открыть снова'),
       c.move && h('button', { cls: 'btn ghost sm', onclick: move }, ic('map'), 'Другой экран'), c.drop && h('button', { cls: 'btn ghost sm', onclick: why('dropped', 'Не делаем?', 'Почему не делаем', 'Не делаем') }, ic('ban'), 'Не делаем')))
 }
 const act2 = (fn) => async () => { try { await fn() } catch (e) { toast(e.message); await refresh() } }
@@ -668,12 +668,12 @@ function pollView(s, p) {
   const own = mine(p.author) && !p.votes.some((v) => v.user_id !== S.me.id)
   const key = `poll:${p.id}`
   const picked = new Set(S.drafts[key] ?? my?.choices ?? [])
-  const people = Object.values(S.users).filter((u) => u.human)
+  const people = Object.values(S.users).filter((u) => u.canVote)
   const wait = people.filter((u) => !p.votes.some((v) => v.user_id === u.id))
   const send = async (choices) => { await api('POST', `/polls/${p.id}/vote`, { choices }); delete S.drafts[key]; toast('Ответ записан'); await refresh() }
   const row = (o, i) => {
     const who = p.votes.filter((v) => v.choices.includes(i))
-    const input = !p.closed_at && h('input', { type: p.multi ? 'checkbox' : 'radio', name: key, checked: picked.has(i), onchange: async () => {
+    const input = !p.closed_at && S.me.canVote && h('input', { type: p.multi ? 'checkbox' : 'radio', name: key, checked: picked.has(i), onchange: async () => {
       if (p.multi) { input.checked ? picked.add(i) : picked.delete(i); S.drafts[key] = [...picked]; return }
       try { await send([i]) } catch (e) { toast(e.message); await refresh() }
     } })
@@ -683,13 +683,13 @@ function pollView(s, p) {
   }
   const what = 'опрос'
   const items = [['link', 'Скопировать ссылку', () => shareLink(s, `poll-${p.id}`, what)], own && !p.closed_at && ['edit', 'Править', () => pollDialog(s, p)],
-    !p.closed_at && ['check', 'Закрыть опрос', act(async () => { if (await ask('Закрыть опрос?', 'Ответы сохранятся, изменить их будет нельзя.', { label: 'Закрыть опрос' })) { await api('POST', `/polls/${p.id}/close`, {}); await refresh() } })],
+    !p.closed_at && (S.me.canVote || mine(p.author)) && ['check', 'Закрыть опрос', act(async () => { if (await ask('Закрыть опрос?', 'Ответы сохранятся, изменить их будет нельзя.', { label: 'Закрыть опрос' })) { await api('POST', `/polls/${p.id}/close`, {}); await refresh() } })],
     own && '-', own && ['trash', 'Удалить', act(async () => { if (await ask('Удалить опрос?', 'Он исчезнет у всех, вернуть его будет нельзя.', { label: 'Удалить', danger: true })) { await api('DELETE', `/polls/${p.id}`); await refresh() } }), 'red']]
   return h('div', { cls: 'thread' }, h('article', { cls: 'msg poll', id: `at-poll-${p.id}` }, avatar(p.author), h('div', { cls: 'msgbody' }, h('div', { cls: 'msgtop' }, who(p.author, p.at), menu(iconBtn('more', 'Действия'), items)),
     h('div', { cls: 'pollcard' }, h('div', { cls: 'row small' }, h('span', { cls: 'tag new' }, ic('poll'), p.closed_at ? 'Опрос закрыт' : 'Опрос'), p.multi && !p.closed_at && h('span', { cls: 'mute' }, 'Можно выбрать несколько')), h('h3', null, p.question),
       h('div', { cls: 'opts', role: p.multi ? 'group' : 'radiogroup', 'aria-label': p.question }, p.options.map(row)),
       h('div', { cls: 'row' }, h('span', { cls: 'mute small grow' }, p.closed_at ? `Закрыл: ${name(p.closed_by)}, ${when(p.closed_at)}. Итог внесите в ТЗ` : wait.length ? `Ждём: ${wait.map((u) => u.name).join(', ')}` : 'Ответили все. Внесите итог в ТЗ'),
-        p.multi && !p.closed_at && h('button', { cls: 'btn pri sm', onclick: act(async () => { if (!picked.size) return toast('Выберите вариант'); await send([...picked]) }) }, my ? 'Изменить ответ' : 'Ответить'))))))
+        p.multi && !p.closed_at && S.me.canVote && h('button', { cls: 'btn pri sm', onclick: act(async () => { if (!picked.size) return toast('Выберите вариант'); await send([...picked]) }) }, my ? 'Изменить ответ' : 'Ответить'))))))
 }
 function pollDialog(s, p) {
   const opts = h('div', { cls: 'optlist' })
@@ -902,17 +902,17 @@ async function protoPage() {
     openDialog(d)
   })
   const choose = () => { const i = h('input', { type: 'file', accept: '.html,.htm', onchange: async () => { if (!i.files[0]) return; try { toast('Загружаю файл'); const f = await upload(i.files[0]); if (f.mime !== 'text/html') throw new Error('Прототип: один файл HTML'); await publish(f.sha, `Версия ${base_n + 1}`) } catch (e) { toast(e.message) } } }); i.click() }
-  return () => shell('proto', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Прототип'), h('button', { cls: 'btn', onclick: choose }, ic('upload'), 'Загрузить новую версию')),
+  return () => shell('proto', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Прототип'), S.me.canVote && h('button', { cls: 'btn', onclick: choose }, ic('upload'), 'Загрузить новую версию')),
     last ? h('section', { cls: 'panel proto' }, h('div', { cls: 'row' }, h('h2', null, `Версия ${last.n}`), h('span', { cls: 'tag ok' }, ic('check'), 'Последняя')), h('div', { cls: 'post' }, avatar(last.author), h('div', { cls: 'row small' }, h('b', null, name(last.author)), h('span', { cls: 'role' }, role(last.author)), h('span', { cls: 'mute' }, when(last.at))), h('p', null, linkify(last.why))),
       h('div', { cls: 'row' }, links(last, true)), h('p', { cls: 'mute small' }, 'Прототип показывает вид и поведение. Разрабатывают по согласованному ТЗ.')) : h('div', { cls: 'empty' }, ic('proto'), 'Прототип ещё не загрузили'),
     old.length > 0 && h('section', { cls: 'panel' }, h('h2', null, ic('history'), 'Прежние версии'), old.map((p) => h('div', { cls: 'post' }, avatar(p.author), h('div', { cls: 'row small' }, h('b', null, `Версия ${p.n}`), h('span', { cls: 'mute' }, `${name(p.author)}, ${when(p.at)}`)), h('p', null, linkify(p.why)),
-      h('div', { cls: 'row small' }, links(p), p.sha !== last.sha && h('button', { cls: 'btn ghost sm', onclick: () => publish(p.sha, `Вернуть версию ${p.n}`, `Вернули версию ${p.n}`) }, ic('undo'), 'Вернуть'))))))
+      h('div', { cls: 'row small' }, links(p), p.sha !== last.sha && S.me.canVote && h('button', { cls: 'btn ghost sm', onclick: () => publish(p.sha, `Вернуть версию ${p.n}`, `Вернули версию ${p.n}`) }, ic('undo'), 'Вернуть'))))))
 }
 
 // ---------- обсуждения ----------
 const TOPICS = [
   ['open', 'Открытые', (t) => !t.closed && !t.issue],
-  ['me', 'Ждут меня', (t) => !t.closed && (t.kind === 'poll' ? S.me.human && !t.voted.includes(S.me.id) : t.note_ids.some((id) => S.mentions.some((m) => m.note_id === id)))],
+  ['me', 'Ждут меня', (t) => !t.closed && (t.kind === 'poll' ? S.me.canVote && !t.voted.includes(S.me.id) : t.note_ids.some((id) => S.mentions.some((m) => m.note_id === id)))],
   ['poll', 'Опросы', (t) => t.kind === 'poll'],
   ['done', 'Решённые', (t) => t.closed && !t.issue],
   ['all', 'Все', (t) => !t.issue],
@@ -1014,7 +1014,7 @@ async function planPage() {
     return h('section', { cls: `panel stage ${s.status}`, id: `at-stage-${s.stage_id}` },
       h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, `${s.n}. ${s.title}`), h('span', { cls: `tag ${cls}` }, ic({ now: 'play', late: 'alert', soon: 'clock', done: 'check', next: 'plan' }[s.status]), label)),
       s.note && h('p', { cls: 'mute' }, s.note),
-      h('div', { cls: 'row stagectl' }, h('label', { cls: 'due' }, h('span', { cls: 'mute small' }, ic('plan'), ' Срок'), date), move(s.n - 1, '↑', 'Важнее'), move(s.n + 1, '↓', 'Менее важно'), h('button', { cls: 'btn', onclick: () => stageDialog(p, s, save) }, ic('edit'), 'Изменить')),
+      h('div', { cls: 'row stagectl' }, !S.me.canVote ? h('span', { cls: 'mute small' }, s.due ? `Срок ${day(s.due)}` : 'Без срока') : [h('label', { cls: 'due' }, h('span', { cls: 'mute small' }, ic('plan'), ' Срок'), date), move(s.n - 1, '↑', 'Важнее'), move(s.n + 1, '↓', 'Менее важно'), h('button', { cls: 'btn', onclick: () => stageDialog(p, s, save) }, ic('edit'), 'Изменить')]),
       s.due_before_priority && h('p', { cls: 'small' }, h('span', { cls: 'tag ask' }, `Срок раньше, чем у приоритета ${s.due_before_priority}`)),
       s.total > 0 && [h('div', { cls: 'prog', 'aria-hidden': 'true' }, bar), h('p', { cls: 'small mute' }, `Готовность ${s.percent}%. Сделано ${s.ready} из ${s.total}, ТЗ согласовано ${s.accepted} из ${s.total}`)], list)
   }
@@ -1022,7 +1022,7 @@ async function planPage() {
     const late = open.filter((s) => s.status === 'late')
     const soon = open.filter((s) => s.status === 'soon')
     const now = open[0]
-    shell('plan', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'План'), h('button', { cls: 'btn', onclick: () => stageDialog(p, null, save) }, ic('plus'), 'Добавить приоритет')),
+    shell('plan', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'План'), S.me.canVote && h('button', { cls: 'btn', onclick: () => stageDialog(p, null, save) }, ic('plus'), 'Добавить приоритет')),
       now && h('section', { cls: 'panel' }, h('h2', null, ic('flag'), 'Важно сейчас'), h('ul', { cls: 'nowlist' },
         h('li', null, 'Первый по важности: ', h('a', { href: `#/plan/${now.stage_id}` }, `${now.n}. ${now.title}`), now.due && `, до ${day(now.due)}`),
         late.length > 0 && h('li', { cls: 'nope' }, 'Просрочено: ', late.map((s) => `${s.n}. ${s.title}`).join('; ')),
@@ -1074,7 +1074,7 @@ async function tablesPage() {
   const list = await api('GET', '/tables')
   const row = (t) => h('a', { cls: 'panel tablerow', href: `#/tables/${t.id}` }, h('span', { cls: 'media' }, ic(t.auto ? 'plan' : 'tables')), h('span', { cls: 'grow' }, h('b', null, t.title), h('span', { cls: 'mute small' }, t.auto ? 'Собирается сама' : `Версия ${t.n}, ${name(t.author)}, ${when(t.at)}`)), h('span', { cls: 'tag' }, plural(t.rows, 'строка', 'строки', 'строк')))
   const old = list.filter((t) => t.archived)
-  return () => shell('tables', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Таблицы'), h('button', { cls: 'btn', onclick: () => newTable() }, ic('plus'), 'Новая таблица')),
+  return () => shell('tables', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Таблицы'), S.me.canVote && h('button', { cls: 'btn', onclick: () => newTable() }, ic('plus'), 'Новая таблица')),
     list.filter((t) => !t.archived).map(row), old.length > 0 && h('details', null, h('summary', { cls: 'donehead' }, `Архив: ${old.length}`), old.map(row)))
 }
 function newTable() {
@@ -1090,6 +1090,7 @@ function newTable() {
 }
 async function tablePage(id) {
   const t = await api('GET', `/tables/${id}`)
+  const ro = t.auto || !S.me.canVote
   const st = (S.tab[`t:${id}`] ??= { q: '', max: 200 })
   const save = async (body) => { const r = await api('POST', `/tables/${id}`, { base_n: t.n, ...body }); toast(r.unchanged ? 'Ничего не изменилось' : `Сохранено: ${r.summary}`); await refresh() }
   const isNum = t.columns.map((_, i) => { const v = t.rows.map((r) => r[i]).filter(Boolean); return v.length > 0 && v.every((x) => /^[-−]?[\d\s.,]+%?$/.test(x) && !/^\d+\.\d+\.|, /.test(x)) })
@@ -1105,7 +1106,7 @@ async function tablePage(id) {
     }
     const left = box.firstChild?.scrollLeft ?? 0
     box.replaceChildren(h('div', { cls: 'gridbox', tabIndex: 0, role: 'region', 'aria-label': t.title }, h('table', null, h('thead', null, h('tr', null, t.columns.map((c, i) => { const on = st.sort?.[0] === i; return h('th', { cls: isNum[i] ? 'n' : '', 'aria-sort': on ? (st.sort[1] > 0 ? 'ascending' : 'descending') : 'none' }, h('button', { type: 'button', onclick: () => { st.sort = !on ? [i, 1] : st.sort[1] > 0 ? [i, -1] : null; draw() } }, c, on && ic(st.sort[1] > 0 ? 'up' : 'dn'))) }))),
-      h('tbody', null, all.slice(0, st.max).map(([r, i]) => h('tr', t.auto ? null : { tabIndex: 0, onkeydown: (e) => { if (e.key === 'Enter') rowDialog(i, 0) } }, r.map((c, k) => h('td', { cls: isNum[k] ? 'n' : '', onclick: t.auto ? null : () => rowDialog(i, k) }, dates(c)))))))),
+      h('tbody', null, all.slice(0, st.max).map(([r, i]) => h('tr', ro ? null : { tabIndex: 0, onkeydown: (e) => { if (e.key === 'Enter') rowDialog(i, 0) } }, r.map((c, k) => h('td', { cls: isNum[k] ? 'n' : '', onclick: ro ? null : () => rowDialog(i, k) }, dates(c)))))))),
       all.length > st.max ? h('button', { cls: 'btn', onclick: () => { st.max += 500; draw() } }, `Показать ещё, всего ${all.length}`) : h('p', { cls: 'mute small' }, all.length ? plural(all.length, 'строка', 'строки', 'строк') : t.rows.length ? 'Ничего не найдено' : 'Строк пока нет'))
     box.firstChild.scrollLeft = left
   }
@@ -1147,9 +1148,9 @@ async function tablePage(id) {
   draw()
   const file = (fmt) => `/api/tables/${id}/file?format=${fmt}`
   return () => shell('tables', h('div', { cls: 'row nav' }, h('a', { cls: 'btn ghost back', href: '#/tables' }, ic('left'), 'Все таблицы')), h('h1', null, t.title), h('p', { cls: 'mute small' }, t.auto ? 'Собирается сама из плана и карты' : `Версия ${t.n}, ${name(t.author)}, ${when(t.at)}${t.why ? `. ${t.why}` : ''}`),
-    h('div', { cls: 'row tabtools' }, search, !t.auto && h('button', { cls: 'btn pri', onclick: () => rowDialog(null, 0) }, ic('plus'), 'Добавить строку'), h('a', { cls: 'btn', href: file('csv'), download: true }, ic('download'), 'Скачать для Excel'),
-      h('a', { cls: 'btn', href: file('tsv'), download: true }, ic('download'), 'TSV'), !t.auto && [h('button', { cls: 'btn', onclick: () => chooseFile((text) => replace({ text }, 'Заменить таблицу?')) }, ic('upload'), 'Загрузить файл'), h('button', { cls: 'btn', onclick: setup }, ic('settings'), 'Настроить')]), box,
-    t.history.length > 1 && h('section', { cls: 'panel' }, h('h2', null, ic('history'), 'Версии'), t.history.map((v) => h('div', { cls: 'note row' }, h('div', { cls: 'grow' }, h('b', null, `Версия ${v.n}: `), v.summary, h('div', { cls: 'mute small' }, `${name(v.author)}, ${when(v.at)}${v.why ? `. ${v.why}` : ''}`)), v.n !== t.n && h('button', { cls: 'btn', onclick: act(() => replace({ restore_n: v.n }, `Вернуть версию ${v.n}?`)) }, 'Вернуть')))))
+    h('div', { cls: 'row tabtools' }, search, !ro && h('button', { cls: 'btn pri', onclick: () => rowDialog(null, 0) }, ic('plus'), 'Добавить строку'), h('a', { cls: 'btn', href: file('csv'), download: true }, ic('download'), 'Скачать для Excel'),
+      h('a', { cls: 'btn', href: file('tsv'), download: true }, ic('download'), 'TSV'), !ro && [h('button', { cls: 'btn', onclick: () => chooseFile((text) => replace({ text }, 'Заменить таблицу?')) }, ic('upload'), 'Загрузить файл'), h('button', { cls: 'btn', onclick: setup }, ic('settings'), 'Настроить')]), box,
+    t.history.length > 1 && h('section', { cls: 'panel' }, h('h2', null, ic('history'), 'Версии'), t.history.map((v) => h('div', { cls: 'note row' }, h('div', { cls: 'grow' }, h('b', null, `Версия ${v.n}: `), v.summary, h('div', { cls: 'mute small' }, `${name(v.author)}, ${when(v.at)}${v.why ? `. ${v.why}` : ''}`)), v.n !== t.n && S.me.canVote && h('button', { cls: 'btn', onclick: act(() => replace({ restore_n: v.n }, `Вернуть версию ${v.n}?`)) }, 'Вернуть')))))
 }
 
 // ---------- инструкция ----------
@@ -1184,8 +1185,8 @@ async function route(keep = false) {
   if (!keep && view?.key === '/') S.scroll = y
   let render
   try {
-    if (m) render = await (m[2] === 'edit' ? editPage : screenPage)(decodeURIComponent(m[1]))
-    else if (path === '/new') render = await editPage(null)
+    if (m) render = await (m[2] === 'edit' && S.me.canVote ? editPage : screenPage)(decodeURIComponent(m[1]))
+    else if (path === '/new' && S.me.canVote) render = await editPage(null)
     else if (path === '/review' && S.me.canVote) render = reviewPage
     else if (/^\/plan(\/\d+)?$/.test(path)) render = await planPage()
     else if (path === '/issues') render = issuesPage

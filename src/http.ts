@@ -10,11 +10,14 @@ import { Files } from './files.ts'
 import { guide, guideText } from './guide.ts'
 import { Hub } from './hub.ts'
 import { toCsv, toTsv } from './tables.ts'
-import { AppError, type User } from './types.ts'
+import { AppError, isGuest, type User } from './types.ts'
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
 const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 // прототипы открываются в изоляции: без доступа к платформе, вместо localStorage даём временную память
+/** Что может менять участник обсуждений. Новое действие закрыто для него, пока его не добавят сюда. */
+const GUEST = /^(POST \/(logout|seen|links|issues|screens\/[^/]+\/(notes|polls)|notes\/\d+\/done|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues)\/\d+|DELETE \/(notes|polls)\/\d+)$/
+
 const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
 
 export function createApp(cfg: Config, db: Db, users: User[]) {
@@ -148,6 +151,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (via === 'cookie' && req.method !== 'GET') sameOrigin(req)
     // временная ссылка годится только для выгрузки и загрузки файла
     if (via === 'link' && key !== 'GET /export' && key !== 'PUT /files') throw new AppError(403, 'Ссылка для другого действия')
+
+    if (isGuest(me) && req.method !== 'GET' && !GUEST.test(key)) throw new AppError(403, 'Вы участвуете в обсуждениях. ТЗ, прототип, план и таблицы меняют другие участники: напишите предложение комментарием')
 
     if (key === 'POST /logout') {
       auth.logout(cookie(req) ?? '')

@@ -13,6 +13,8 @@ import type { User } from '../src/types.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const USERS = JSON.parse(readFileSync(join(root, 'config/users.example.json'), 'utf8')) as User[]
+const GUEST: User = { id: 'anna', name: 'Анна', role: 'Дизайнер', human: true, canVote: false, canDev: false }
+const GUEST_AI: User = { id: 'agent-anna', name: 'Агент Анны', role: 'ИИ', human: false, canVote: false, canDev: false, guest: true }
 const tmp = mkdtempSync(join(tmpdir(), 'plan-'))
 const hubDir = join(tmp, 'hub')
 const bare = join(tmp, 'remote.git')
@@ -37,10 +39,10 @@ before(async () => {
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare])
   execFileSync('git', ['clone', '-q', bare, hubDir], { stdio: 'ignore' })
   execFileSync('git', ['-C', hubDir, 'checkout', '-q', '-B', 'main'])
-  app = createApp({ root, port: 0, host: '127.0.0.1', publicUrl: ORIGIN, mcpUrl: 'http://mcp.test/mcp', dbPath: '', hubDir, gitPush: true, usersFile: '' }, openDb(':memory:'), USERS)
+  app = createApp({ root, port: 0, host: '127.0.0.1', publicUrl: ORIGIN, mcpUrl: 'http://mcp.test/mcp', dbPath: '', hubDir, gitPush: true, usersFile: '' }, openDb(':memory:'), [...USERS, GUEST, GUEST_AI])
   await new Promise<void>((r) => app.server.listen(0, '127.0.0.1', r))
   base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`
-  for (const u of USERS) {
+  for (const u of [...USERS, GUEST, GUEST_AI]) {
     if (u.human) {
       await app.auth.setPassword(u.id, 'correct-horse')
       const r = await fetch(`${base}/api/login`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ login: u.id, password: 'correct-horse' }) })
@@ -302,4 +304,42 @@ test('GitHub: одновременные отправки идут по очер
 test('отозванный токен не работает', async () => {
   assert.equal(app.auth.revoke('agent-andrey'), 1)
   assert.equal((await call('agent-andrey', 'GET', '/api/screens')).status, 401)
+})
+
+test('участник обсуждений пишет, но не решает, и его ответа не ждут', async () => {
+  const made = await call('maxim', 'POST', '/api/screens', { id: '901', title: 'Для гостя', group: 'Проверка', spec: { goal: 'Цель' } })
+  const s = '/api/screens/901'
+  const n = await call('anna', 'POST', `${s}/notes`, { text: 'Отступ маловат @Максим' })
+  assert.equal(n.status, 201)
+  assert.equal((await call('maxim', 'GET', '/api/mentions')).body.some((x: any) => x.note_id === n.body.note_id), true)
+  assert.equal((await call('anna', 'PATCH', `/api/notes/${n.body.note_id}`, { text: 'Отступ 8' })).status, 200)
+  assert.equal((await call('anna', 'PUT', '/api/files?name=a.png', PNG)).status, 201)
+  const poll = await call('vitaly', 'POST', `${s}/polls`, { question: 'Какой?', options: ['А', 'Б'] })
+  const bug = await call('vitaly', 'POST', '/api/issues', { screen_id: '901', text: 'Сломалось' })
+  const e = made.body.edition_id
+  const no: [string, string, unknown][] = [
+    ['POST', `/api/editions/${e}/vote`, { vote: 'yes' }], ['POST', `/api/editions/${e}/reject`, { reason: 'x' }], ['POST', '/api/votes', { editions: [e] }], ['POST', `${s}/editions`, { base_n: 1, spec: { goal: 'x' }, why: 'x' }], ['PATCH', s, { title: 'x' }],
+    ['POST', `${s}/dev`, { status: 'doing' }], ['POST', '/api/screens', { title: 'x', group: 'x' }], ['POST', '/api/plan', { ops: [] }], ['POST', '/api/tables', { title: 'x', columns: ['a'] }], ['POST', '/api/tables/vedomost', { base_n: 1 }], ['POST', '/api/prototype', {}],
+    ['POST', `/api/polls/${poll.body.poll_id}/vote`, { choices: [0] }], ['POST', `/api/polls/${poll.body.poll_id}/close`, {}], ['POST', `/api/notes/${n.body.note_id}/resolve`, { resolved: true }], ['PATCH', `/api/issues/${bug.body.issue_id}`, { type: 'bug' }],
+  ]
+  for (const who of ['anna', 'agent-anna']) for (const [m, p, b] of no) assert.equal((await call(who, m, p, b)).status, 403, `${who} ${m} ${p}`)
+  const an = await call('agent-anna', 'POST', `${s}/notes`, { text: 'Макет готов' })
+  assert.equal(an.status, 201)
+  assert.equal((await call('agent-anna', 'POST', '/api/links', { kind: 'upload' })).status, 200)
+  assert.equal((await call('anna', 'DELETE', `/api/notes/${an.body.note_id}`)).status, 200)
+  assert.match((await call('agent-anna', 'GET', '/api/guide')).body.text, /Ваши права/)
+  assert.doesNotMatch((await call('agent-anna', 'GET', '/api/guide')).body.text, /propose_spec|publish_prototype/)
+  await call('maxim', 'PATCH', `/api/issues/${bug.body.issue_id}`, { type: 'bug', state: 'doing' })
+  await call('maxim', 'PATCH', `/api/issues/${bug.body.issue_id}`, { state: 'check' })
+  for (const b of [{ state: 'done' }, { state: 'doing', comment: 'нет' }]) assert.equal((await call('anna', 'PATCH', `/api/issues/${bug.body.issue_id}`, b)).status, 403)
+  const mine = await call('anna', 'POST', '/api/issues', { screen_id: '901', text: 'Кнопка съехала' })
+  await call('maxim', 'PATCH', `/api/issues/${mine.body.issue_id}`, { type: 'bug', state: 'doing' })
+  await call('maxim', 'PATCH', `/api/issues/${mine.body.issue_id}`, { state: 'check' })
+  assert.equal((await call('anna', 'PATCH', `/api/issues/${mine.body.issue_id}`, { state: 'done' })).status, 200)
+  assert.deepEqual((await call('anna', 'GET', s)).body.proposal.waiting, ['vitaly', 'andrey', 'maxim'])
+  for (const u of ['vitaly', 'andrey', 'maxim']) await call(u, 'POST', `/api/editions/${e}/vote`, { vote: 'yes' })
+  assert.equal((await call('anna', 'GET', s)).body.actual.n, 1)
+  const g = (await call('anna', 'GET', '/api/guide')).body.text
+  assert.match(g, /Чего вы не меняете/)
+  assert.doesNotMatch(g, /Прочитал и согласен/)
 })
