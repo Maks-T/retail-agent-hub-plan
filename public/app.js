@@ -1163,6 +1163,16 @@ const EV = {
   meta: () => 'изменены название, группа или приоритет',
 }
 const EVI = { screen_deleted: 'trash', talk_deleted: 'trash', react: 'thumbup', vote_back: 'undo', issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
+/** Значок события и его цвет: зелёный согласие и готово, красный несогласие и ошибки, жёлтый ждёт действия, серый отмена и удаление. */
+function evMark(e) {
+  const d = e.data
+  if (e.kind === 'react') return { yes: ['thumbup', 'good'], no: ['thumbdown', 'bad'], seen: ['eye', 'dim'] }[d.reaction] ?? ['undo', 'dim']
+  if (e.kind === 'vote') return d.vote === 'yes' ? ['thumbup', 'good'] : ['thumbdown', 'bad']
+  if (e.kind === 'accepted') return [EVI.accepted, d.skip ? 'dim' : 'good']
+  if (e.kind === 'dev') return { done: ['check', 'good'], review: ['code', 'wait'], none: ['code', 'dim'] }[d.to] ?? ['code', '']
+  if (e.kind === 'issue_set') { const to = d.changes?.find((x) => x.includes('→')) ?? ''; return / → (Закрыто|В ТЗ.*)$/.test(to) ? ['check', 'good'] : to.endsWith('Проверить') ? ['bug', 'wait'] : to.endsWith('Не делаем') ? ['ban', 'dim'] : ['bug', ''] }
+  return [EVI[e.kind] ?? 'edit', { rejected: 'bad', issue: 'bad', note_resolved: 'good', vote_back: 'dim', screen_deleted: 'dim', talk_deleted: 'dim', note_deleted: 'dim', poll_deleted: 'dim', poll_closed: 'dim' }[e.kind] ?? '']
+}
 // ---------- прототип ----------
 const mb = (n) => `${(n / 1048576).toFixed(1).replace('.', ',')} МБ`
 async function protoPage() {
@@ -1262,7 +1272,7 @@ async function newsPage() {
   if (r.last > S.seen) { await api('POST', '/seen', { event_id: r.last }); S.seen = r.last }
   S.unread = 0
   const titles = Object.fromEntries(S.list.map((s) => [s.id, s.title]))
-  const row = (e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, h('span', { cls: 'evava' }, avatar(e.actor), h('span', null, ic(EVI[e.kind] ?? 'edit'))), h('div', { cls: 'grow evbody' },
+  const row = (e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, h('span', { cls: 'evava' }, avatar(e.actor), ((m) => h('span', { cls: m[1] }, ic(m[0])))(evMark(e))), h('div', { cls: 'grow evbody' },
     e.kind === 'prototype' && h('a', { href: '#/proto' }, h('b', null, 'Прототип')),
     e.kind === 'plan' && h('a', { href: '#/plan' }, h('b', null, 'План')),
     e.kind === 'table' && h('a', { href: `#/tables/${e.data.table_id}` }, h('b', null, e.data.title)),
