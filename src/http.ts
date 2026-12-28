@@ -12,7 +12,7 @@ import { Hub } from './hub.ts'
 import { toCsv, toTsv } from './tables.ts'
 import { AppError, type User } from './types.ts'
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
 const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 // прототипы открываются в изоляции: без доступа к платформе, вместо localStorage даём временную память
 const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
@@ -31,6 +31,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     for (const r of live) r.write(`data: ${JSON.stringify(data)}\n\n`)
   }
   core.plan.upgrade()
+  core.adoptPrototype()
   core.onEvent = (e) => {
     // правка плана меняет приоритеты сразу у многих экранов
     if (e.kind === 'plan') hub.markAll()
@@ -91,7 +92,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     return { user, via: 'cookie' }
   }
 
-  const sendFile = (req: IncomingMessage, res: ServerResponse, sha: string) => {
+  const sendFile = (req: IncomingMessage, res: ServerResponse, sha: string, raw = false) => {
     const f = core.file(sha)
     if (!f) throw new AppError(404, 'Файла нет')
     const path = files.path(f)
@@ -100,13 +101,15 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     const etag = `"${sha}"`
     const head: Record<string, string | number> = { etag, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-type': f.mime }
     if (req.headers['if-none-match'] === etag) return void res.writeHead(304, head).end()
-    if (f.mime === 'text/html') {
+    // исходный файл без наших вставок, только на скачивание
+    if (raw) Object.assign(head, { etag: `"${sha}-raw"`, 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' })
+    else if (f.mime === 'text/html') {
       const html = readFileSync(path, 'utf8')
       const at = html.match(/<head[^>]*>/i)
       const out = Buffer.from(at ? html.slice(0, at.index! + at[0].length) + SHIM + html.slice(at.index! + at[0].length) : SHIM + html)
       return void res.writeHead(200, { ...head, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': 'sandbox allow-scripts allow-forms allow-modals', 'content-length': out.length }).end(out)
     }
-    if (!f.mime.startsWith('image/')) head['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`
+    if (!raw && !f.mime.startsWith('image/')) head['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`
     res.writeHead(200, { ...head, 'content-length': size })
     createReadStream(path).on('error', () => res.destroy()).pipe(res)
   }
@@ -223,6 +226,9 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       const b = await body(req)
       return json(res, 200, m[2] === 'vote' ? core.vote(me, Number(m[1]), b.vote, b.reason) : core.reject(me, Number(m[1]), b.reason))
     }
+    if (key === 'GET /prototype') return json(res, 200, core.prototypes().map((p) => (via === 'token' ? { ...p, view_url: cfg.publicUrl + auth.sign('GET', `/files/${p.sha}`, me), download_url: cfg.publicUrl + auth.sign('GET', `/files/${p.sha}/raw`, me) } : p)))
+    if (key === 'POST /prototype') return json(res, 201, { ...core.publishPrototype(me, await body(req)), link: `${cfg.publicUrl}/#/proto` })
+    if (key === 'GET /topics') return json(res, 200, core.topics())
     if (key === 'GET /mentions') return json(res, 200, core.mentions(me).map((x) => (via === 'token' ? { ...x, link: linkTo(x.screen_id, `note-${x.note_id}`) } : x)))
     m = p.match(/^\/notes\/(\d+)\/resolve$/)
     if (m && req.method === 'POST') return json(res, 200, core.resolveNote(me, Number(m[1]), (await body(req)).resolved))
@@ -243,10 +249,10 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
 
   const page = (req: IncomingMessage, res: ServerResponse, url: URL) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new AppError(405, 'Только чтение')
-    const name = /^\/[\w-]+\.(js|css|svg|woff2|webmanifest)$/.test(url.pathname) ? url.pathname.slice(1) : 'index.html'
+    const name = /^\/[\w-]+\.(js|css|svg|png|woff2|webmanifest)$/.test(url.pathname) ? url.pathname.slice(1) : 'index.html'
     let data: Buffer
     try { data = readFileSync(join(cfg.root, 'public', name)) } catch { throw new AppError(404, 'Не найдено') }
-    res.writeHead(200, { 'content-type': MIME[extname(name)], 'cache-control': name.endsWith('.woff2') ? 'public, max-age=31536000' : 'no-cache', 'content-security-policy': APP_CSP }).end(data)
+    res.writeHead(200, { 'content-type': MIME[extname(name)], 'cache-control': name.endsWith('.woff2') ? 'public, max-age=31536000' : name.endsWith('.png') ? 'public, max-age=86400' : 'no-cache', 'content-security-policy': APP_CSP }).end(data)
   }
 
   const server = createServer(async (req, res) => {
@@ -258,7 +264,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       const url = new URL(req.url ?? '/', 'http://x')
       if (url.pathname === '/health') return json(res, 200, { ok: true })
       if (url.pathname.startsWith('/api/')) await api(req, res, url)
-      else if (/^\/files\/[0-9a-f]{64}$/.test(url.pathname) && req.method === 'GET') { who(req, url); sendFile(req, res, url.pathname.slice(7)) }
+      else if (/^\/files\/[0-9a-f]{64}(\/raw)?$/.test(url.pathname) && req.method === 'GET') { who(req, url); sendFile(req, res, url.pathname.slice(7, 71), url.pathname.endsWith('/raw')) }
       else page(req, res, url)
     } catch (e: any) {
       if (!(e instanceof AppError)) console.error(e)

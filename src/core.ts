@@ -186,6 +186,24 @@ export class Core {
     return (this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((n) => ({ ...n, files: JSON.parse(n.files) }) as Note)
   }
 
+  /** Все темы по всем экранам: ветки и опросы, новые ответы сверху. */
+  topics() {
+    const titles = new Map((this.db.prepare('SELECT id, title FROM screens').all() as Row[]).map((s) => [s.id, s.title as string]))
+    const all = this.db.prepare('SELECT * FROM notes ORDER BY id').all() as Row[]
+    const kids = Map.groupBy(all.filter((n) => n.parent_id), (n) => n.parent_id)
+    const notes = all.filter((n) => !n.parent_id).map((n) => {
+      const list = [n, ...(kids.get(n.id) ?? [])]
+      const last = list.at(-1)!
+      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, voted: [] as string[] }
+    })
+    const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).map((p) => {
+      const votes = this.pollVotes(p.id)
+      const last = [...votes].sort((a, b) => (a.at < b.at ? -1 : 1)).at(-1)
+      return { kind: 'poll', id: p.id, screen_id: p.screen_id, title: titles.get(p.screen_id)!, text: p.question as string, files: 0, author: p.author, at: p.at, replies: votes.length, last_at: last?.at ?? p.at, last_by: last?.user_id ?? p.author, people: [...new Set([p.author as string, ...votes.map((v) => v.user_id)])], note_ids: [] as number[], closed: !!p.closed_at, voted: votes.map((v) => v.user_id) }
+    })
+    return [...notes, ...polls].sort((a, b) => (a.last_at < b.last_at ? 1 : a.last_at > b.last_at ? -1 : b.id - a.id))
+  }
+
   polls(screen: string): Poll[] {
     return (this.db.prepare('SELECT * FROM polls WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((p) => ({ ...p, options: JSON.parse(p.options), multi: !!p.multi, votes: this.pollVotes(p.id) }) as Poll)
   }
@@ -569,6 +587,33 @@ export class Core {
       this.log(me, 'poll_closed', p.screen_id, { poll_id: id, question: p.question })
       return { ok: true }
     })
+  }
+
+  /** Версии прототипа, новая сверху. Прототип показывает вид и поведение, а действует согласованное ТЗ. */
+  prototypes() {
+    return (this.db.prepare('SELECT p.*, f.name, f.size FROM prototypes p LEFT JOIN files f ON f.sha = p.sha ORDER BY p.n DESC').all() as Row[]).map((r) => ({ ...r })) as { n: number; sha: string; why: string; author: string; at: string; name: string; size: number }[]
+  }
+  publishPrototype(me: User, input: { sha?: string; why?: string; base_n?: number }) {
+    const why = text(input.why, 'Что изменилось', 1000)
+    return this.tx(() => {
+      const last = this.prototypes()[0]
+      if (input.base_n !== (last?.n ?? 0)) throw new AppError(409, last ? `Уже есть версия ${last.n}. Возьмите её за основу и передайте base_n: ${last.n}` : 'Прототипа ещё нет, передайте base_n: 0')
+      const f = this.file(String(input.sha))
+      if (!f) throw new AppError(400, 'Файл не найден: сначала загрузите его')
+      if (f.mime !== 'text/html') throw new AppError(400, 'Прототип: один файл HTML')
+      if (f.sha === last?.sha) throw new AppError(400, 'Этот файл уже действующая версия')
+      const n = (last?.n ?? 0) + 1
+      this.db.prepare('INSERT INTO prototypes VALUES (?,?,?,?,?)').run(n, f.sha, why, me.id, this.now())
+      this.log(me, 'prototype', null, { proto_n: n, why })
+      return { n }
+    })
+  }
+  /** Прототип, который раньше лежал вложением в «Общих правилах», становится первой версией. */
+  adoptPrototype() {
+    if (this.prototypes().length) return
+    const n = (this.db.prepare("SELECT * FROM notes WHERE screen_id = 'общие' ORDER BY id DESC").all() as Row[]).find((x) => x.files.includes('text/html'))
+    const f = n && (JSON.parse(n.files) as FileRef[]).find((x) => x.mime === 'text/html' && /прототип/i.test(x.name))
+    if (f && this.file(f.sha)) this.db.prepare('INSERT INTO prototypes VALUES (1,?,?,?,?)').run(f.sha, 'Первая версия', n.author, n.at)
   }
 
   addFile(me: User, f: FileRef) {

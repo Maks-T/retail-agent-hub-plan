@@ -74,6 +74,8 @@ export class Hub {
     this.put('plan.md', this.core.plan.markdown())
     for (const t of this.core.tables.files()) this.put(`tables/${t.id}.tsv`, toTsv(t.grid))
     for (const t of this.core.tables.dump()) this.put(`tables/${t.id}.json`, JSON.stringify(t) + '\n')
+    const protos = this.db.prepare('SELECT * FROM prototypes ORDER BY n').all() as Row[]
+    if (protos.length) this.put('prototypes.jsonl', this.lines(protos))
     this.put('files/index.jsonl', this.lines(this.db.prepare('SELECT * FROM files ORDER BY at, sha').all() as Row[]))
     this.dirty.clear()
     this.months.clear()
@@ -205,6 +207,8 @@ export function restore(db: Db, dir: string) {
     for (const t of read('tables', '.json')) core.tables.load(JSON.parse(t)), count.tables++
     const plan = join(dir, 'plan.json')
     if (existsSync(plan)) core.plan.load(JSON.parse(readFileSync(plan, 'utf8')))
+    const protos = join(dir, 'prototypes.jsonl')
+    if (existsSync(protos)) for (const p of jsonl(readFileSync(protos, 'utf8'))) ins('prototypes', p)
     const index = join(dir, 'files/index.jsonl')
     if (existsSync(index)) for (const f of jsonl(readFileSync(index, 'utf8'))) ins('files', f), count.files++
     db.exec('COMMIT')

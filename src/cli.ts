@@ -15,7 +15,7 @@ const auth = new Auth(db, users)
 const print = (id: string, token?: string) => {
   const u = users.get(id)
   if (!u) throw new Error(`Нет участника ${id}. Есть: ${[...users.keys()].join(', ')}`)
-  console.log(guideText(`Платформа ТЗ: ${u.name}`, guide(u, config, token)))
+  console.log(guideText(`Vistegra Discussion Platform: ${u.name}`, guide(u, config, token)))
 }
 
 try {

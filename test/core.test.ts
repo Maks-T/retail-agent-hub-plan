@@ -368,3 +368,41 @@ test('старая база получает поля веток, коммент
   core.addNote(core.users.get('maxim')!, '41', 'ответ', [], 1)
   assert.deepEqual(core.getScreen('41').notes.map((n) => [n.text, n.parent_id]), [['было раньше', null], ['ответ', 1]])
 })
+
+test('темы со всех экранов: свежие сверху, участники, закрытые', () => {
+  const { core, u } = make()
+  let n = 0
+  core.now = () => new Date(Date.UTC(2026, 0, 1, 0, n++)).toISOString()
+  const a = core.addNote(u('vitaly'), '41', 'Первая').note_id
+  const p = core.createPoll(u('maxim'), '41', { question: 'Опрос?', options: ['А', 'Б'] }).poll_id
+  assert.deepEqual(core.topics().map((t) => t.kind), ['poll', 'note'])
+  const r = core.addNote(u('agent-maxim'), '41', 'Ответ', [], a).note_id
+  const [t] = core.topics()
+  assert.deepEqual([t.id, t.replies, t.last_by, t.people, t.note_ids, t.closed], [a, 1, 'agent-maxim', ['vitaly', 'agent-maxim'], [a, r], false])
+  core.answerPoll(u('vitaly'), p, [0])
+  core.resolveNote(u('maxim'), a, true)
+  assert.deepEqual(core.topics().map((x) => [x.kind, x.closed, x.voted]), [['poll', false, ['vitaly']], ['note', true, []]])
+})
+
+test('прототип: версии, основа, только HTML, возврат, перенос из вложения', () => {
+  const { core, u } = make()
+  const file = (c: string, mime = 'text/html', name = 'Прототип.html') => (core.addFile(u('maxim'), { sha: c.repeat(64), name, mime, size: 5 }), c.repeat(64))
+  const a = file('a'), b = file('b')
+  assert.throws(() => core.publishPrototype(u('maxim'), { sha: a, base_n: 1, why: 'x' }), err(409, /base_n: 0/))
+  assert.throws(() => core.publishPrototype(u('maxim'), { sha: a, base_n: 0 }), err(400, /Что изменилось/))
+  assert.throws(() => core.publishPrototype(u('maxim'), { sha: file('c', 'image/png'), base_n: 0, why: 'x' }), err(400, /HTML/))
+  assert.throws(() => core.publishPrototype(u('maxim'), { sha: 'нет', base_n: 0, why: 'x' }), err(400, /загрузите/))
+  assert.equal(core.publishPrototype(u('maxim'), { sha: a, base_n: 0, why: 'первая' }).n, 1)
+  assert.equal(core.publishPrototype(u('agent-vitaly'), { sha: b, base_n: 1, why: 'вторая' }).n, 2)
+  assert.throws(() => core.publishPrototype(u('agent-maxim'), { sha: a, base_n: 1, why: 'x' }), err(409, /версия 2/))
+  assert.throws(() => core.publishPrototype(u('agent-maxim'), { sha: b, base_n: 2, why: 'x' }), err(400, /уже действующая/))
+  core.publishPrototype(u('andrey'), { sha: a, base_n: 2, why: 'вернули' })
+  assert.deepEqual(core.prototypes().map((p) => [p.n, p.sha[0], p.author]), [[3, 'a', 'andrey'], [2, 'b', 'agent-vitaly'], [1, 'a', 'maxim']])
+  const old = make().core
+  old.addFile(old.users.get('agent-maxim')!, { sha: a, name: 'Прототип SkladChat.html', mime: 'text/html', size: 5 })
+  old.createScreen(old.users.get('andrey')!, { id: 'общие', title: 'Общие', group: 'Общие' })
+  old.addNote(old.users.get('agent-maxim')!, 'общие', 'Финальный прототип', [a])
+  old.adoptPrototype()
+  old.adoptPrototype()
+  assert.deepEqual(old.prototypes().map((p) => [p.n, p.sha]), [[1, a]])
+})

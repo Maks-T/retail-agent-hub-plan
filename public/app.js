@@ -4,11 +4,11 @@ const KIT = 'ui-kit'
 const KIT_FIELDS = { goal: 'Назначение', screen: 'Значения и компоненты', rules: 'Правила', access: 'Исключения и изменения', accept: 'Проверка экрана', ask: 'Решить' }
 const fieldsOf = (id) => (id === KIT ? KIT_FIELDS : FIELDS)
 const sidesOf = (id) => (id === KIT ? [['phone', 'Светлая тема'], ['tablet', 'Тёмная тема']] : [['phone', 'Телефон'], ['tablet', 'Планшет']])
-const full = (s) => (s.id === KIT ? s.title : `№${s.id}. ${s.title}`)
+const full = (s) => (!/^\d/.test(s.id) ? s.title : `№${s.id}. ${s.title}`)
 const DEV = { none: 'Не начато', doing: 'В работе', review: 'На проверке', done: 'Готово' }
 const STATUS = { proposed: 'Предложена', accepted: 'Действует', rejected: 'Отклонена', replaced: 'Заменена' }
 const $app = document.getElementById('app')
-const S = { me: null, users: {}, list: [], seen: 0, last: 0, storage: null, q: '', filter: 'all', prio: '', found: null, picked: new Set(), drafts: {}, tab: {}, scroll: 0, mentions: [], reply: null, open: new Set(), big: innerWidth >= 700 }
+const S = { me: null, users: {}, list: [], seen: 0, last: 0, storage: null, q: '', filter: 'all', prio: '', found: null, picked: new Set(), drafts: {}, tab: {}, scroll: 0, mentions: [], reply: null, open: new Set(), topics: 'open', big: innerWidth >= 700 }
 try { const b = localStorage.getItem('big'); if (b) S.big = b === '1' } catch {}
 
 // ---------- помощники ----------
@@ -157,6 +157,7 @@ function login() {
     err.textContent = ''
     try { await api('POST', '/login', { login: f.login.value, password: f.password.value }); await start() } catch (x) { err.textContent = x.message } finally { b.disabled = false }
   } },
+    h('div', { cls: 'brand big' }, h('img', { cls: 'mark', src: '/mark.png', alt: '' }), h('img', { cls: 'word', src: '/wordmark.png', alt: 'Vistegra' }), h('p', null, 'Discussion Platform')),
     h('h1', null, 'ТЗ по экранам'),
     h('label', { cls: 'f' }, h('span', null, 'Логин'), h('input', { name: 'login', autocomplete: 'username', autocapitalize: 'none', required: true })),
     h('label', { cls: 'f' }, h('span', null, 'Пароль'), h('input', { name: 'password', type: 'password', autocomplete: 'current-password', required: true })),
@@ -167,22 +168,30 @@ function login() {
 
 // ---------- каркас ----------
 let view = null // { key, render }
+const avatar = (id, cls = '') => {
+  const u = S.users[id]
+  const owner = u && !u.human ? id.replace(/^agent-/, '') : id
+  const n = Math.max(0, Object.values(S.users).filter((x) => x.human).findIndex((x) => x.id === owner))
+  return h('span', { cls: `ava c${n % 4} ${u && !u.human ? 'bot' : ''} ${cls}`, 'aria-hidden': 'true' }, u && !u.human ? 'ИИ' : name(id)[0])
+}
+const role = (id) => (S.users[id]?.human ? S.users[id].role : 'ИИ-агент')
 function shell(tab, ...content) {
   const waits = S.list.filter((s) => s.waits_me).length + S.list.reduce((n, s) => n + s.polls_wait_me, 0)
-  const t = (id, href, label, n) => h('a', { cls: 'tab', href, 'aria-current': tab === id ? 'page' : null }, label, n ? h('span', { cls: `num ${String(n)[0] === '@' ? 'call' : ''}`, 'aria-label': String(n)[0] === '@' ? `ждут вашего ответа: ${n.slice(1)}` : null }, String(n > 99 && id === 'news' ? '99+' : n)) : null)
+  const t = (id, href, label, n, call) => h('a', { cls: `tab i-${id}`, href, 'aria-current': tab === id ? 'page' : null }, h('i', { 'aria-hidden': 'true' }), h('span', null, label), n ? h('b', { cls: `num ${call ? 'call' : ''}`, 'aria-label': call ? `ждут вашего ответа: ${n}` : null }, String(n > 999 ? '999+' : n)) : null)
   const focus = document.activeElement?.dataset?.draft
   const sel = focus && [document.activeElement.selectionStart, document.activeElement.selectionEnd]
   $app.replaceChildren(
-    h('header', { cls: 'top' }, h('div', null, t('map', '#/', 'Карта'), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('plan', '#/plan', 'План'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit'), t('news', '#/news', 'Новое', S.mentions.length ? `@${S.mentions.length}` : S.unread),
-      h('details', { cls: 'menu' }, h('summary', { 'aria-label': `Меню, ${S.me.name}` }, h('span', { cls: 'who' }, S.me.name), h('span', { cls: 'dots', 'aria-hidden': 'true' }, '⋮')), h('div', null,
+    h('header', { cls: 'side' }, h('a', { cls: 'brand', href: '#/', 'aria-label': 'Vistegra, на карту экранов' }, h('img', { cls: 'mark', src: '/mark.png', alt: '' }), h('img', { cls: 'word', src: '/wordmark.png', alt: '' })),
+      h('nav', { 'aria-label': 'Разделы' }, t('map', '#/', 'Карта'), t('talk', '#/talk', 'Обсуждения', S.mentions.length, true), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('news', '#/news', 'Новое', S.unread), t('proto', '#/proto', 'Прототип'), t('plan', '#/plan', 'План'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit')),
+      h('details', { cls: 'menu' }, h('summary', { 'aria-label': `Меню, ${S.me.name}` }, avatar(S.me.id), h('span', { cls: 'who' }, h('b', null, S.me.name), h('small', null, S.me.role))), h('div', null,
+        h('a', { cls: 'only-s', href: '#/proto' }, 'Прототип'),
+        h('a', { cls: 'only-s', href: '#/tables' }, 'Таблицы'),
+        h('a', { cls: 'only-s', href: `#/s/${KIT}` }, 'UI kit'),
+        h('a', { href: '#/new' }, 'Добавить экран'),
         h('a', { href: '/api/export?format=zip', download: true }, 'Скачать ТЗ и снимки, ZIP'),
         h('a', { href: '/api/export?format=md', download: true }, 'Скачать ТЗ текстом'),
-        h('a', { href: '#/new' }, 'Добавить экран'),
-        h('a', { href: '#/plan' }, 'План'),
-        h('a', { href: '#/tables' }, 'Таблицы'),
-        h('a', { href: `#/s/${KIT}` }, 'UI kit'),
         h('a', { href: '#/guide' }, 'Как пользоваться'),
-        h('button', { onclick: act(async () => { await api('POST', '/logout'); location.reload() }) }, 'Выйти'))))),
+        h('button', { onclick: act(async () => { await api('POST', '/logout'); location.reload() }) }, 'Выйти')))),
     S.storage?.error ? h('div', { cls: 'warn', role: 'status' }, S.storage.error) : '',
     h('main', { cls: tab === 'map' && !location.hash.startsWith('#/s/') ? 'wide' : null }, content))
   if (focus) {
@@ -239,7 +248,7 @@ function mapPage() {
   sel.value = S.prio
   const size = h('button', { cls: 'btn', onclick: () => { S.big = !S.big; try { localStorage.setItem('big', S.big ? '1' : '0') } catch {} size.textContent = S.big ? 'Мельче' : 'Крупнее'; draw() } }, S.big ? 'Мельче' : 'Крупнее')
   draw()
-  shell('map', h('div', { cls: 'tools' }, search, sel, size, h('a', { cls: 'btn kitbtn', href: '#/plan' }, 'План'), h('a', { cls: 'btn kitbtn', href: `#/s/${KIT}` }, 'UI kit'), h('a', { cls: 'btn addbtn', href: '#/new' }, 'Добавить экран'), chips), box)
+  shell('map', h('div', { cls: 'tools' }, search, sel, size, h('a', { cls: 'btn addbtn', href: '#/new' }, 'Добавить экран'), chips), box)
 }
 const card = (s) => h('a', { cls: 'card', href: url(s.id) },
   h('div', { cls: 'thumb' }, s.phone_sha || s.tablet_sha ? h('img', { src: `/files/${s.phone_sha ?? s.tablet_sha}`, alt: '', loading: 'lazy' }) : 'Нет снимка'),
@@ -315,7 +324,7 @@ function voteBox(s, p) {
   const send = (vote, reason) => api('POST', `/editions/${p.id}/vote`, { vote, reason }).then((r) => toast(r.accepted ? 'Согласовали все: ТЗ действует' : vote === 'yes' ? 'Ваше согласие записано' : 'Возражение записано'))
   return [h('h3', null, 'Согласование'), h('div', { cls: 'votes' }, Object.values(S.users).filter((u) => u.canVote).map((u) => {
     const v = p.votes.find((x) => x.user_id === u.id)
-    return h('div', null, h('i', { cls: v ? (v.vote === 'yes' ? 'yes' : 'nope') : 'mute', 'aria-hidden': 'true' }, v ? (v.vote === 'yes' ? '✓' : '✕') : '·'), h('span', null, h('b', null, u.name), v ? `: ${v.vote === 'yes' ? 'согласие' : 'против'}, ${when(v.at)}` : ': ответа ещё нет', v?.reason && h('p', null, v.reason)))
+    return h('div', null, avatar(u.id, v ? (v.vote === 'yes' ? 'ok' : 'bad') : ''), h('span', null, h('b', null, u.name), v ? `: ${v.vote === 'yes' ? 'согласие' : 'против'}, ${when(v.at)}` : ': ответа ещё нет', v?.reason && h('p', null, v.reason)))
   })),
   S.me.canVote && h('div', { cls: 'votebar' },
     p.blocked && h('p', { cls: 'small mute' }, 'Согласовать нельзя, пока в ТЗ есть вопросы. Ответьте на них через «Изменить ТЗ».'),
@@ -340,7 +349,7 @@ async function upload(file) {
 const gone = (n) => !n.text && !n.files.length
 function noteView(s, n, root = n) {
   if (gone(n)) return h('article', { cls: 'note', id: `at-note-${n.id}` }, h('p', { cls: 'mute' }, 'Комментарий удалён'))
-  return h('article', { cls: 'note', id: `at-note-${n.id}` }, h('div', { cls: 'row small' }, h('b', null, name(n.author)), h('span', { cls: 'mute' }, when(n.at) + (n.edited_at ? ', изменён' : '')),
+  return h('article', { cls: 'note post', id: `at-note-${n.id}` }, avatar(n.author), h('div', { cls: 'row small' }, h('b', null, name(n.author)), h('span', { cls: 'role' }, role(n.author)), h('span', { cls: 'mute' }, when(n.at) + (n.edited_at ? ', изменён' : '')),
     n.author === S.me.id && n.text && h('button', { cls: 'link small', onclick: () => editNote(n) }, 'Править'),
     mine(n.author) && h('button', { cls: 'link small', onclick: act(async () => { if (await ask('Удалить комментарий?', s.notes.some((x) => x.parent_id === n.id) ? 'Текст исчезнет у всех, вернуть его будет нельзя. Ответы останутся.' : 'Он исчезнет у всех, вернуть его будет нельзя.', { label: 'Удалить', danger: true })) { await api('DELETE', `/notes/${n.id}`); await refresh() } }) }, 'Удалить'),
     h('span', { cls: 'grow' }), shareBtn(s, `note-${n.id}`, `комментарий, ${name(n.author)}`)), n.text && h('p', null, linkify(n.text)), n.files.map(fileLink),
@@ -402,7 +411,7 @@ function pollView(s, p) {
     bar.style.width = `${people.length ? (100 * who.length) / people.length : 0}%`
     return h('label', { cls: 'opt' }, bar, input, h('span', { cls: 'grow' }, o, who.length > 0 && h('small', null, who.map((v) => name(v.user_id)).join(', '))), h('b', null, String(who.length)))
   }
-  return h('article', { cls: 'note poll', id: `at-poll-${p.id}` }, h('div', { cls: 'row small' }, h('b', null, name(p.author)), h('span', { cls: 'mute' }, `опрос, ${when(p.at)}`), p.closed_at && h('span', { cls: 'tag' }, 'Закрыт'), h('span', { cls: 'grow' }), shareBtn(s, `poll-${p.id}`, `опрос «${p.question}»`)),
+  return h('article', { cls: 'note poll post', id: `at-poll-${p.id}` }, avatar(p.author), h('div', { cls: 'row small' }, h('b', null, name(p.author)), h('span', { cls: 'mute' }, `опрос, ${when(p.at)}`), p.closed_at && h('span', { cls: 'tag' }, 'Закрыт'), h('span', { cls: 'grow' }), shareBtn(s, `poll-${p.id}`, `опрос «${p.question}»`)),
     h('p', null, h('b', null, p.question)), p.multi && !p.closed_at && h('p', { cls: 'mute small' }, 'Можно выбрать несколько'),
     h('div', { cls: 'opts', role: p.multi ? 'group' : 'radiogroup', 'aria-label': p.question }, p.options.map(row)),
     h('div', { cls: 'row' }, p.multi && !p.closed_at && h('button', { cls: 'btn pri', onclick: act(async () => { if (!picked.size) return toast('Выберите вариант'); await send([...picked]) }) }, my ? 'Изменить ответ' : 'Ответить'),
@@ -565,6 +574,7 @@ const EV = {
   vote: (d) => (d.vote === 'yes' ? `согласие с редакцией ${d.n}` : `против редакции ${d.n}: ${d.reason}`),
   accepted: (d) => (d.skip ? 'Все согласились: экран не делаем' : `Все согласились: действует редакция ${d.n}`),
   rejected: (d) => `отклонена редакция ${d.n}: ${d.reason}`,
+  prototype: (d) => `прототип, версия ${d.proto_n}: ${d.why}`,
   dev: (d) => `разработка: ${DEV[d.to].toLowerCase()}`,
   note: (d) => (d.reply_to ? 'ответ: ' : '') + (d.text || plural(d.files, 'файл', 'файла', 'файлов')),
   note_resolved: (d) => `решено: ${d.text || 'комментарий'}`,
@@ -578,6 +588,73 @@ const EV = {
   poll_deleted: () => 'опрос удалён',
   meta: () => 'изменены название, группа или приоритет',
 }
+// ---------- прототип ----------
+const mb = (n) => `${(n / 1048576).toFixed(1).replace('.', ',')} МБ`
+async function protoPage() {
+  const [last, ...old] = await api('GET', '/prototype')
+  const base_n = last?.n ?? 0
+  const links = (p, main) => [h('a', { cls: main ? 'btn pri' : 'link', href: `/files/${p.sha}`, target: '_blank', rel: 'noopener' }, main ? 'Открыть прототип' : 'Открыть'), h('a', { cls: main ? 'btn' : 'link', href: `/files/${p.sha}/raw`, download: `vistegra-prototype-v${p.n}.html` }, main ? `Скачать, ${mb(p.size)}` : 'Скачать')]
+  const publish = (sha, title, preset) => new Promise((done) => {
+    const f = h('form', { onsubmit: act(async () => { await api('POST', '/prototype', { sha, base_n, why: f.why.value }); d.close(); toast('Новая версия сохранена'); await refresh() }) }, h('h2', null, title), h('label', { cls: 'f' }, h('span', null, 'Что изменилось'), h('textarea', { name: 'why', required: true, maxLength: 1000, placeholder: 'Например: №41, причина отмены стала обязательной' })),
+      h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Сохранить'), h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена')))
+    const d = h('dialog', { onclose: () => { d.remove(); done() } }, f)
+    if (preset) f.why.value = preset
+    document.body.append(d)
+    d.showModal()
+  })
+  const choose = () => { const i = h('input', { type: 'file', accept: '.html,.htm', onchange: async () => { if (!i.files[0]) return; try { toast('Загружаю файл'); const f = await upload(i.files[0]); if (f.mime !== 'text/html') throw new Error('Прототип: один файл HTML'); await publish(f.sha, `Версия ${base_n + 1}`) } catch (e) { toast(e.message) } } }); i.click() }
+  return () => shell('proto', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Прототип'), h('button', { cls: 'btn', onclick: choose }, 'Загрузить новую версию')),
+    last ? h('section', { cls: 'panel proto' }, h('div', { cls: 'row' }, h('h2', null, `Версия ${last.n}`), h('span', { cls: 'tag ok' }, 'Последняя')), h('div', { cls: 'post' }, avatar(last.author), h('div', { cls: 'row small' }, h('b', null, name(last.author)), h('span', { cls: 'role' }, role(last.author)), h('span', { cls: 'mute' }, when(last.at))), h('p', null, linkify(last.why))),
+      h('div', { cls: 'row' }, links(last, true)), h('p', { cls: 'mute small' }, 'Прототип показывает вид и поведение. Разрабатывают по согласованному ТЗ.')) : h('p', { cls: 'empty' }, 'Прототип ещё не загрузили'),
+    old.length > 0 && h('section', { cls: 'panel' }, h('h2', null, 'Прежние версии'), old.map((p) => h('div', { cls: 'post' }, avatar(p.author), h('div', { cls: 'row small' }, h('b', null, `Версия ${p.n}`), h('span', { cls: 'mute' }, `${name(p.author)}, ${when(p.at)}`)), h('p', null, linkify(p.why)),
+      h('div', { cls: 'row small' }, links(p), p.sha !== last.sha && h('button', { cls: 'link', onclick: () => publish(p.sha, `Вернуть версию ${p.n}`, `Вернули версию ${p.n}`) }, 'Вернуть'))))))
+}
+
+// ---------- обсуждения ----------
+const TOPICS = [
+  ['open', 'Открытые', (t) => !t.closed],
+  ['me', 'Ждут меня', (t) => !t.closed && (t.kind === 'poll' ? S.me.human && !t.voted.includes(S.me.id) : t.note_ids.some((id) => S.mentions.some((m) => m.note_id === id)))],
+  ['poll', 'Опросы', (t) => t.kind === 'poll'],
+  ['done', 'Решённые', (t) => t.closed],
+  ['all', 'Все', () => true],
+]
+async function talkPage() {
+  const list = await api('GET', '/topics')
+  return () => {
+    const chips = h('div', { cls: 'chips', role: 'group', 'aria-label': 'Фильтры' }), box = h('div')
+    const draw = () => {
+      chips.replaceChildren(...TOPICS.map(([id, label, fn]) => h('button', { cls: 'chip', 'aria-pressed': String(S.topics === id), onclick: () => { S.topics = id; draw() } }, label, h('b', null, String(list.filter(fn).length)))))
+      const show = list.filter(TOPICS.find((x) => x[0] === S.topics)[2])
+      box.replaceChildren(show.length ? h('div', { cls: 'panel topics' }, show.map(topicRow)) : h('p', { cls: 'empty' }, S.topics === 'me' ? 'Вашего ответа никто не ждёт' : 'Здесь пока нет тем'))
+    }
+    draw()
+    shell('talk', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Обсуждения'), h('button', { cls: 'btn pri', onclick: topicDialog }, 'Новая тема')), chips, box)
+  }
+}
+const topicRow = (t) => {
+  const wait = TOPICS[1][2](t)
+  const word = t.kind === 'poll' ? ['голос', 'голоса', 'голосов'] : ['ответ', 'ответа', 'ответов']
+  return h('a', { cls: 'topic', href: `${url(t.screen_id)}/${t.kind}-${t.id}` }, avatar(t.author),
+    h('div', { cls: 'grow' }, h('b', { cls: 'subj' }, t.text || (t.files ? plural(t.files, 'файл', 'файла', 'файлов') : 'Комментарий удалён')),
+      h('div', { cls: 'row small mute' }, h('span', { cls: 'where' }, full({ id: t.screen_id, title: t.title })), t.kind === 'poll' && h('span', { cls: 'tag new' }, 'Опрос'), wait && h('span', { cls: 'tag no' }, 'Ждёт вас'), t.closed && h('span', { cls: 'tag ok' }, t.kind === 'poll' ? 'Закрыт' : 'Решено'))),
+    h('div', { cls: 'faces', 'aria-hidden': 'true' }, t.people.slice(0, 4).map((id) => avatar(id, 's'))),
+    h('div', { cls: 'last small' }, h('b', null, plural(t.replies, ...word)), h('span', { cls: 'mute' }, t.replies ? `${name(t.last_by)}, ${when(t.last_at)}` : when(t.at))))
+}
+function topicDialog() {
+  const sel = h('select', { name: 'screen' }, S.list.map((s) => h('option', { value: s.id }, full(s))))
+  sel.value = S.list.some((s) => s.id === 'общие') ? 'общие' : S.list[0].id
+  const area = h('textarea', { required: true, maxLength: 10000, placeholder: 'Напишите @, чтобы позвать участника', 'aria-label': 'Сообщение' })
+  const d = h('dialog', { onclose: () => d.remove() }, h('form', { onsubmit: act(async () => {
+    const r = await api('POST', `/screens/${encodeURIComponent(sel.value)}/notes`, { text: area.value })
+    d.close()
+    location.hash = `${url(sel.value)}/note-${r.note_id}`
+  }) }, h('h2', null, 'Новая тема'), h('label', { cls: 'f' }, h('span', null, 'К какому экрану'), sel), h('label', { cls: 'f' }, h('span', null, 'Сообщение'), withNames(area)),
+    h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Создать'), h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена'))))
+  document.body.append(d)
+  d.showModal()
+  area.focus()
+}
+
 async function newsPage() {
   const list = (await api('GET', '/events?after=0')).reverse()
   const from = S.seen
@@ -585,8 +662,8 @@ async function newsPage() {
   S.unread = 0
   const titles = Object.fromEntries(S.list.map((s) => [s.id, s.title]))
   return () => shell('news', h('h1', null, 'Что нового'),
-    S.mentions.length > 0 && h('section', { cls: 'panel calls' }, h('h2', null, 'Ждут вашего ответа'), S.mentions.map((n) => h('div', { cls: 'note' }, h('a', { href: `${url(n.screen_id)}/note-${n.note_id}` }, h('b', null, full({ id: n.screen_id, title: n.title }))), h('p', null, h('b', null, `${name(n.author)}: `), linkify(n.text)), h('div', { cls: 'row small' }, h('span', { cls: 'mute' }, when(n.at)), doneBtn(n.note_id))))),
-    h('div', { cls: 'panel' }, list.length ? list.map((e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, h('div', { cls: 'grow' },
+    h('div', { cls: 'panel' }, list.length ? list.map((e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, avatar(e.actor), h('div', { cls: 'grow' },
+    e.kind === 'prototype' && h('a', { href: '#/proto' }, h('b', null, 'Прототип')),
     e.kind === 'plan' && h('a', { href: '#/plan' }, h('b', null, 'План')),
     e.kind === 'table' && h('a', { href: `#/tables/${e.data.table_id}` }, h('b', null, e.data.title)),
     e.screen_id && h('a', { href: url(e.screen_id) + (e.kind.endsWith('_deleted') ? '' : e.data.note_id ? `/note-${e.data.note_id}` : e.data.poll_id ? `/poll-${e.data.poll_id}` : '') }, h('b', null, full({ id: e.screen_id, title: titles[e.screen_id] ?? '' }))),
@@ -783,6 +860,8 @@ async function route(keep = false) {
     else if (path === '/tables') render = await tablesPage()
     else if (/^\/tables\/[a-z0-9-]+$/.test(path)) render = await tablePage(path.slice(8))
     else if (path === '/guide') render = await guidePage()
+    else if (path === '/proto') render = await protoPage()
+    else if (path === '/talk') render = await talkPage()
     else if (path === '/news') render = await newsPage()
     else render = mapPage
   } catch (e) {
@@ -837,4 +916,11 @@ async function start() {
   await route()
   connect()
 }
-start().catch((e) => { if (S.me !== null || e.status !== 401) $app.replaceChildren(h('p', { cls: 'empty' }, e.message)) })
+/** Заставка держится, пока грузятся данные, а при первом открытии вкладки не меньше секунды. */
+function hideSplash() {
+  const el = document.getElementById('splash')
+  let first = true
+  try { first = !sessionStorage.getItem('splash'); sessionStorage.setItem('splash', '1') } catch {}
+  setTimeout(() => { el.classList.add('off'); setTimeout(() => el.remove(), 350) }, first ? Math.max(0, 1000 - performance.now()) : 0)
+}
+start().catch((e) => { if (S.me !== null || e.status !== 401) $app.replaceChildren(h('p', { cls: 'empty' }, e.message)) }).finally(hideSplash)

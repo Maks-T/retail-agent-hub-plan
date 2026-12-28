@@ -167,6 +167,21 @@ test('таблица по сети: создать, скачать', async () =>
   assert.equal((await call(null, 'GET', '/api/tables')).status, 401)
 })
 
+test('прототип: загрузка агентом, исходник без вставок, просмотр в изоляции', async () => {
+  const src = '<!doctype html><html><head><title>П</title></head><body>привет</body></html>'
+  const me = app.core.users.get('agent-vitaly')!
+  const put = await (await fetch(base + (app.auth.sign('PUT', '/api/files', me)) + '&name=proto.html', { method: 'PUT', body: src })).json()
+  const n = app.core.prototypes()[0]?.n ?? 0
+  app.core.publishPrototype(me, { sha: put.sha, base_n: n, why: 'проверка' })
+  const raw = await fetch(base + (app.auth.sign('GET', `/files/${put.sha}/raw`, me)))
+  assert.equal(await raw.text(), src)
+  assert.match(raw.headers.get('content-disposition')!, /^attachment/)
+  assert.equal(raw.headers.get('content-type'), 'application/octet-stream')
+  const view = await fetch(base + (app.auth.sign('GET', `/files/${put.sha}`, me)))
+  assert.match(view.headers.get('content-security-policy')!, /^sandbox/)
+  assert.equal((await fetch(base + (`/files/${put.sha}/raw`))).status, 401)
+})
+
 test('GitHub: удалённое исчезает из файлов, обращения видны агенту', async () => {
   const file = (dir: string) => execFileSync('git', ['--git-dir', bare, 'ls-tree', '--name-only', 'main', dir + '/']).toString()
   app.core.createScreen(app.core.users.get('maxim')!, { id: '77', title: 'Для удаления', group: 'Проверка' })
@@ -198,6 +213,7 @@ test('GitHub: данные дошли, база восстановилась т�
   assert.deepEqual(collect(app2.core, { all: true }), collect(app.core, { all: true }))
   assert.deepEqual(app2.core.getScreen('4а'), app.core.getScreen('4а'))
   assert.deepEqual(app2.core.events(0), app.core.events(0))
+  assert.deepEqual(app2.core.prototypes(), app.core.prototypes())
   assert.deepEqual(app2.core.plan.view(), app.core.plan.view())
   assert.deepEqual(app2.core.tables.get('sprints'), app.core.tables.get('sprints'))
   assert.equal(readFileSync(join(copy, 'tables/sprints.tsv'), 'utf8'), 'Спринт\tЧасы\nС1\t5\n')
