@@ -216,6 +216,17 @@ h2>.ic{width:18px;height:18px;margin-right:8px;vertical-align:-3px;color:var(--b
 
 .screen.kit{grid-template-columns:minmax(0,900px)}.kitlive{padding:14px}.kitframe{margin-top:12px;padding:0;border-radius:11px;background:var(--soft);overflow:hidden;border:1px solid var(--line)}.kitframe iframe{display:block;width:100%;height:min(78vh,900px);margin:auto;border:0;background:#fff;transition:max-width .2s}
 .kitlive h2{min-width:140px}@media(max-width:699px){.kitlive .seg{display:none}}
+/* форма ТЗ */
+.editform{padding:0;max-width:1120px}
+.fr{display:grid;gap:12px;padding:22px 24px;border-bottom:1px solid var(--line)}.frb{min-width:0}
+.frl{display:flex;gap:12px;align-items:flex-start}.frl .media{display:grid;place-items:center;width:38px;height:38px;flex:none;border-radius:10px;background:var(--bluebg);color:var(--blue)}.frl .media .ic{width:19px;height:19px}
+.frl label,.frl b{display:block;font-size:16px;font-weight:600;line-height:1.35}.frl small{display:block;margin-top:2px;color:var(--mute);font-size:13px;line-height:1.45}.frl .tag{margin-top:8px}
+.fr textarea{font-size:15px;line-height:1.65;min-height:calc(var(--h) + 10px)}
+.fr.ask .media{background:var(--amberbg);color:var(--amber)}.fr.ask.open{background:#fffaf0}
+.fr .drop{border-radius:11px}
+.formbar{position:sticky;bottom:var(--tab);z-index:3;display:flex;gap:8px;justify-content:flex-end;padding:14px 24px;background:rgba(255,255,255,.96);border-radius:0 0 14px 14px;box-shadow:0 -1px 0 var(--line)}.formbar input{flex:1;min-width:0}
+@media(min-width:900px){.fr{grid-template-columns:270px minmax(0,1fr);gap:28px}}
+@media(max-width:559px){.fr{padding:18px 16px}.formbar{flex-wrap:wrap;padding:12px 16px}.formbar input{flex-basis:100%}.formbar .btn{flex:1}}
 /* раскрывающиеся блоки */
 summary{cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
 .stagelist summary,.donehead,.rev summary,details.note>summary{display:flex;align-items:center;gap:8px;min-height:var(--h);color:var(--ink);font-weight:500;font-size:14px;overflow-wrap:anywhere}

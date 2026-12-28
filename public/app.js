@@ -626,10 +626,18 @@ async function editPage(id) {
   const stages = s ? [] : (await api('GET', '/plan')).stages.filter((p) => !p.done)
   const shots = { phone_sha: cur?.phone_sha ?? null, tablet_sha: cur?.tablet_sha ?? null, ...(id === KIT && { page_sha: cur?.page_sha ?? null }) }
   let busy = 0
+  const lines = (v) => v.split('\n').map((x) => x.replace(/^\s*[-•*]\s+/, '').trim()).filter(Boolean)
+  /** Раздел формы: слева значок, название и подсказка, справа поле. */
+  const part = (icon, title, hint, body, o = {}) => h('div', { cls: `fr ${o.cls ?? ''}` }, h('div', { cls: 'frl' }, h('span', { cls: 'media' }, ic(icon)), h('div', { cls: 'grow' }, h(o.for ? 'label' : 'b', o.for ? { for: o.for } : null, title), hint && h('small', null, hint), o.extra)), h('div', { cls: 'frb' }, body))
   const text = (k, hint, list) => {
-    const el = h('textarea', { name: k, rows: list ? '4' : '2' })
+    const el = h('textarea', { name: k, rows: '2', id: `f-${k}` })
     el.value = cur ? [].concat(cur.spec[k]).join('\n') : ''
-    return h('label', { cls: 'f' }, h('span', null, fieldsOf(id)[k]), id !== KIT && h('small', null, hint), el)
+    // у списков видно, сколько получилось пунктов
+    const count = list && h('span', { cls: 'tag' })
+    const show = () => { const n = lines(el.value).length; count.textContent = plural(n, 'пункт', 'пункта', 'пунктов'); count.hidden = !n; if (k === 'ask') el.closest('.fr')?.classList.toggle('open', n > 0) }
+    const row = part(SPEC[k], fieldsOf(id)[k], id === KIT && k !== 'ask' ? (list ? 'Каждый пункт с новой строки' : '') : hint, el, { cls: k === 'ask' ? 'ask' : '', for: el.id, extra: count })
+    if (list) { el.addEventListener('input', show); show() }
+    return row
   }
   const drop = (k, label) => {
     const pic = h('div')
@@ -659,10 +667,9 @@ async function editPage(id) {
       } catch (e) { toast(e.message) } finally { busy--; save.disabled = busy > 0; input.value = '' }
     } })
     show()
-    return [h('h3', null, ic('kit'), 'Живая страница'), h('div', { cls: 'drop' }, h('div', { cls: 'grow' }, h('b', null, 'Один файл HTML'), h('div', null, state)), h('button', { type: 'button', cls: 'btn', onclick: () => input.click() }, ic('upload'), 'Загрузить HTML'), input)]
+    return part('kit', 'Живая страница', 'Один файл HTML. Согласуется вместе с правилами', h('div', { cls: 'drop' }, h('div', { cls: 'grow' }, state), h('button', { type: 'button', cls: 'btn', onclick: () => input.click() }, ic('upload'), 'Загрузить HTML'), input))
   }
   const save = h('button', { cls: 'btn pri', type: 'submit' }, ic('send'), 'Предложить')
-  const lines = (v) => v.split('\n').map((x) => x.replace(/^\s*[-•*]\s+/, '').trim()).filter(Boolean)
   const form = h('form', { onsubmit: act(async () => {
     const spec = { goal: form.goal.value, access: form.access.value }
     for (const k of ['screen', 'rules', 'accept', 'ask']) spec[k] = lines(form[k].value)
@@ -680,18 +687,17 @@ async function editPage(id) {
     }
     toast('Предложение отправлено на согласование')
   }), oninput: () => (formDirty = true) },
-    !s && [h('label', { cls: 'f' }, h('span', null, 'Название'), h('input', { name: 'title', required: true, maxLength: 200 })), h('label', { cls: 'f' }, h('span', null, 'Группа'), groupInput('group')), h('label', { cls: 'f' }, h('span', null, 'Приоритет'), h('select', { name: 'priority' }, h('option', { value: '' }, 'Без приоритета'), stages.map((p) => h('option', { value: String(p.n) }, `${p.n}. ${p.title}`))))],
+    !s && [part('file', 'Название', 'Как экран называется в приложении', h('input', { name: 'title', id: 'f-title', required: true, maxLength: 200 }), { for: 'f-title' }), part('folder', 'Группа', 'Раздел карты', groupInput('group')),
+      part('plan', 'Приоритет', 'Необязательно', h('select', { name: 'priority', id: 'f-prio' }, h('option', { value: '' }, 'Без приоритета'), stages.map((p) => h('option', { value: String(p.n) }, `${p.n}. ${p.title}`))), { for: 'f-prio' })],
     text('goal', 'Зачем нужен экран'), text('screen', 'Каждый пункт с новой строки', true), text('rules', 'Каждое правило с новой строки', true), text('access', 'Кому доступно и что записывается'), text('accept', 'Проверки, по которым работа готова', true), text('ask', 'Открытые вопросы. Чтобы согласовать ТЗ, список должен быть пустым', true),
-    id === KIT && pageDrop(), h('h3', null, ic('image'), 'Снимки'), h('div', { cls: 'uploads' }, sidesOf(id).map(([k, l]) => drop(`${k}_sha`, l))),
-    id !== KIT && h('p', { cls: 'small' }, h('a', { href: url(KIT), target: '_blank' }, 'Снимки должны соответствовать UI kit')),
-    h('label', { cls: 'check', hidden: id === KIT }, h('input', { type: 'checkbox', name: 'skip', checked: !!cur?.skip }), 'Этот экран не делаем'),
-    s && h('label', { cls: 'f' }, h('span', null, 'Почему меняем'), h('input', { name: 'why', required: true, maxLength: 2000 })), !s && h('input', { name: 'why', type: 'hidden', value: 'Новый экран' }),
-    h('p', { cls: 'row' }, save, h('a', { cls: 'btn', href: s ? url(id) : '#/' }, 'Отмена')))
-  form.querySelector('p.row').style.marginTop = '20px'
+    id === KIT && pageDrop(), part('image', 'Снимки', id === KIT ? 'Обе темы' : h('a', { href: url(KIT), target: '_blank' }, 'Должны соответствовать UI kit'), h('div', { cls: 'uploads' }, sidesOf(id).map(([k, l]) => drop(`${k}_sha`, l)))),
+    id !== KIT && part('ban', 'Не делаем', 'Экран останется на карте с пометкой', h('label', { cls: 'check' }, h('input', { type: 'checkbox', name: 'skip', checked: !!cur?.skip }), 'Этот экран не делаем')),
+    id === KIT && h('input', { type: 'checkbox', name: 'skip', hidden: true }),
+    h('div', { cls: 'formbar' }, s ? h('input', { name: 'why', required: true, maxLength: 2000, placeholder: 'Почему меняем, обязательно', 'aria-label': 'Почему меняем' }) : h('input', { name: 'why', type: 'hidden', value: 'Новый экран' }), h('a', { cls: 'btn', href: s ? url(id) : '#/' }, 'Отмена'), save))
   formDirty = false
   return () => {
     if (form.isConnected) return
-    shell('map', h('h1', null, s ? `${full(s)}: новая редакция` : 'Новый экран'), s?.proposal && s.proposal.votes.length > 0 && h('p', { cls: 'mute' }, 'Уже есть согласия. После правки все отвечают заново.'), h('div', { cls: 'panel' }, form))
+    shell('map', h('h1', null, s ? `${full(s)}: новая редакция` : 'Новый экран'), s?.proposal && s.proposal.votes.length > 0 && h('p', { cls: 'mute' }, 'Уже есть согласия. После правки все отвечают заново.'), h('div', { cls: 'panel editform' }, form))
   }
 }
 let formDirty = false
