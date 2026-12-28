@@ -468,3 +468,5 @@ input[type=checkbox].switch:focus-visible{outline:3px solid var(--ring);outline-
 /* решённые вопросы */
 .spec ul.solvedlist{list-style:none;margin:12px 0 0;padding:12px 0 0;display:grid;gap:12px;border-top:1px dashed #e9c777}.solvedlist li{display:flex;gap:10px;margin:0}.solvedlist li>.ic{flex:none;width:20px;height:20px;margin-top:1px;color:var(--green)}.solvedlist p{margin:0}.solvedlist .q{color:var(--mute)}.solvedlist li>div{min-width:0;display:grid;gap:3px}
 .solvedq{margin-top:16px;padding:0 16px;border:1px solid #bfe3cd;border-radius:11px;background:var(--greenbg)}.solvedq>summary{display:flex;align-items:center;gap:9px;min-height:44px;color:var(--green);font-weight:600;font-size:14px;cursor:pointer}.solvedq>summary .ic{width:17px;height:17px}.solvedq[open]{padding-bottom:14px}.spec .solvedq ul.solvedlist{margin-top:0;border-color:#bfe3cd}
+
+.questions+.solvedq{margin-top:10px}
