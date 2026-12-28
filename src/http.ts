@@ -10,6 +10,7 @@ import { Files } from './files.ts'
 import { guide, guideText } from './guide.ts'
 import { Hub } from './hub.ts'
 import { Push } from './push.ts'
+import { board } from './board.ts'
 import { toCsv, toTsv } from './tables.ts'
 import { AppError, isGuest, type User } from './types.ts'
 
@@ -252,6 +253,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (m && req.method === 'POST') return json(res, 200, core.react(me, Number(m[1]), (await body(req)).reaction ?? null))
     m = p.match(/^\/notes\/(\d+)\/decide$/)
     if (m && req.method === 'POST') return json(res, 201, core.decide(me, Number(m[1]), await body(req)))
+    if (key === 'GET /board') return json(res, 200, board(core, me))
     if (key === 'GET /push') return json(res, 200, push.view(me))
     if (key === 'PUT /push') return json(res, 200, push.set(me, (await body(req)).types))
     if (key === 'POST /push') { const b = await body(req); return json(res, 200, push.add(me, b.sub, b.label)) }

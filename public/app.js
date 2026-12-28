@@ -662,7 +662,7 @@ const reacts = (n) => {
   return h('div', { cls: 'reacts', role: 'group', 'aria-label': 'Реакции' }, REACT.map(([k, label, icon]) => {
     const who = Object.keys(n.reactions ?? {}).filter((u) => n.reactions[u] === k)
     if (!who.length && n.author === S.me.id) return null
-    return h('button', { type: 'button', cls: `react r-${k} ${who.length ? 'has' : ''}`, 'aria-pressed': String(my === k), disabled: n.author === S.me.id, 'aria-label': who.length ? `${label}: ${who.map(name).join(', ')}` : label, 'data-tip': who.length ? null : label, onclick: act(async () => { await api('POST', `/notes/${n.id}/reaction`, { reaction: my === k ? null : k }); await refresh() }) }, ic(icon), who.length > 0 && h('span', null, who.map(name).join(', ')))
+    return h('button', { type: 'button', cls: `react r-${k} ${who.length ? 'has' : ''}`, 'aria-pressed': String(my === k), disabled: n.author === S.me.id, 'aria-label': who.length ? `${label}: ${who.map(name).join(', ')}` : label, 'data-tip': who.length ? `${label}: ${who.map(name).join(', ')}` : label, onclick: act(async () => { await api('POST', `/notes/${n.id}/reaction`, { reaction: my === k ? null : k }); await refresh() }) }, ic(icon), who.length > 0 && h('span', { cls: 'faces', 'aria-hidden': 'true' }, who.map((u) => avatar(u, 's'))))
   }))
 }
 const gone = (n) => !n.text && !n.files.length
@@ -1309,6 +1309,53 @@ async function newsPage() {
 
 // ---------- план ----------
 const STAGE = { now: ['Сейчас', 'new'], late: ['Просрочен', 'no'], soon: ['Срок скоро', 'ask'], done: ['Готово', 'ok'], next: ['Дальше', ''] }
+const workHead = (board) => h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Ход работ'), h('nav', { cls: 'seg', 'aria-label': 'Вид' }, [['#/progress', 'Готовность', 'progress', !board], ['#/progress/board', 'Доска', 'board', board]].map(([href, l, i, on]) => h('a', { cls: 'chip', href, 'aria-current': on ? 'page' : null, 'aria-pressed': null }, ic(i), l))))
+const COLS = [['ready', 'Можно брать', 'ТЗ согласовано'], ['doing', 'В работе', 'Взяли в разработку'], ['review', 'На проверке', 'Нужно посмотреть'], ['done', 'Готово', 'Принято']]
+/** Доска: согласованные экраны и ошибки по ходу работы. Передвинуть карточку то же самое, что сменить статус. */
+async function boardPage() {
+  const b = await api('GET', '/board')
+  const DEVS = { ready: 'none', doing: 'doing', review: 'review', done: 'done' }
+  const BUGS = { ready: 'new', doing: 'doing', review: 'check', done: 'done' }
+  const label = (k) => COLS.find((c) => c[0] === k)[1]
+  const move = async (c, to) => {
+    try {
+      if (c.kind === 'screen') await api('POST', `/screens/${encodeURIComponent(c.id)}/dev`, { status: DEVS[to] })
+      else {
+        let comment
+        if (to === 'doing' && c.column !== 'ready') { comment = await ask('Вернуть в работу?', '', { label: 'Вернуть', reason: 'Что осталось не так' }); if (!comment) return }
+        await api('PATCH', `/issues/${c.id}`, { state: BUGS[to], comment })
+      }
+      toast(`${label(to)}: ${c.kind === 'screen' ? `№${c.id}` : 'замечание'}`)
+    } catch (e) { toast(e.message) }
+    await refresh()
+  }
+  const days = (iso) => Math.floor((Date.now() - new Date(iso)) / 864e5)
+  return () => {
+    let held = null
+    const cardView = (c) => {
+      const n = days(c.since)
+      const slow = n >= 7 && (c.column === 'doing' || c.column === 'review')
+      const title = c.kind === 'screen' ? full({ id: c.id, title: c.title }) : c.text
+      const el = h('article', { cls: `bcard ${c.kind === 'issue' ? 'bug' : ''}`, draggable: c.to.length ? 'true' : null, ondragstart: (e) => { held = c; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', title); setTimeout(() => { el.classList.add('drag'); for (const x of cols) x.el.classList.toggle('can', c.to.includes(x.k)) }) }, ondragend: () => { held = null; el.classList.remove('drag'); for (const x of cols) x.el.classList.remove('can', 'over') } },
+        h('div', { cls: 'btop' }, h('a', { cls: 'cut3', draggable: 'false', href: url(c.screen_id) + (c.kind === 'issue' ? `/note-${c.id}` : '') }, title), c.to.length > 0 && menu(iconBtn('more', 'Переместить'), c.to.map((k) => ['right', label(k), () => move(c, k)]))),
+        c.kind === 'issue' && h('small', { cls: 'mute' }, full({ id: c.screen_id, title: c.title })),
+        h('div', { cls: 'row small' }, c.kind === 'issue' && h('span', { cls: 'tag no' }, ic('bug'), c.urgent ? 'Ошибка, срочно' : 'Ошибка'), c.spec_changed && h('span', { cls: 'tag ask' }, 'ТЗ изменилось'), c.stage && h('span', { cls: 'tag' }, `Приоритет ${c.stage.n}`), c.stage?.due && c.column !== 'done' && h('span', { cls: `tag ${c.stage.late ? 'no' : ''}` }, ic(c.stage.late ? 'alert' : 'clock'), `до ${day(c.stage.due)}`)),
+        h('div', { cls: 'bfoot small mute' }, c.who && [avatar(c.who, 's'), h('span', null, name(c.who))], h('span', { cls: slow ? 'slow' : '' }, n < 1 ? 'сегодня' : plural(n, 'день', 'дня', 'дней'))))
+      return el
+    }
+    const cols = COLS.map(([k, l, hint]) => {
+      const list = b.cards.filter((c) => c.column === k)
+      const el = h('section', { cls: `bcol b-${k}`, 'aria-label': l, ondragover: (e) => { if (held?.to.includes(k)) { e.preventDefault(); el.classList.add('over') } }, ondragleave: (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove('over') }, ondrop: (e) => { e.preventDefault(); const c = held; if (c?.to.includes(k)) { document.querySelector('.bcard.drag')?.classList.remove('drag'); move(c, k) } } },
+        h('header', null, h('h2', null, l), h('b', null, String(list.length))),
+        list.length ? list.map(cardView) : h('p', { cls: 'mute small bempty' }, k === 'ready' && b.waiting ? 'Появятся после согласования ТЗ' : hint),
+        k === 'done' && b.hidden > 0 && h('p', { cls: 'mute small' }, `Раньше ${b.done_days} дней назад: ${b.hidden}`))
+      return { k, el }
+    })
+    shell('progress', workHead(true),
+      (b.waiting > 0 || b.unsorted > 0) && h('div', { cls: 'bnote' }, b.waiting > 0 && h('a', { href: '#/review' }, ic('review'), `Ждут согласования ТЗ: ${b.waiting}`), b.unsorted > 0 && h('a', { href: '#/issues' }, ic('bug'), `Неразобранных замечаний: ${b.unsorted}`)),
+      h('div', { cls: 'board' }, cols.map((c) => c.el)))
+  }
+}
 /** Ход работ: все экраны, закрашенные по этапу. */
 async function progressPage() {
   const p = await api('GET', '/plan')
@@ -1328,7 +1375,7 @@ async function progressPage() {
     const bugs = all.reduce((a, s) => a + s.bugs, 0)
     const w = p.progress.week
     const week = [[w.agreed, 'согласовано'], [w.doing, 'взято в работу'], [w.review, 'отдано на проверку'], [w.done, 'готово']].filter((x) => x[0]).map(([c, t]) => `${t} ${c}`)
-    shell('progress', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Ход работ')),
+    shell('progress', workHead(false),
       h('section', { cls: 'panel total' }, h('div', { cls: 'row' }, h('b', { cls: 'big' }, `${avg(all)}%`), h('div', { cls: 'grow' }, h('b', null, `Готово ${n(all, 'done')} из ${plural(all.length, 'экрана', 'экранов', 'экранов')}`), h('p', { cls: 'small mute' }, week.length ? `За 7 дней: ${week.join(', ')}` : 'За 7 дней этапы не менялись'), talks > 0 && h('p', { cls: 'small mute' }, `Обсуждения: решено ${all.reduce((a, s) => a + s.talks_done, 0)} из ${talks}`), bugs > 0 && h('p', { cls: 'small' }, h('a', { href: '#/issues' }, `Ошибки: исправлено ${all.reduce((a, s) => a + s.bugs_done, 0)} из ${bugs}`)))),
         strip(all), h('ul', { cls: 'legend' }, STEPS.map(([k, name, pc]) => h('li', null, h('i', { cls: `st-${k}`, 'aria-hidden': 'true' }), h('span', null, name), h('b', null, String(n(all, k))), h('small', null, `${pc}%`))))),
       h('div', { cls: 'seg', role: 'group', 'aria-label': 'Группировка' }, pick('plan', 'По приоритетам'), pick('group', 'По разделам')),
@@ -1548,8 +1595,8 @@ async function settingsPage() {
         ...(p.devices.length ? [h('h3', null, 'Подключённые устройства'), h('ul', { cls: 'devs' }, p.devices.map((d) => h('li', null, h('span', { cls: 'grow' }, d.label, h('small', { cls: 'mute' }, ` с ${when(d.at)}`)), h('button', { cls: 'link small', onclick: act(async () => { await api('DELETE', '/push', { id: d.id }); await again() }) }, 'Отключить'))))] : []))
       list.replaceChildren(h('h2', null, ic('settings'), 'О чём уведомлять'), h('p', { cls: 'mute small' }, 'Настройка общая для всех ваших устройств и сохраняется сразу.'),
         ...[...new Set(p.types.map((t) => t.group))].map((g) => h('fieldset', null, h('legend', null, g), p.types.filter((t) => t.group === g).map((t) => {
-          const box = h('input', { type: 'checkbox', checked: t.on, onchange: async () => { box.disabled = true; try { p = await api('PUT', '/push', { types: { [t.id]: box.checked } }) } catch (e) { box.checked = !box.checked; toast(e.message) } finally { box.disabled = false } } })
-          return h('label', { cls: 'setline' }, box, h('span', null, h('b', null, t.label), h('small', { cls: 'mute' }, t.hint)))
+          const box = h('input', { type: 'checkbox', role: 'switch', cls: 'switch', checked: t.on, onchange: async () => { box.disabled = true; try { p = await api('PUT', '/push', { types: { [t.id]: box.checked } }) } catch (e) { box.checked = !box.checked; toast(e.message) } finally { box.disabled = false } } })
+          return h('label', { cls: 'setline' }, h('span', { cls: 'grow' }, h('b', null, t.label), h('small', { cls: 'mute' }, t.hint)), box)
         }))))
     }
     draw()
@@ -1592,6 +1639,7 @@ async function route(keep = false) {
     else if (path === '/review' && S.me.canVote) render = reviewPage
     else if (/^\/plan(\/\d+)?$/.test(path)) render = await planPage()
     else if (path === '/issues') render = issuesPage
+    else if (path === '/progress/board') render = await boardPage()
     else if (path === '/progress') render = await progressPage()
     else if (path === '/tables') render = await tablesPage()
     else if (/^\/tables\/[a-z0-9-]+$/.test(path)) render = await tablePage(path.slice(8))
@@ -1640,7 +1688,7 @@ function connect() {
       if (view?.editing && view.key.startsWith(`/s/${encodeURIComponent(e.screen_id)}/`) && ['proposed', 'accepted', 'rejected'].includes(e.kind)) toast(`${name(e.actor)}: ТЗ этого экрана изменилось. Скопируйте свой текст и откройте экран заново`)
     }
     clearTimeout(liveTimer)
-    liveTimer = setTimeout(() => { if (!document.querySelector('dialog[open],:popover-open') && !S.busyFiles && ![...document.querySelectorAll('video')].some((v) => !v.paused)) refresh().catch(() => {}); else liveTimer = setTimeout(() => refresh().catch(() => {}), 5000) }, 300)
+    liveTimer = setTimeout(() => { if (!document.querySelector('dialog[open],:popover-open,.bcard.drag') && !S.busyFiles && ![...document.querySelectorAll('video')].some((v) => !v.paused)) refresh().catch(() => {}); else liveTimer = setTimeout(() => refresh().catch(() => {}), 5000) }, 300)
   }
 }
 let oldHash = location.hash

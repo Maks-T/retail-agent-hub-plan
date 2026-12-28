@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Plan } from '../src/plan.ts'
 import { Core } from '../src/core.ts'
+import { board } from '../src/board.ts'
 import { clean, summary } from '../src/clean.ts'
 import { openDb } from '../src/db.ts'
 import { toMarkdown } from '../src/export.ts'
@@ -682,4 +683,32 @@ test('лента частями, с фильтрами и поиском', () =>
   assert.ok(core.news({ who: 'vitaly' }).items.every((x) => x.actor === 'vitaly'))
   assert.deepEqual(core.news({ q: 'ничего такого' }), { items: [], more: false, last: ids[0] })
   assert.throws(() => core.news({ kind: 'constructor' }), err(400, /kind/))
+})
+
+test('доска: согласованные экраны и ошибки, двигать может не каждый', () => {
+  const { core, u, e } = make()
+  core.createScreen(u('andrey'), { id: '42', title: 'Ждёт', group: 'Заказы', spec: { goal: 'Ц' } })
+  assert.deepEqual([board(core, u('maxim')).cards.length, board(core, u('maxim')).waiting], [0, 2])
+  acceptAll(core, e)
+  const card = (who: string, id: string) => board(core, u(who)).cards.find((c) => c.id === id)!
+  assert.deepEqual([card('maxim', '41').column, card('maxim', '41').to, card('vitaly', '41').to, card('maxim', '41').who], ['ready', ['doing', 'review', 'done'], [], null])
+  core.setDev(u('agent-maxim'), '41', 'doing')
+  core.setDev(u('maxim'), '41', 'review')
+  assert.deepEqual([card('maxim', '41').column, card('maxim', '41').who], ['review', 'agent-maxim'])
+  const { issue_id: n } = core.issues.add(u('vitaly'), { text: 'Сломано', screen_id: '41', urgent: true })
+  assert.equal(board(core, u('maxim')).unsorted, 1)
+  core.issues.update(u('maxim'), n, { type: 'bug' })
+  const id = String(n)
+  assert.deepEqual([card('maxim', id).column, card('maxim', id).to, card('vitaly', id).to], ['ready', ['doing'], []])
+  core.issues.update(u('maxim'), n, { state: 'doing' })
+  assert.deepEqual([card('maxim', id).to, card('maxim', id).who], [['review', 'ready'], 'maxim'])
+  core.issues.update(u('maxim'), n, { state: 'check' })
+  assert.deepEqual([card('maxim', id).to, card('vitaly', id).to], [['doing'], ['done', 'doing']])
+  core.issues.update(u('vitaly'), n, { state: 'done' })
+  core.setDev(u('maxim'), '41', 'done')
+  assert.equal(board(core, u('maxim')).cards.every((c) => c.column === 'done'), true)
+  const real = core.now
+  core.now = () => new Date(Date.now() + 15 * 86_400_000).toISOString()
+  assert.deepEqual([board(core, u('maxim')).cards.length, board(core, u('maxim')).hidden], [0, 2])
+  core.now = real
 })
