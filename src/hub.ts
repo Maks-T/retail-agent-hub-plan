@@ -76,6 +76,8 @@ export class Hub {
     for (const t of this.core.tables.dump()) this.put(`tables/${t.id}.json`, JSON.stringify(t) + '\n')
     const links = this.core.links.dump()
     if (links.length || existsSync(join(this.dir, 'links.jsonl'))) this.put('links.jsonl', this.lines(links))
+    const map = this.core.groups.dump()
+    if (map.groups.length || existsSync(join(this.dir, 'groups.json'))) this.put('groups.json', JSON.stringify(map, null, 1) + '\n')
     const protos = this.db.prepare('SELECT * FROM prototypes ORDER BY n').all() as Row[]
     if (protos.length) this.put('prototypes.jsonl', this.lines(protos))
     this.put('files/index.jsonl', this.lines(this.db.prepare('SELECT * FROM files ORDER BY at, sha').all() as Row[]))
@@ -218,6 +220,12 @@ export function restore(db: Db, dir: string) {
     if (existsSync(plan)) core.plan.load(JSON.parse(readFileSync(plan, 'utf8')))
     const links = join(dir, 'links.jsonl')
     if (existsSync(links)) for (const l of jsonl(readFileSync(links, 'utf8'))) ins('links', l), count.links++
+    const map = join(dir, 'groups.json')
+    if (existsSync(map)) {
+      const m = JSON.parse(readFileSync(map, 'utf8')) as { groups: Row[]; places: Row[] }
+      for (const g of [...m.groups].sort((a, b) => Number(a.parent_id !== null) - Number(b.parent_id !== null))) ins('flow_groups', g)
+      for (const x of m.places) ins('flow_places', x)
+    }
     const protos = join(dir, 'prototypes.jsonl')
     if (existsSync(protos)) for (const p of jsonl(readFileSync(protos, 'utf8'))) ins('prototypes', p)
     const index = join(dir, 'files/index.jsonl')

@@ -55,6 +55,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   }
   // содержимое черновика не рассылаем: форма владельца запросит его сама
   core.drafts.onChange = (d) => { say({ type: 'draft', ...d }); push.draft(d) }
+  core.groups.onPlace = (by) => { hub.touch(null, core.now()); say({ type: 'places', by }) }
   hub.onState = () => say({ type: 'storage', storage: hub.state })
   const beat = setInterval(() => { for (const r of live) r.write(': ok\n\n') }, 25_000)
   beat.unref()
@@ -271,6 +272,10 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (m && req.method === 'POST') return json(res, 200, core.decideShots(me, Number(m[1]), await body(req)))
     if (key === 'GET /flow') return json(res, 200, core.links.list())
     if (key === 'POST /flow') { const b = await body(req); return json(res, 200, core.links.update(me, b.ops, b.dry_run === true)) }
+    if (key === 'GET /map') return json(res, 200, core.groups.view())
+    if (key === 'GET /map/text') return json(res, 200, { text: core.groups.text({ group: q.get('group') || undefined, around: q.get('around') || undefined, depth: q.get('depth') ? int(q.get('depth'), 'depth') : undefined, from: q.get('from') || undefined, to: q.get('to') || undefined, all: q.get('all') === '1' }) })
+    if (key === 'POST /map') { const b = await body(req); return json(res, 200, core.groups.update(me, b.ops, b.dry_run === true)) }
+    if (key === 'POST /map/places') { const b = await body(req); return json(res, 200, core.groups.place(me, b.group_id ?? null, b.at)) }
     if (key === 'GET /board') return json(res, 200, board(core, me))
     if (key === 'GET /push') return json(res, 200, push.view(me))
     if (key === 'PUT /push') return json(res, 200, push.set(me, (await body(req)).types))

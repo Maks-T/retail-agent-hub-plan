@@ -70,6 +70,7 @@ const TEXT: Record<string, (d: any) => string> = {
   react: (d) => (d.reaction ? `${{ yes: 'согласен', no: 'не согласен', seen: 'принято к сведению' }[d.reaction as string]}: «${d.text}»` : 'реакция убрана'),
   shots: (d) => `предложен новый снимок: ${d.text}`, shots_set: (d) => (d.take ? `снимок заменён: ${d.text}` : `снимок не подошёл: ${d.reason}`),
   links: (d) => `связи экранов: ${d.total > 1 ? `${d.total}, ` : ''}${d.changes[0]}`,
+  groups: (d) => `схема: ${d.changes[0]}${d.total > 1 ? `, всего правок ${d.total}` : ''}`,
   poll: (d) => `опрос: ${d.question}`, poll_vote: (d) => `ответ на опрос «${d.question}»`, poll_closed: (d) => `опрос закрыт: ${d.question}`, poll_edit: (d) => `опрос исправлен: ${d.question}`, poll_deleted: () => 'опрос удалён',
   issue: (d) => `${d.urgent ? 'срочное замечание' : 'замечание'}: ${d.text}`, issue_set: (d) => `замечание «${d.text}»: ${[...d.changes, d.comment].filter(Boolean).join(', ')}`, issue_moved: () => 'замечание перенесено',
   dev: (d) => `разработка: ${DEV_LABELS[d.to as keyof typeof DEV_LABELS]?.toLowerCase()}`,
@@ -169,7 +170,7 @@ export class Push {
     if (k === 'proposed') out.push('spec', 'approve')
     else if (k === 'vote' || k === 'vote_back') out.push('vote')
     else if (k === 'accepted' || k === 'rejected') out.push('result')
-    else if (/^(screen|screen_deleted|meta|links)$/.test(k)) out.push('screens')
+    else if (/^(screen|screen_deleted|meta|links|groups)$/.test(k)) out.push('screens')
     else if (k.startsWith('issue')) out.push('issue')
     else if (k === 'poll') out.push('poll', 'talk')
     else if (/^(note|react|poll|talk|shots)/.test(k)) out.push('talk')
@@ -180,9 +181,9 @@ export class Push {
   private message(e: Event): Message {
     const d = e.data as Row
     const s = e.screen_id && (this.db.prepare('SELECT id, title FROM screens WHERE id = ?').get(e.screen_id) as Row | undefined)
-    const title = s ? (/^\d/.test(s.id) ? `№${s.id}. ${s.title}` : s.title) : e.kind === 'plan' ? 'План' : e.kind === 'table' ? 'Таблицы' : e.kind === 'prototype' ? 'Прототип' : 'Vistegra'
+    const title = s ? (/^\d/.test(s.id) ? `№${s.id}. ${s.title}` : s.title) : e.kind === 'groups' ? 'Схема' : e.kind === 'plan' ? 'План' : e.kind === 'table' ? 'Таблицы' : e.kind === 'prototype' ? 'Прототип' : 'Vistegra'
     const at = e.kind.endsWith('_deleted') ? '' : d.note_id ? `/note-${d.note_id}` : d.poll_id ? `/poll-${d.poll_id}` : ''
-    const url = s ? `/#/s/${encodeURIComponent(s.id)}${at}` : e.kind === 'plan' ? '/#/plan' : e.kind === 'table' ? `/#/tables/${d.table_id}` : e.kind === 'prototype' ? '/#/proto' : '/#/news'
+    const url = s ? `/#/s/${encodeURIComponent(s.id)}${at}` : e.kind === 'groups' ? '/#/flow' : e.kind === 'plan' ? '/#/plan' : e.kind === 'table' ? `/#/tables/${d.table_id}` : e.kind === 'prototype' ? '/#/proto' : '/#/news'
     const text = (TEXT[e.kind] ?? (() => 'новое событие'))(d)
     return { title: cut(title, 80), body: e.kind === 'accepted' ? cut(text) : cut(`${this.core.users.get(e.actor)?.name ?? e.actor}: ${text}`), url, tag: `e${e.id}` }
   }

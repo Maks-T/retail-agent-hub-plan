@@ -53,6 +53,10 @@ export function openDb(path: string): Db {
     );
     CREATE UNIQUE INDEX IF NOT EXISTS one_link ON links(from_id, action, coalesce(to_id, ''));
     CREATE INDEX IF NOT EXISTS links_to ON links(to_id);
+    CREATE TABLE IF NOT EXISTS flow_groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, parent_id INTEGER REFERENCES flow_groups(id), sort INTEGER NOT NULL, x INTEGER, y INTEGER, author TEXT NOT NULL, at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS flow_places (screen_id TEXT PRIMARY KEY REFERENCES screens(id), group_id INTEGER NOT NULL REFERENCES flow_groups(id), x INTEGER, y INTEGER);
     CREATE TABLE IF NOT EXISTS tables (id TEXT PRIMARY KEY, title TEXT NOT NULL, sort INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS table_versions (
       table_id TEXT NOT NULL REFERENCES tables(id), n INTEGER NOT NULL, data TEXT NOT NULL, why TEXT NOT NULL, summary TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (table_id, n)

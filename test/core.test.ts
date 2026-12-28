@@ -822,3 +822,58 @@ test('связи экранов: обе стороны из одной запи�
   core.links.update(u('vitaly'), [{ op: 'delete', link_id: core.links.list()[0].link_id }])
   assert.equal(core.links.list().length, 1)
 })
+
+test('схема: группы, перенос, вложенность, места и текст для агентов', () => {
+  const { core, u, e } = make()
+  for (const [id, title] of [['3', 'Чек'], ['5', 'Продажа'], ['45', 'У курьеров']]) core.createScreen(u('andrey'), { id, title, group: 'Продажи' })
+  core.vote(u('vitaly'), e, 'yes')
+  core.links.update(u('maxim'), [{ op: 'add', from: '5', action: 'Чек', to: '3' }, { op: 'add', from: '3', action: 'Курьеру', to: '45' }, { op: 'add', from: '45', action: 'Касса' }])
+  const m = u('maxim'), g = core.groups
+  const by = () => Object.fromEntries(g.view().groups.map((x) => [x.title, x.screens]))
+  // черновик раскладывает только существующие экраны и только один раз
+  assert.equal(g.view().draft!.screens, 4)
+  g.update(m, [{ op: 'draft' }])
+  assert.deepEqual([by()['Продажа'], by()['Заказы'], by()['Курьер'], g.view().draft], [['3', '5'], ['41', '45'], undefined, null])
+  assert.throws(() => g.update(m, [{ op: 'draft' }]), err(409, /уже созданы/))
+  const [sale, orders] = ['Продажа', 'Заказы'].map((t) => g.view().groups.find((x) => x.title === t)!.id)
+  const dry = g.update(u('agent-andrey'), [{ op: 'add', title: 'Чеки', parent_id: sale, screens: ['№3'] }], true)
+  assert.deepEqual([dry.saved, dry.changes.length, g.view().groups.length], [false, 1, 2])
+  const sub = g.update(u('agent-andrey'), [{ op: 'add', title: 'Чеки', parent_id: sale, screens: ['№3'] }]).group_ids![0]!
+  assert.deepEqual([by()['Продажа'], by()['Чеки']], [['5'], ['3']])
+  // ошибки не оставляют половину правок
+  assert.throws(() => g.update(m, [{ op: 'move', screens: ['5'], group_id: null }, { op: 'add', title: ' чеки ' }]), err(409, /Правка 2: Группа/))
+  assert.deepEqual(by()['Продажа'], ['5'])
+  assert.throws(() => g.update(m, [{ op: 'add', title: 'Глубже', parent_id: sub }]), err(400, /глубже/))
+  assert.throws(() => g.update(m, [{ op: 'set', group_id: sale, parent_id: orders }]), err(400, /есть свои группы/))
+  assert.throws(() => g.update(m, [{ op: 'set', group_id: sale, parent_id: sale }]), err(400, /саму в себя/))
+  assert.throws(() => g.update(m, [{ op: 'move', screens: ['999'], group_id: sale }]), err(404, /999/))
+  assert.throws(() => g.update({ ...m, id: 'g', canVote: false }, [{ op: 'add', title: 'x' }]), err(403, /Схему/))
+  assert.throws(() => g.place({ ...m, id: 'g', canVote: false }, null, {}), err(403, /Схему/))
+  // места карточек в ленту не пишем, а перенос экрана место сбрасывает
+  const n = core.events(0).length
+  g.place(m, orders, { 41: [10.4, 20], 45: [5, 5], 5: [1, 1], [`g${sale}`]: [7, 7] })
+  assert.deepEqual([g.view().places, core.events(0).length], [{ 41: [10, 20], 45: [5, 5] }, n])
+  assert.throws(() => g.place(m, null, undefined), err(400, /места/))
+  assert.throws(() => g.place(m, null, { [`g${sale}`]: ['1', 2] }), err(400, /числа/))
+  assert.equal(g.update(m, [{ op: 'move', screens: ['45'], group_id: orders }]).saved, false)
+  g.update(m, [{ op: 'move', screens: ['45'], group_id: null }])
+  assert.deepEqual(g.view().places, { 41: [10, 20] })
+  g.place(m, orders, null)
+  assert.deepEqual(g.view().places, {})
+  // текст для агентов
+  assert.match(g.text({}), /Продажа \(group_id \d+\): экранов 2, согласовано 0, внутри группы: Чеки/)
+  assert.match(g.text({}), /Без группы: №45/)
+  assert.match(g.text({ from: '5', to: '№45' }), /шагов: 2\n№5 Продажа → «Чек»\n№3 Чек → «Курьеру»\n№45/)
+  assert.match(g.text({ from: '45', to: '5' }), /нет/)
+  assert.match(g.text({ around: '3' }), /Шагов до экрана: 1\n№45 У курьеров \[нет ТЗ\] → \? «Касса»\n№5/)
+  assert.match(g.text({ group: 'чеки' }), /Сюда ведут из других групп:\n№5/)
+  assert.throws(() => g.text({ group: 'нет' }), err(404, /Есть: Продажа/))
+  assert.match(g.text({ all: true }), /### Чеки[^]*## Без группы\n№45/)
+  // удалили группы: экраны не пропадают
+  g.update(m, [{ op: 'delete', group_id: sub }])
+  assert.deepEqual(by()['Продажа'], ['3', '5'])
+  clean(core, m, '3', true)
+  g.update(m, [{ op: 'delete', group_id: sale }])
+  assert.deepEqual(by(), { 'Заказы': ['41'] })
+  assert.deepEqual([core.getScreen('41').latest_n, core.getScreen('41').proposal!.votes.length], [1, 1])
+})

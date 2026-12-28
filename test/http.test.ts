@@ -242,6 +242,10 @@ test('GitHub: удалённое исчезает из файлов, обращ�
 test('GitHub: данные дошли, база восстановилась точь-в-точь', async () => {
   const other = app.core.listScreens().find((s) => /^\d/.test(s.id) && s.id !== '4а')!.id
   assert.equal((await call('vitaly', 'POST', '/api/flow', { ops: [{ op: 'add', from: '4а', action: 'Дальше', to: other, note: 'через окно' }, { op: 'add', from: '4а', action: 'На кассу' }] })).status, 200)
+  assert.equal((await call('vitaly', 'POST', '/api/map', { ops: [{ op: 'add', title: 'Группа', screens: ['4а'] }] })).status, 200)
+  assert.equal((await call('vitaly', 'POST', '/api/map/places', { group_id: null })).status, 400)
+  assert.equal((await call('vitaly', 'POST', '/api/map/places', { group_id: 1, at: { '4а': [5, 6] } })).status, 200)
+  assert.match((await call('agent-vitaly', 'GET', '/api/map/text?around=4а')).body.text, /Группа: Группа/)
   app.hub.write()
   await app.hub.sync()
   assert.equal(app.hub.state.ok, true, app.hub.state.error ?? '')
@@ -254,6 +258,8 @@ test('GitHub: данные дошли, база восстановилась т�
   assert.deepEqual(collect(app2.core, { all: true }), collect(app.core, { all: true }))
   assert.deepEqual(app2.core.getScreen('4а'), app.core.getScreen('4а'))
   assert.deepEqual(app2.core.events(0), app.core.events(0))
+  assert.deepEqual(app2.core.groups.dump(), app.core.groups.dump())
+  assert.equal(app2.core.groups.dump().places.length, 1)
   assert.deepEqual([app2.core.links.dump(), app2.core.links.dump().length], [app.core.links.dump(), 2])
   assert.deepEqual(app2.core.prototypes(), app.core.prototypes())
   assert.deepEqual(app2.core.plan.view(), app.core.plan.view())

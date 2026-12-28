@@ -5,6 +5,7 @@ import { LISTS, cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
 import { Drafts } from './drafts.ts'
 import { Issues } from './issues.ts'
 import { Links } from './links.ts'
+import { Groups } from './groups.ts'
 import { AppError, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Spot, type Decision, type ShotsOffer } from './types.ts'
 
 type Row = Record<string, any>
@@ -23,7 +24,7 @@ const text = (v: unknown, name: string, max: number, required = true) => {
 
 /** Все правила платформы. Страницы, API и MCP меняют данные только через этот класс. */
 /** Виды событий в фильтре ленты. */
-const NEWS: Record<string, RegExp> = { spec: /^(screen|screen_deleted|proposed|accepted|rejected|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk|shots)/, other: /^(plan|table|prototype|dev|links)$/ }
+const NEWS: Record<string, RegExp> = { spec: /^(screen|screen_deleted|proposed|accepted|rejected|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk|shots)/, other: /^(plan|table|prototype|dev|links|groups)$/ }
 
 export class Core {
   db: Db
@@ -33,6 +34,7 @@ export class Core {
   issues: Issues
   drafts: Drafts
   links: Links
+  groups: Groups
   onEvent: (e: Event) => void = () => {}
   now: () => string = () => new Date().toISOString()
 
@@ -43,6 +45,7 @@ export class Core {
     this.issues = new Issues(this)
     this.drafts = new Drafts(this)
     this.links = new Links(this)
+    this.groups = new Groups(this)
     this.users = new Map(users.map((u) => [u.id, u]))
     if (!this.voters().length) throw new Error('В списке участников нет никого с правом голоса')
     if (users.some((u) => u.canVote && !u.human)) throw new Error('Голосовать могут только люди: проверьте config/users.json')

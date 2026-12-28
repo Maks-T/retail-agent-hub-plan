@@ -411,13 +411,13 @@ function shell(tab, ...content) {
   const sel = focus && [document.activeElement.selectionStart, document.activeElement.selectionEnd]
   const next = [
     h('header', { cls: 'side' }, h('a', { cls: 'brand', href: '#/', 'aria-label': 'Vistegra Discussion Platform, на карту экранов' }, h('img', { cls: 'mark', src: '/mark.png', alt: '' }), h('span', { cls: 'bname' }, h('img', { cls: 'word', src: '/wordmark.png', alt: '' }), h('small', null, 'Discussion Platform'))),
-      h('nav', { 'aria-label': 'Разделы' }, h('small', null, 'Работа'), t('map', '#/', 'Карта'), t('issues', '#/issues', 'Замечания', S.issues.filter((x) => x.waits_me).length, true), t('talk', '#/talk', 'Обсуждения', S.mentions.length, true), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('news', '#/news', 'Новое', S.unread), h('small', null, 'Материалы'), t('proto', '#/proto', 'Прототип'), t('plan', '#/plan', 'План'), t('progress', '#/progress', 'Ход работ'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit')),
+      h('nav', { 'aria-label': 'Разделы' }, h('small', null, 'Работа'), t('map', '#/', 'Карта'), t('flow', '#/flow', 'Схема'), t('issues', '#/issues', 'Замечания', S.issues.filter((x) => x.waits_me).length, true), t('talk', '#/talk', 'Обсуждения', S.mentions.length, true), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('news', '#/news', 'Новое', S.unread), h('small', null, 'Материалы'), t('proto', '#/proto', 'Прототип'), t('plan', '#/plan', 'План'), t('progress', '#/progress', 'Ход работ'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit')),
       h('div', { cls: 'user' }, menu(h('button', { type: 'button', cls: 'userbtn', 'aria-label': `Меню, ${S.me.name}` }, avatar(S.me.id), h('span', { cls: 'who' }, h('b', null, S.me.name), h('small', null, S.me.role)), ic('updown')), [
-        ['plan', 'План', '#/plan', 'only-s'], ['proto', 'Прототип', '#/proto', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], S.me.canVote && ['plus', 'Добавить экран', '#/new', 'only-s'],
+        ['flow', 'Схема', '#/flow', 'only-s'], ['plan', 'План', '#/plan', 'only-s'], ['proto', 'Прототип', '#/proto', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], S.me.canVote && ['plus', 'Добавить экран', '#/new', 'only-s'],
         ['zip', 'Скачать ТЗ и снимки, ZIP', '/api/export?format=zip'], ['file', 'Скачать ТЗ текстом', '/api/export?format=md'], '-',
         ['settings', 'Профиль и уведомления', '#/settings'], ['book', 'Как пользоваться', '#/guide'], ['logout', 'Выйти', act(async () => { await pushOff().catch(() => {}); await api('POST', '/logout'); location.reload() })], verLine()]), verLine()), grip()),
     S.storage?.error ? h('div', { cls: 'warn', role: 'status' }, ic('alert'), S.storage.error) : '',
-    h('main', { cls: tab === 'map' && !location.hash.startsWith('#/s/') ? 'wide' : null }, content)]
+    h('main', { cls: tab === 'flow' || tab === 'map' && !location.hash.startsWith('#/s/') ? 'wide' : null }, content)]
   // страницу UI kit при живом обновлении не трогаем: иначе она перезагрузится под рукой
   const was = $app.querySelector('main > .kitlive'), now = next[2].querySelector(':scope > .kitlive')
   if (was && now && was.dataset.key === now.dataset.key) {
@@ -703,7 +703,7 @@ function linksBox(s) {
   const side = (title, list, back) => h('div', { cls: back ? 'lin' : 'lout' }, h('h3', null, title), list.length ? h('ul', null, list.map(row(back))) : h('p', { cls: 'mute' }, back ? 'Переходы сюда не указаны' : 'Переходы отсюда не указаны'))
   const some = from.length + to.length > 0
   return h('section', { cls: 'panel links', id: 'at-links' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, ic('branch'), 'Связанные экраны'),
-    some && can && iconBtn('plus', 'Добавить связь', () => linkDialog(s))),
+    h('a', { cls: 'icon', href: `#/flow/s-${encodeURIComponent(s.id)}`, 'aria-label': 'Показать на схеме', 'data-tip': 'Показать на схеме' }, ic('flow')), some && can && iconBtn('plus', 'Добавить связь', () => linkDialog(s))),
     some ? h('div', { cls: 'lk' }, side('Откуда', from, true), h('div', { cls: 'lmid' }, h('span', { cls: 'lcard cur', 'aria-current': 'page' }, thumb(shot(s.id)), h('b', null, full(s)))), side('Куда', to, false))
       : [h('p', { cls: 'mute small' }, 'Пока не указано, откуда попадают на этот экран и куда он ведёт.'), can && h('button', { type: 'button', cls: 'btn sm', onclick: () => linkDialog(s) }, ic('plus'), 'Добавить связь')])
 }
@@ -1478,6 +1478,7 @@ const EV = {
   vote_back: (d) => `голос отозван, редакция ${d.n}`,
   shots: (d) => `предложен новый снимок: ${d.text}`,
   shots_set: (d) => (d.take ? `снимок заменён, редакция ${d.edition}: ${d.text}` : `снимок не подошёл: ${d.reason}`),
+  groups: (d) => (d.total > 1 ? `схема: ${plural(d.total, 'правка', 'правки', 'правок')}` : `схема: ${d.changes[0]}`),
   links: (d) => (d.total > 1 ? `связи экранов: ${plural(d.total, 'правка', 'правки', 'правок')}${d.screens > 1 ? `, ${plural(d.screens, 'экран', 'экрана', 'экранов')}` : ''}` : `связь ${d.changes[0]}`),
   poll: (d) => `новый опрос: ${d.question}`,
   poll_vote: (d) => `ответ на опрос «${d.question}»: ${d.answer.join(', ')}`,
@@ -1490,7 +1491,7 @@ const EV = {
   talk_deleted: () => 'обсуждения экрана очищены',
   meta: () => 'изменены название, группа или приоритет',
 }
-const EVI = { links: 'branch', shots: 'image', shots_set: 'image', screen_deleted: 'trash', talk_deleted: 'trash', react: 'thumbup', vote_back: 'undo', issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
+const EVI = { groups: 'flow', links: 'branch', shots: 'image', shots_set: 'image', screen_deleted: 'trash', talk_deleted: 'trash', react: 'thumbup', vote_back: 'undo', issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
 /** Значок события и его цвет: зелёный согласие и готово, красный несогласие и ошибки, жёлтый ждёт действия, серый отмена и удаление. */
 function evMark(e) {
   const d = e.data
@@ -1571,7 +1572,7 @@ function topicDialog() {
 
 /** Подробности события: о каком пункте, что изменилось, и куда перейти. */
 function newsMore(e) {
-  if (e.kind === 'links') return [e.data.total > 1 && h('ul', { cls: 'evl small' }, e.data.changes.slice(0, 5).map((t) => h('li', null, t))), e.data.total > 5 && h('p', { cls: 'mute small' }, `и ещё ${e.data.total - 5}`), e.screen_id && h('a', { cls: 'small', href: `${url(e.screen_id)}/links` }, 'Открыть связи')]
+  if (e.kind === 'links' || e.kind === 'groups') return [e.data.total > 1 && h('ul', { cls: 'evl small' }, e.data.changes.slice(0, 5).map((t) => h('li', null, t))), e.data.total > 5 && h('p', { cls: 'mute small' }, `и ещё ${e.data.total - 5}`), e.screen_id && h('a', { cls: 'small', href: `${url(e.screen_id)}/links` }, 'Открыть связи')]
   const a = e.about
   if (!a) return null
   const f = fieldsOf(e.screen_id)
@@ -1989,6 +1990,8 @@ function jump(at) {
   el.classList.add('hit')
   setTimeout(() => el.classList.remove('hit'), 3000)
 }
+/** Чем пользуется страница «Схема»: она лежит отдельно и грузится, только когда её открыли. */
+const FLOW = { copyText, S, h, ic, api, act, act2, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, linkDialog, redraw: () => view.render() }
 let run = 0
 async function route(keep = false) {
   if (!S.me) return
@@ -2010,6 +2013,7 @@ async function route(keep = false) {
     else if (/^\/tables\/[a-z0-9-]+$/.test(path)) render = await tablePage(path.slice(8))
     else if (path === '/guide') render = await guidePage()
     else if (path === '/settings') render = await settingsPage()
+    else if (/^\/flow(\/(all|g-(\d+|none)|s-[^/]+|p-[^/]+))?$/.test(path)) render = await (await import('/flow.js')).flowPage(FLOW, path)
     else if (path === '/proto') render = await protoPage()
     else if (path === '/talk') render = await talkPage()
     else if (path === '/news') render = await newsPage()
@@ -2052,6 +2056,7 @@ function connect(again) {
       if (d.status === 'filled') { toast(`Агент заполнил черновик экрана №${d.screen_id}`); if (!view?.editing) refresh().catch(() => {}) }
       return
     }
+    if (d.type === 'places') { if (d.by === S.me.id || !view?.key.startsWith('/flow') || document.querySelector('dialog[open],:popover-open,.cv.busy')) return; route(true); return }
     if (d.type === 'storage') { S.storage = d.storage; if (!view?.editing) view?.render(); return }
     const e = d.event
     if (e.actor !== S.me.id) {
@@ -2059,7 +2064,7 @@ function connect(again) {
       if (view?.editing && view.key.startsWith(`/s/${encodeURIComponent(e.screen_id)}/`) && ['proposed', 'accepted', 'rejected'].includes(e.kind)) toast(`${name(e.actor)}: ТЗ этого экрана изменилось. Скопируйте свой текст и откройте экран заново`)
     }
     clearTimeout(liveTimer)
-    liveTimer = setTimeout(() => { if (!document.querySelector('dialog[open],:popover-open,.bcard.drag,.marking') && !S.busyFiles && ![...document.querySelectorAll('video')].some((v) => !v.paused)) refresh().catch(() => {}); else liveTimer = setTimeout(() => refresh().catch(() => {}), 5000) }, 300)
+    liveTimer = setTimeout(() => { if (!document.querySelector('dialog[open],:popover-open,.bcard.drag,.marking,.cv.busy') && !S.busyFiles && ![...document.querySelectorAll('video')].some((v) => !v.paused)) refresh().catch(() => {}); else liveTimer = setTimeout(() => refresh().catch(() => {}), 5000) }, 300)
   }
 }
 let oldHash = location.hash
