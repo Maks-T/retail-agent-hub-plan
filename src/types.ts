@@ -37,7 +37,11 @@ export type Edition = {
 
 export type Vote = { edition_id: number; user_id: string; vote: 'yes' | 'no'; reason: string | null; at: string }
 export type FileRef = { sha: string; name: string; mime: string; size: number }
-export type Note = { id: number; screen_id: string; text: string; author: string; at: string; edited_at: string | null; files: FileRef[]; parent_id: number | null; resolved_at: string | null; resolved_by: string | null; issue: string | null; state: string | null; urgent: number | null; doer: string | null; ed_n: number | null; reactions: Record<string, string> }
+export type Note = { id: number; screen_id: string; text: string; author: string; at: string; edited_at: string | null; files: FileRef[]; parent_id: number | null; resolved_at: string | null; resolved_by: string | null; issue: string | null; state: string | null; urgent: number | null; doer: string | null; ed_n: number | null; reactions: Record<string, string>; ref: SpecRef | null; decision: Decision | null }
+/** Пункт ТЗ, о котором идёт ветка: текст запоминаем таким, каким его видели. */
+export type SpecRef = { field: keyof Spec; text: string }
+/** Чем кончилась ветка. state считается по судьбе редакции n. */
+export type Decision = { text: string; field: keyof Spec; n: number; by: string; at: string; state?: 'waiting' | 'accepted' | 'rejected' }
 export type Poll = {
   id: number; screen_id: string; question: string; options: string[]; multi: boolean; author: string; at: string; closed_at: string | null; closed_by: string | null
   votes: { user_id: string; choices: number[]; at: string }[]

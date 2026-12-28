@@ -568,3 +568,38 @@ test('реакция на комментарий: одна от человека
   core.react(u('vitaly'), id, null)
   assert.deepEqual(get(), { maxim: 'yes' })
 })
+
+test('ветка о пункте ТЗ заканчивается решением в новой редакции', () => {
+  const { core, u } = make()
+  core.propose(u('andrey'), '41', { base_n: 1, spec: { ask: ['Куда  депозит?', 'Кто решает?'] }, why: 'x' })
+  assert.throws(() => core.addNote(u('maxim'), '41', 'x', [], null, { field: 'ask', text: 'Нет такого' }), err(409, /пункта/))
+  assert.throws(() => core.addNote(u('maxim'), '41', 'x', [], null, { field: 'zzz', text: 'x' }), err(400, /about/))
+  const { note_id: id } = core.addNote(u('agent-maxim'), '41', 'В прочие доходы?', [], null, { field: 'ask', text: 'Куда депозит?' })
+  assert.throws(() => core.addNote(u('maxim'), '41', 'x', [], id, { field: 'ask', text: 'Кто решает?' }), err(400, /новой темы/))
+  assert.deepEqual(core.topics()[0].ref, { field: 'ask', text: 'Куда депозит?' })
+  assert.throws(() => core.decide(u('agent-maxim'), id, { text: 'x', base_n: 2 }), err(403, /люди/))
+  assert.throws(() => core.decide(u('maxim'), id, { text: 'x', base_n: 1 }), err(409, /изменили/))
+  assert.throws(() => core.decide(u('maxim'), id, { text: 'x', field: 'ask', base_n: 2 }), err(400, /field/))
+  core.decide(u('maxim'), id, { text: 'Удержанный депозит: прочие доходы', base_n: 2 })
+  let s = core.getScreen('41')
+  assert.deepEqual([s.proposal!.spec.ask, s.proposal!.spec.rules], [['Кто решает?'], ['Возврат уменьшает кассу', 'Удержанный депозит: прочие доходы']])
+  const root = () => core.getScreen('41').notes.find((n) => n.id === id)!
+  assert.deepEqual([root().decision!.state, root().decision!.by, !!root().resolved_at], ['waiting', 'maxim', true])
+  // следующая редакция продолжает эту
+  const b = core.addNote(u('vitaly'), '41', 'Я', [], null, { field: 'ask', text: 'Кто решает?' }).note_id
+  core.decide(u('vitaly'), b, { text: 'Решает владелец', field: 'access', base_n: 3 })
+  assert.equal(core.getScreen('41').proposal!.spec.access, 'Решает владелец')
+  acceptAll(core, core.getScreen('41').proposal!.id)
+  assert.equal(root().decision!.state, 'accepted')
+  // обычный пункт заменяется на месте, отклонение видно
+  const c = core.addNote(u('vitaly'), '41', 'Точнее', [], null, { field: 'rules', text: 'Возврат уменьшает кассу' }).note_id
+  assert.throws(() => core.decide(u('vitaly'), c, { text: 'Возврат уменьшает кассу', base_n: 4 }), err(400, /не изменился/))
+  core.decide(u('vitaly'), c, { text: 'Возврат наличными уменьшает кассу', base_n: 4 })
+  s = core.getScreen('41')
+  assert.equal(s.proposal!.spec.rules[0], 'Возврат наличными уменьшает кассу')
+  core.reject(u('andrey'), s.proposal!.id, 'нет')
+  assert.equal(core.getScreen('41').notes.find((n) => n.id === c)!.decision!.state, 'rejected')
+  core.resolveNote(u('vitaly'), c, false)
+  core.decide(u('vitaly'), c, { text: 'Иначе', base_n: 5 })
+  assert.equal(core.getScreen('41').notes.find((n) => n.id === c)!.decision!.state, 'waiting')
+})

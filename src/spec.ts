@@ -1,6 +1,6 @@
 import { AppError, SPEC_KEYS, SPEC_LABELS, type Spec } from './types.ts'
 
-const LISTS = new Set<keyof Spec>(['screen', 'rules', 'accept', 'ask'])
+export const LISTS = new Set<keyof Spec>(['screen', 'rules', 'accept', 'ask'])
 export const emptySpec = (): Spec => ({ goal: '', screen: [], rules: [], access: '', accept: [], ask: [] })
 export const hasSpec = (s: Spec) => SPEC_KEYS.some((k) => k !== 'ask' && s[k].length > 0)
 

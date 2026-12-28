@@ -234,7 +234,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       if (k === 'GET ') return json(res, 200, via === 'token' ? withLinks(me, core.getScreen(id)) : { ...core.getScreen(id), draft: core.drafts.mine(me, id) })
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
-      if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
+      if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to, b.about); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
       if (k === 'POST /polls') { const r = core.createPoll(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `poll-${r.poll_id}`) }) }
       if (k === 'POST /dev') return json(res, 200, core.setDev(me, id, (await body(req)).status))
     }
@@ -247,6 +247,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (m && req.method === 'DELETE') return json(res, 200, core.unvote(me, Number(m[1])))
     m = p.match(/^\/notes\/(\d+)\/reaction$/)
     if (m && req.method === 'POST') return json(res, 200, core.react(me, Number(m[1]), (await body(req)).reaction ?? null))
+    m = p.match(/^\/notes\/(\d+)\/decide$/)
+    if (m && req.method === 'POST') return json(res, 201, core.decide(me, Number(m[1]), await body(req)))
     if (key === 'GET /drafts') return json(res, 200, core.drafts.list(me, q.get('id') ? int(q.get('id'), 'id') : undefined))
     if (key === 'POST /drafts') return json(res, 201, core.drafts.ask(me, await body(req)))
     m = p.match(/^\/drafts\/(\d+)(\/fill)?$/)

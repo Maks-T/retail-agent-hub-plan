@@ -370,3 +370,14 @@ a.aibar{text-decoration:none}.aibar.ready,.aibar.wait{background:var(--bluebg);b
 .react{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 9px;border:1px solid transparent;border-radius:15px;background:none;color:var(--mute);font-size:12.5px;cursor:pointer;opacity:.55}.react:hover,.react:focus-visible{opacity:1;background:var(--soft)}.react:disabled{cursor:default}
 .react.has{opacity:1;border-color:var(--line);background:var(--side);color:var(--ink)}.react.has.r-yes{background:var(--greenbg);color:var(--green)}.react.has.r-no{background:var(--redbg);color:var(--red)}.react[aria-pressed=true]{border-color:currentColor;font-weight:600}
 @media(prefers-reduced-motion:reduce){.spin{animation-duration:4s}}@media(pointer:coarse){.react{min-height:36px;min-width:40px;justify-content:center}}
+
+/* обсуждение пункта ТЗ */
+.itemtalk{display:inline-flex;align-items:center;gap:4px;min-width:28px;height:26px;margin:-4px 0 -4px 4px;padding:0 6px;border:0;border-radius:8px;background:none;color:var(--mute);font-size:12px;font-weight:600;vertical-align:middle;cursor:pointer;opacity:.45}.itemtalk .ic{width:15px;height:15px}
+.itemtalk:hover,.itemtalk:focus-visible,li:hover>.itemtalk{opacity:1}.itemtalk:hover{background:var(--bluebg);color:var(--blue)}.itemtalk.has{opacity:1;background:var(--bluebg);color:var(--blue)}
+.quote{display:flex;align-items:center;gap:6px;margin:4px 0 8px;border-left:3px solid var(--blue);border-radius:0 8px 8px 0;background:var(--bluebg)}.quote.q{border-color:var(--amber);background:var(--amberbg)}
+.quote>button:first-child,.quote>div{flex:1;min-width:0;padding:8px 12px;border:0;background:none;color:var(--ink);font:inherit;font-size:13.5px;text-align:left}.quote>button:first-child{cursor:pointer}.quote small{display:flex;align-items:center;gap:5px;color:var(--mute);font-size:12px}.quote small .ic{width:13px;height:13px}.quote span{overflow-wrap:anywhere}
+[data-item].hit{border-radius:6px;background:var(--amberbg);box-shadow:0 0 0 4px var(--amberbg)}
+.outcome{margin:8px 0;padding:10px 14px;border-radius:10px;background:var(--greenbg);color:var(--ink)}.outcome p{margin:4px 0 0}
+.decisions ul{margin:0;padding:0;list-style:none}.decisions li{padding:12px 0;border-top:1px solid var(--line)}.decisions li:first-child{border:0}.decisions small,.decisions b{display:block;overflow-wrap:anywhere}.decisions b{margin:3px 0 6px;color:var(--ink)}
+.about{max-width:340px;color:var(--blue)}@media(pointer:coarse){.itemtalk{min-width:40px;height:36px;justify-content:center}}
+@media(hover:hover){.itemtalk[data-tip]::after{left:auto;right:0;transform:none}}

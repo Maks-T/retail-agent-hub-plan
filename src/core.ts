@@ -1,10 +1,10 @@
 import type { Db } from './db.ts'
 import { Plan } from './plan.ts'
 import { Tables } from './tables.ts'
-import { cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
+import { LISTS, cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
 import { Drafts } from './drafts.ts'
 import { Issues } from './issues.ts'
-import { AppError, DEV_LABELS, KIT, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote } from './types.ts'
+import { AppError, DEV_LABELS, KIT, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Decision } from './types.ts'
 
 type Row = Record<string, any>
 type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
@@ -199,7 +199,57 @@ export class Core {
   }
 
   notes(screen: string): Note[] {
-    return (this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((n) => ({ ...n, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions) }) as Note)
+    return (this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((n) => ({ ...n, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), decision: this.decision(n) }) as Note)
+  }
+  private decision(n: Row): Decision | null {
+    if (!n.decision) return null
+    const d = JSON.parse(n.decision) as Decision
+    // редакцию могли заменить следующей, которая её продолжает: смотрим, чем кончилось
+    const list = this.db.prepare('SELECT status, accepted_at FROM editions WHERE screen_id = ? AND n >= ? ORDER BY n').all(n.screen_id, d.n) as Row[]
+    const last = list.find((e) => e.accepted_at || e.status !== 'replaced')
+    return { ...d, state: last?.accepted_at ? 'accepted' : last?.status === 'rejected' ? 'rejected' : 'waiting' }
+  }
+  /** Пункт в последней редакции: точный текст или -1. */
+  private specItem(e: Edition | null, ref: SpecRef) {
+    const same = (x: string) => x.replace(/\s+/g, ' ').trim()
+    return e ? ([] as string[]).concat(e.spec[ref.field]).findIndex((x) => x !== '' && same(x) === same(ref.text)) : -1
+  }
+  /** От чего считается следующая редакция: последняя, а после отклонения действующая. */
+  private base(screen: string) {
+    const last = this.latest(screen)
+    return last && last.status !== 'rejected' ? last : this.byStatus(screen, 'accepted')
+  }
+
+  /**
+   * Итог ветки о пункте ТЗ. Вопрос уходит из «Решить», ответ добавляется в выбранный раздел; обычный пункт заменяется новым текстом.
+   * Это новая редакция: действовать она начнёт, когда согласятся все.
+   */
+  decide(me: User, id: number, p: { text?: unknown; field?: unknown; base_n?: number }) {
+    this.mustVote(me)
+    return this.tx(() => {
+      const n = this.note(id)
+      if (!n.ref) throw new AppError(400, 'Ветка не связана с пунктом ТЗ')
+      const ref = JSON.parse(n.ref) as SpecRef
+      const from = this.base(n.screen_id)
+      const i = this.specItem(from, ref)
+      if (!from || i < 0) throw new AppError(409, 'Этого пункта в ТЗ уже нет: его успели изменить')
+      const t = text(p.text, 'Решение', LISTS.has(ref.field) || ref.field === 'ask' ? 1000 : 4000)
+      const to = (ref.field === 'ask' ? (p.field ?? 'rules') : ref.field) as keyof Spec
+      if (ref.field === 'ask' && !['screen', 'rules', 'access', 'accept'].includes(to)) throw new AppError(400, 'field: screen, rules, access или accept')
+      const spec: Partial<Spec> = {}
+      if (ref.field === 'ask') {
+        spec.ask = from.spec.ask.filter((_, k) => k !== i)
+        if (to === 'access') spec.access = [from.spec.access, t].filter(Boolean).join('\n')
+        else (spec as Row)[to] = [...(from.spec[to] as string[]), t]
+      } else if (LISTS.has(to)) (spec as Row)[to] = (from.spec[to] as string[]).map((x, k) => (k === i ? t : x))
+      else (spec as Row)[to] = t
+      const r = this.proposeIn(me, n.screen_id, { base_n: p.base_n, spec, why: `Решение по обсуждению «${ref.text.slice(0, 200)}»` })
+      if ('unchanged' in r) throw new AppError(400, 'Текст пункта не изменился')
+      const d: Decision = { text: t, field: to, n: r.n, by: me.id, at: this.now() }
+      this.db.prepare('UPDATE notes SET decision = ?, resolved_at = ?, resolved_by = ? WHERE id = ?').run(JSON.stringify(d), this.now(), me.id, id)
+      this.db.prepare('UPDATE mentions SET done_at = ? WHERE done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), id, id)
+      return { ok: true, n: r.n }
+    })
   }
 
   /** Все темы по всем экранам: ветки и опросы, новые ответы сверху. */
@@ -210,7 +260,7 @@ export class Core {
     const notes = all.filter((n) => !n.parent_id).map((n) => {
       const list = [n, ...(kids.get(n.id) ?? [])]
       const last = list.at(-1)!
-      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, voted: [] as string[] }
+      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, voted: [] as string[] }
     })
     const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).map((p) => {
       const votes = this.pollVotes(p.id)
@@ -465,8 +515,21 @@ export class Core {
   }
 
   /** Ответы лежат одним уровнем: ответ на ответ попадает в ту же ветку. */
-  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null) {
-    return this.tx(() => { const { to: _, ...r } = this.noteIn(me, screen, body, files, reply_to); return r })
+  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown) {
+    return this.tx(() => {
+      const ref = about === undefined || about === null ? null : this.refTo(screen, about, reply_to)
+      const { to: _, ...r } = this.noteIn(me, screen, body, files, reply_to)
+      if (ref) this.db.prepare('UPDATE notes SET ref = ? WHERE id = ?').run(JSON.stringify(ref), r.note_id)
+      return r
+    })
+  }
+  private refTo(screen: string, v: unknown, reply_to?: number | null): SpecRef {
+    const r = v as SpecRef
+    if (reply_to) throw new AppError(400, 'Пункт ТЗ указывают у новой темы, а не у ответа')
+    if (typeof r !== 'object' || !SPEC_KEYS.includes(r.field) || typeof r.text !== 'string' || !r.text.trim()) throw new AppError(400, 'about: field (goal, screen, rules, access, accept, ask) и text, точный текст пункта')
+    const id = this.screenRow(screen).id
+    if (this.specItem(this.base(id), r) < 0 && this.specItem(this.byStatus(id, 'accepted'), r) < 0) throw new AppError(409, 'Такого пункта в ТЗ нет: его успели изменить, прочитайте экран заново')
+    return { field: r.field, text: r.text.replace(/\s+/g, ' ').trim() }
   }
   noteIn(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, quiet = false) {
     {
