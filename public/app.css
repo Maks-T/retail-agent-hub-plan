@@ -198,7 +198,7 @@ h2>.ic{width:18px;height:18px;margin-right:8px;vertical-align:-3px;color:var(--b
 @media(min-width:1240px){.screen{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}.shotcol{position:sticky;top:12px}.shots img{max-width:560px}}
 .shotcol>.seg{margin-top:14px}
 .shots{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:4px;scrollbar-width:thin}
-.shots figure{margin:0;flex:none;scroll-snap-align:start}.shots figcaption{font-size:13px;color:var(--mute);margin-bottom:6px}
+.shots figure{margin:0;flex:none;scroll-snap-align:start}.side-l,.shots figcaption{display:flex;align-items:center;gap:6px}.shots figcaption{font-size:13px;color:var(--mute);margin-bottom:6px}
 .shots img{display:block;height:min(62vh,560px);width:auto;max-width:86vw;object-fit:contain;object-position:top left;border:1px solid var(--line);border-radius:12px;background:#fff}
 .plain{display:block;padding:0;border:0;background:none;border-radius:12px;cursor:zoom-in}
 .spec ul{padding-left:20px}.spec li{margin:4px 0}.spec p,.spec li{overflow-wrap:anywhere}

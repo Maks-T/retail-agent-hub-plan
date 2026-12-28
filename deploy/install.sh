@@ -171,7 +171,7 @@ echo 'plan-app и plan-mcp работают'
 
 cat > /usr/local/bin/plan <<W
 #!/bin/sh
-# plan update: обновить из GitHub. plan password vitaly, plan token add agent-vitaly, plan guide vitaly
+# plan update: обновить из GitHub. plan load: занести папку inbox из хаба. plan password vitaly, plan token add agent-vitaly, plan guide vitaly
 if [ "\$1" = update ]; then t=\$(mktemp) && cp $APP/deploy/install.sh "\$t" && exec bash "\$t"; fi
 cd $APP && exec runuser -u plan -- env HOME=$DATA PLAN_ENV=$DATA/app.env $NODE_DIR/bin/node --no-warnings src/cli.ts "\$@"
 W

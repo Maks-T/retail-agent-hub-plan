@@ -42,6 +42,11 @@ export class Auth {
       throw new AppError(401, 'Неверный логин или пароль')
     }
     this.fails.delete(key)
+    return this.session(id)
+  }
+  /** Вход без пароля: только для команд, запущенных на самом сервере. */
+  session(id: string): string {
+    if (!this.users.get(id)?.human) throw new AppError(400, `Нет участника ${id}`)
     const token = randomBytes(32).toString('base64url')
     this.db.prepare('DELETE FROM sessions WHERE expires < ?').run(new Date().toISOString())
     this.db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(sha(token), id, new Date(Date.now() + 30 * DAY).toISOString())

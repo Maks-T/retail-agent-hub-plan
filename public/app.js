@@ -5,6 +5,7 @@ const KIT_FIELDS = { goal: 'Назначение', screen: 'Значения и 
 const SPEC = { goal: 'target', screen: 'proto', rules: 'rules', access: 'shield', accept: 'tasks', ask: 'help' }
 const fieldsOf = (id) => (id === KIT ? KIT_FIELDS : FIELDS)
 const sidesOf = (id) => (id === KIT ? [['phone', 'Светлая тема'], ['tablet', 'Тёмная тема']] : [['phone', 'Телефон'], ['tablet', 'Планшет']])
+const SIDE = { Телефон: 'proto', Планшет: 'tablet', 'Светлая тема': 'sun', 'Тёмная тема': 'moon' }
 const full = (s) => (!/^\d/.test(s.id) ? s.title : `№${s.id}. ${s.title}`)
 const DEV = { none: 'Не начато', doing: 'В работе', review: 'На проверке', done: 'Готово' }
 const STATUS = { proposed: 'Предложена', accepted: 'Действует', rejected: 'Отклонена', replaced: 'Заменена' }
@@ -431,8 +432,8 @@ async function screenPage(id) {
     for (const [side, label] of sidesOf(id)) {
       const cur = ed?.[`${side}_sha`]
       const old = before?.[`${side}_sha`]
-      if (before && old !== cur && old) shots.push(h('figure', null, h('figcaption', null, `${label}: было`), shot(old, `${label}, было`)))
-      if (cur) shots.push(h('figure', null, h('figcaption', null, before && old !== cur ? `${label}: стало` : label), shot(cur, label)))
+      if (before && old !== cur && old) shots.push(h('figure', null, h('figcaption', null, ic(SIDE[label]), `${label}: было`), shot(old, `${label}, было`)))
+      if (cur) shots.push(h('figure', null, h('figcaption', null, ic(SIDE[label]), before && old !== cur ? `${label}: стало` : label), shot(cur, label)))
     }
     const choice = both && h('div', { cls: 'seg', role: 'group', 'aria-label': 'Редакция' }, [['new', 'Предложение'], ['now', 'Действует сейчас']].map(([t, l]) => h('button', { 'aria-pressed': String(tab === t), onclick: () => { S.tab[id] = t; view.render() } }, l)))
     const live = id === KIT && kitPage(ed, before)
@@ -613,7 +614,7 @@ const historyBox = (s) => s.history.length > 1 && h('section', { cls: 'panel' },
   d.addEventListener('toggle', () => {
     if (!d.open || d.children.length > 1) return
     d.append(h('div', null, shareBtn(s, `ed-${e.n}`, `редакция ${e.n}`, 'Поделиться'), e.why && h('p', null, 'Почему: ', e.why), e.reason && h('p', null, 'Отклонено: ', e.reason), e.votes.map((v) => h('p', { cls: 'small' }, `${name(v.user_id)}: ${v.vote === 'yes' ? 'за' : `против. ${v.reason}`}`)), specView(e.spec, s.history[i + 1]?.spec, fieldsOf(s.id)), e.page_sha && h('a', { cls: 'btn', href: `/files/${e.page_sha}`, target: '_blank', rel: 'noopener' }, ic('open'), 'Открыть страницу'),
-      h('div', { cls: 'shots' }, sidesOf(s.id).filter(([k]) => e[`${k}_sha`]).map(([k, l]) => h('figure', null, h('figcaption', null, l), shot(e[`${k}_sha`], l))))))
+      h('div', { cls: 'shots' }, sidesOf(s.id).filter(([k]) => e[`${k}_sha`]).map(([k, l]) => h('figure', null, h('figcaption', null, ic(SIDE[l]), l), shot(e[`${k}_sha`], l))))))
   })
   return d
 }))
@@ -643,7 +644,7 @@ async function editPage(id) {
     } })
     const show = () => pic.replaceChildren(shots[k] ? h('img', { src: `/files/${shots[k]}`, alt: label }) : h('span', { cls: 'mute' }, 'Нет снимка'))
     show()
-    return h('div', { cls: 'drop' }, pic, h('div', null, h('b', null, label), h('div', null, h('button', { type: 'button', cls: 'link', onclick: () => input.click() }, 'Выбрать'), h('button', { type: 'button', cls: 'link', onclick: () => { shots[k] = null; show() } }, 'Убрать')), input))
+    return h('div', { cls: 'drop' }, pic, h('div', null, h('b', { cls: 'side-l' }, ic(SIDE[label]), label), h('div', null, h('button', { type: 'button', cls: 'link', onclick: () => input.click() }, 'Выбрать'), h('button', { type: 'button', cls: 'link', onclick: () => { shots[k] = null; show() } }, 'Убрать')), input))
   }
   const pageDrop = () => {
     const state = h('span', { cls: 'mute small' })
