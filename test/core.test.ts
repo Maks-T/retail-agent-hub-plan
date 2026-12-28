@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { Plan } from '../src/plan.ts'
 import { Core } from '../src/core.ts'
 import { openDb } from '../src/db.ts'
+import { toMarkdown } from '../src/export.ts'
 import { parseTable, toCsv, toTsv } from '../src/tables.ts'
 import type { User } from '../src/types.ts'
 
@@ -443,4 +444,14 @@ test('ход работ: процент следует за этапом', () =>
   // новое ТЗ у готового экрана возвращает его к «согласовано»
   acceptAll(core, core.propose(u('vitaly'), '41', { base_n: 1, spec: { goal: 'Новая' }, why: 'x' }).edition_id!)
   assert.equal(s().percent, 25)
+})
+
+test('выгрузка: про несогласованный UI kit сказано в шапке', () => {
+  const { core, u } = make()
+  assert.doesNotMatch(toMarkdown(core), /UI kit ещё не согласован/)
+  const k = core.createScreen(u('maxim'), { id: 'ui-kit', title: 'UI kit', group: 'Общее', spec: { screen: ['#0a6cff'] } })
+  assert.match(toMarkdown(core), /Только согласованное\. UI kit ещё не согласован/)
+  assert.doesNotMatch(toMarkdown(core, { all: true }), /UI kit ещё не согласован/)
+  acceptAll(core, k.edition_id!)
+  assert.doesNotMatch(toMarkdown(core), /UI kit ещё не согласован/)
 })

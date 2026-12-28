@@ -39,7 +39,7 @@ export function screenMarkdown(s: any) {
 
 export function toMarkdown(core: Core, f: ExportFilter = {}) {
   const d = collect(core, f)
-  const head = `# ТЗ по экранам\n\nСформировано ${d.generated_at.slice(0, 16).replace('T', ' ')} UTC. ${d.only_accepted ? 'Только согласованное.' : 'Включая несогласованное, оно помечено.'} Экранов: ${d.screens.length}.\n`
+  const head = `# ТЗ по экранам\n\nСформировано ${d.generated_at.slice(0, 16).replace('T', ' ')} UTC. ${d.only_accepted ? 'Только согласованное.' : 'Включая несогласованное, оно помечено.'}${d.only_accepted && d.ui_kit && !d.ui_kit.accepted ? ' UI kit ещё не согласован: приложен для справки и помечен.' : ''} Экранов: ${d.screens.length}.\n`
   const wait = d.not_accepted.length ? `\n# Не согласовано: ${d.not_accepted.length}\n\n${d.not_accepted.map((x) => `- №${x.id} ${x.title}: ${x.state}${x.has_spec ? '' : ', без ТЗ'}`).join('\n')}\n` : ''
   return `${head}\n${d.plan ? core.plan.markdown() + '\n' : ''}${d.ui_kit ? screenMarkdown(d.ui_kit) + '\n' : ''}${d.screens.map(screenMarkdown).join('\n')}${wait}`
 }
