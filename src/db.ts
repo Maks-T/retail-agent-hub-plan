@@ -47,6 +47,12 @@ export function openDb(path: string): Db {
     );
     CREATE TABLE IF NOT EXISTS stages (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, title TEXT NOT NULL, due TEXT, note TEXT NOT NULL DEFAULT '', done_at TEXT);
     CREATE TABLE IF NOT EXISTS stage_screens (stage_id INTEGER NOT NULL REFERENCES stages(id), screen_id TEXT NOT NULL REFERENCES screens(id), PRIMARY KEY (stage_id, screen_id));
+    CREATE TABLE IF NOT EXISTS links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, from_id TEXT NOT NULL REFERENCES screens(id), action TEXT NOT NULL, to_id TEXT REFERENCES screens(id),
+      note TEXT NOT NULL DEFAULT '', source TEXT, sort INTEGER NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS one_link ON links(from_id, action, coalesce(to_id, ''));
+    CREATE INDEX IF NOT EXISTS links_to ON links(to_id);
     CREATE TABLE IF NOT EXISTS tables (id TEXT PRIMARY KEY, title TEXT NOT NULL, sort INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS table_versions (
       table_id TEXT NOT NULL REFERENCES tables(id), n INTEGER NOT NULL, data TEXT NOT NULL, why TEXT NOT NULL, summary TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (table_id, n)

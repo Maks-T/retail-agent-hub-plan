@@ -74,6 +74,8 @@ export class Hub {
     this.put('plan.md', this.core.plan.markdown())
     for (const t of this.core.tables.files()) this.put(`tables/${t.id}.tsv`, toTsv(t.grid))
     for (const t of this.core.tables.dump()) this.put(`tables/${t.id}.json`, JSON.stringify(t) + '\n')
+    const links = this.core.links.dump()
+    if (links.length || existsSync(join(this.dir, 'links.jsonl'))) this.put('links.jsonl', this.lines(links))
     const protos = this.db.prepare('SELECT * FROM prototypes ORDER BY n').all() as Row[]
     if (protos.length) this.put('prototypes.jsonl', this.lines(protos))
     this.put('files/index.jsonl', this.lines(this.db.prepare('SELECT * FROM files ORDER BY at, sha').all() as Row[]))
@@ -190,7 +192,7 @@ export function restore(db: Db, dir: string) {
     if (!k.every((x) => /^[a-z_]+$/.test(x))) throw new Error(`Неверное поле в ${table}`)
     db.prepare(`INSERT INTO ${table}(${k.join(',')}) VALUES (${k.map(() => '?').join(',')})`).run(...k.map((x) => (r[x] !== null && typeof r[x] === 'object' ? JSON.stringify(r[x]) : r[x])))
   }
-  const count = { screens: 0, editions: 0, votes: 0, notes: 0, polls: 0, tables: 0, events: 0, files: 0 }
+  const count = { screens: 0, editions: 0, votes: 0, notes: 0, polls: 0, tables: 0, events: 0, files: 0, links: 0 }
   db.exec('BEGIN')
   try {
     for (const t of read('screens', '.json')) {
@@ -214,6 +216,8 @@ export function restore(db: Db, dir: string) {
     for (const t of read('tables', '.json')) core.tables.load(JSON.parse(t)), count.tables++
     const plan = join(dir, 'plan.json')
     if (existsSync(plan)) core.plan.load(JSON.parse(readFileSync(plan, 'utf8')))
+    const links = join(dir, 'links.jsonl')
+    if (existsSync(links)) for (const l of jsonl(readFileSync(links, 'utf8'))) ins('links', l), count.links++
     const protos = join(dir, 'prototypes.jsonl')
     if (existsSync(protos)) for (const p of jsonl(readFileSync(protos, 'utf8'))) ins('prototypes', p)
     const index = join(dir, 'files/index.jsonl')

@@ -786,3 +786,39 @@ test('предложенный снимок: текущий стоит, пока
   const n = s.notes.find((x) => x.id === q.note_id)!
   assert.deepEqual([s.proposal!.phone_sha, n.shots!.state, n.shots!.reason, !!n.resolved_at, s.notes.at(-1)!.text], [d, 'declined', 'Мелко', true, 'Мелко'])
 })
+
+test('связи экранов: обе стороны из одной записи, редакция и голоса не меняются', () => {
+  const { core, u, e } = make()
+  for (const [id, title] of [['3', 'Чек'], ['5', 'Продажа'], ['45', 'У курьеров']]) core.createScreen(u('andrey'), { id, title, group: 'Продажи' })
+  core.vote(u('vitaly'), e, 'yes')
+  const add = (from: string, action: string, to?: string | null, more = {}) => ({ op: 'add', from, action, to, ...more })
+  const dry = core.links.update(u('agent-andrey'), [add('5', 'Чек', '3')], true)
+  assert.deepEqual([dry.saved, dry.changes.length, core.links.list().length], [false, 1, 0])
+  core.links.update(u('agent-andrey'), [add('5', 'Чек', '3'), add('3', 'Отменить', '№41', { source: 'both' }), add('41', 'Курьеру', '45'), add('41', 'На кассу', null, { note: 'Окно с QR' })])
+  let s = core.getScreen('41')
+  assert.deepEqual([s.latest_n, s.proposal!.votes.length], [1, 1])
+  assert.deepEqual(s.links.from.map((l) => [l.action, l.screen!.id, l.near.map((x) => x.id)]), [['Отменить', '3', ['5']]])
+  assert.deepEqual(s.links.to.map((l) => [l.action, l.screen?.id ?? null]), [['Курьеру', '45'], ['На кассу', null]])
+  // одинаковую связь дважды нельзя, и пакет с ошибкой не сохраняется целиком
+  assert.throws(() => core.links.update(u('maxim'), [add('41', 'Новая', '3'), add('41', ' курьеру ', '45')]), err(409, /Правка 2: Такая связь уже есть/))
+  assert.throws(() => core.links.update(u('maxim'), [add('41', 'на кассу')]), err(409, /уже есть/))
+  assert.throws(() => core.links.update(u('maxim'), [add('41', 'Сам', '41')]), err(400, /сам на себя/))
+  assert.throws(() => core.links.update(u('maxim'), [add('41', 'Нет', '999')]), err(404, /999/))
+  assert.throws(() => core.links.update({ ...u('maxim'), id: 'g', canVote: false }, [add('41', 'x')]), err(403, /Связи/))
+  assert.equal(core.links.list().length, 4)
+  const cash = s.links.to[1].link_id
+  core.links.update(u('maxim'), [{ op: 'set', link_id: cash, to: '3', position: 1 }])
+  s = core.getScreen('41')
+  assert.deepEqual(s.links.to.map((l) => [l.action, l.screen!.id, l.note]), [['На кассу', '3', 'Окно с QR'], ['Курьеру', '45', '']])
+  assert.equal(core.links.update(u('maxim'), [{ op: 'set', link_id: cash, to: '3', position: 1 }]).saved, false)
+  assert.equal(core.events(0).filter((x) => x.kind === 'links').length, 2)
+  assert.match(toMarkdown(core, { all: true }), /Куда: «Курьеру» → №45 У курьеров/)
+  // экран удалили: его переходы ушли, у ведущих на него осталось действие
+  clean(core, u('maxim'), '45', true)
+  const left = core.getScreen('41').links.to[1]
+  assert.deepEqual([left.action, left.screen, /№45/.test(left.note)], ['Курьеру', null, true])
+  clean(core, u('maxim'), '41', true)
+  assert.deepEqual(core.links.list().map((l) => [l.from, l.to]), [['3', null], ['5', '3']])
+  core.links.update(u('vitaly'), [{ op: 'delete', link_id: core.links.list()[0].link_id }])
+  assert.equal(core.links.list().length, 1)
+})

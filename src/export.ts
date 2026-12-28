@@ -17,7 +17,7 @@ export function collect(core: Core, f: ExportFilter = {}) {
   const pending: any[] = []
   const view = (s: (typeof all)[number], full: ReturnType<Core['getScreen']>, ed: any) => ({
     id: s.id, title: s.title, group: s.group, priority: s.priority, accepted: !!full.actual, edition: ed.n, accepted_at: ed.accepted_at,
-    do_not_build: ed.skip, dev: full.actual ? s.dev : 'none', spec_changed: s.spec_changed, new_proposal: s.state === 'changing', kit_n: ed.kit_n, spec: ed.spec, phone_sha: ed.phone_sha, tablet_sha: ed.tablet_sha,
+    do_not_build: ed.skip, dev: full.actual ? s.dev : 'none', spec_changed: s.spec_changed, new_proposal: s.state === 'changing', kit_n: ed.kit_n, spec: ed.spec, phone_sha: ed.phone_sha, tablet_sha: ed.tablet_sha, links: full.links,
   })
   const k = all.find((s) => s.id === KIT)
   const kFull = k && core.getScreen(KIT)
@@ -34,7 +34,9 @@ export function collect(core: Core, f: ExportFilter = {}) {
 
 export function screenMarkdown(s: any) {
   const meta = [`Группа: ${s.group}`, s.priority ? `Приоритет: ${s.priority}` : 'Без приоритета', s.accepted ? `Редакция ${s.edition}, согласована ${s.accepted_at.slice(0, 10)}` : `**НЕ СОГЛАСОВАНО**, редакция ${s.edition}`, s.accepted && s.id !== KIT ? `Разработка: ${DEV_LABELS[s.dev as 'none']}${s.spec_changed ? ', ТЗ изменилось' : ''}` : '']
-  return `## ${s.id === KIT ? '' : `№${s.id}. `}${s.title}\n\n${meta.filter(Boolean).join(' · ')}\n${s.do_not_build ? '\n**Решено не делать.**\n' : ''}\n${specToMarkdown(s.spec, 3, labelsFor(s.id)) || 'ТЗ ещё не написано, есть только снимки.\n'}`
+  const end = (l: any) => (l.screen ? `№${l.screen.id} ${l.screen.title}` : 'экран не указан') + (l.note ? ` (${l.note})` : '')
+  const links = s.links?.from.length || s.links?.to.length ? `\n### Связанные экраны\n\n${[...s.links.from.map((l: any) => `- Откуда: ${end(l)}, «${l.action}»`), ...s.links.to.map((l: any) => `- Куда: «${l.action}» → ${end(l)}`)].join('\n')}\n` : ''
+  return `## ${s.id === KIT ? '' : `№${s.id}. `}${s.title}\n\n${meta.filter(Boolean).join(' · ')}\n${s.do_not_build ? '\n**Решено не делать.**\n' : ''}\n${specToMarkdown(s.spec, 3, labelsFor(s.id)) || 'ТЗ ещё не написано, есть только снимки.\n'}${links}`
 }
 
 export function toMarkdown(core: Core, f: ExportFilter = {}) {

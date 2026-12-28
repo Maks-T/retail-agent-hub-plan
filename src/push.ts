@@ -69,6 +69,7 @@ const TEXT: Record<string, (d: any) => string> = {
   note_resolved: (d) => `обсуждение закрыто: ${d.text || 'комментарий'}`, note_reopened: (d) => `обсуждение снова открыто: ${d.text || 'комментарий'}`,
   react: (d) => (d.reaction ? `${{ yes: 'согласен', no: 'не согласен', seen: 'принято к сведению' }[d.reaction as string]}: «${d.text}»` : 'реакция убрана'),
   shots: (d) => `предложен новый снимок: ${d.text}`, shots_set: (d) => (d.take ? `снимок заменён: ${d.text}` : `снимок не подошёл: ${d.reason}`),
+  links: (d) => `связи экранов: ${d.total > 1 ? `${d.total}, ` : ''}${d.changes[0]}`,
   poll: (d) => `опрос: ${d.question}`, poll_vote: (d) => `ответ на опрос «${d.question}»`, poll_closed: (d) => `опрос закрыт: ${d.question}`, poll_edit: (d) => `опрос исправлен: ${d.question}`, poll_deleted: () => 'опрос удалён',
   issue: (d) => `${d.urgent ? 'срочное замечание' : 'замечание'}: ${d.text}`, issue_set: (d) => `замечание «${d.text}»: ${[...d.changes, d.comment].filter(Boolean).join(', ')}`, issue_moved: () => 'замечание перенесено',
   dev: (d) => `разработка: ${DEV_LABELS[d.to as keyof typeof DEV_LABELS]?.toLowerCase()}`,
@@ -168,7 +169,7 @@ export class Push {
     if (k === 'proposed') out.push('spec', 'approve')
     else if (k === 'vote' || k === 'vote_back') out.push('vote')
     else if (k === 'accepted' || k === 'rejected') out.push('result')
-    else if (/^(screen|screen_deleted|meta)$/.test(k)) out.push('screens')
+    else if (/^(screen|screen_deleted|meta|links)$/.test(k)) out.push('screens')
     else if (k.startsWith('issue')) out.push('issue')
     else if (k === 'poll') out.push('poll', 'talk')
     else if (/^(note|react|poll|talk|shots)/.test(k)) out.push('talk')

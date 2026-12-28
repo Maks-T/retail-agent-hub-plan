@@ -20,6 +20,8 @@ export function summary(core: Core, id: string) {
     decisions: one(core, `SELECT count(*) c FROM notes WHERE ${TALK} AND decision IS NOT NULL`, id),
     issues: one(core, 'SELECT count(*) c FROM notes WHERE screen_id = ? AND issue IS NOT NULL', id),
     polls: one(core, 'SELECT count(*) c FROM polls WHERE screen_id = ?', id),
+    links: one(core, 'SELECT count(*) c FROM links WHERE from_id = ?', id),
+    links_in: one(core, 'SELECT count(*) c FROM links WHERE to_id = ?', id),
     drafts: one(core, 'SELECT count(*) c FROM drafts WHERE screen_id = ?', id),
   }
 }
@@ -49,6 +51,7 @@ export function clean(core: Core, me: User, id: string, whole: boolean) {
       run('DELETE FROM votes WHERE edition_id IN (SELECT id FROM editions WHERE screen_id = ?)')
       run('DELETE FROM editions WHERE screen_id = ?')
       run('DELETE FROM stage_screens WHERE screen_id = ?')
+      core.links.forget(id, s.title)
       run('DELETE FROM screens WHERE id = ?')
     }
     return s

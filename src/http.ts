@@ -42,7 +42,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   core.adoptPrototype()
   core.onEvent = (e) => {
     // правка плана меняет приоритеты сразу у многих экранов
-    if (e.kind === 'plan') hub.markAll()
+    if (e.kind === 'plan' || e.kind === 'links') hub.markAll()
     // текст удалённого уходит и из прошлых месяцев журнала
     if (e.kind.endsWith('_deleted')) hub.markAll()
     hub.touch(e.screen_id, e.at, e.kind === 'accepted' || e.kind === 'plan')
@@ -259,6 +259,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (m && req.method === 'POST') return json(res, 201, core.decide(me, Number(m[1]), await body(req)))
     m = p.match(/^\/notes\/(\d+)\/shots$/)
     if (m && req.method === 'POST') return json(res, 200, core.decideShots(me, Number(m[1]), await body(req)))
+    if (key === 'GET /flow') return json(res, 200, core.links.list())
+    if (key === 'POST /flow') { const b = await body(req); return json(res, 200, core.links.update(me, b.ops, b.dry_run === true)) }
     if (key === 'GET /board') return json(res, 200, board(core, me))
     if (key === 'GET /push') return json(res, 200, push.view(me))
     if (key === 'PUT /push') return json(res, 200, push.set(me, (await body(req)).types))

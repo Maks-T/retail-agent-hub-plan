@@ -88,7 +88,7 @@ function menu(trigger, items) {
 function combo(options, value, label) {
   const text = h('span', { cls: 'cut' })
   const btn = h('button', { type: 'button', cls: 'combo', role: 'combobox', 'aria-label': label }, text, ic('updown'))
-  const find = h('input', { type: 'text', placeholder: 'Найти', 'aria-label': 'Найти', autocomplete: 'off' })
+  const find = h('input', { type: 'text', placeholder: 'Найти', 'aria-label': 'Найти', autocomplete: 'off', autofocus: true })
   const list = h('div', { cls: 'combolist', role: 'listbox' })
   const layer = h('div', null, h('div', { cls: 'combofind' }, ic('search'), find), list)
   let cur = 0, shown = []
@@ -644,6 +644,58 @@ function specView(spec, before, fields = FIELDS, s = null, ed = null) {
 }
 
 // ---------- экран ----------
+/** Колонка выше окна прилипает нижним краем, иначе её низ не увидеть, пока не прокрутишь всё ТЗ. */
+const pinned = (el) => { const fit = () => { el.style.top = `${Math.min(12, innerHeight - el.offsetHeight - 12)}px` }; new ResizeObserver(fit).observe(el); return el }
+// ---------- связанные экраны ----------
+const LSTATE = { accepted: ['Согласован', 'ok'], changing: ['Есть новое предложение', 'new'], proposed: ['Ждёт согласования', ''], empty: ['Нет ТЗ', ''] }
+const saveLinks = async (ops, text) => { await api('POST', '/flow', { ops }); toast(text); await refresh() }
+/** Вид блока помнит устройство: списком или крупнее, со снимками. */
+const bigLinks = () => { try { return localStorage.links === 'big' } catch { return false } }
+function linksBox(s) {
+  const big = bigLinks(), { from, to } = s.links, can = S.me.canVote
+  const thumb = (id) => { const x = S.list.find((e) => e.id === id), sha = x?.phone_sha ?? x?.tablet_sha; return sha ? h('img', { src: `/files/${sha}`, alt: '', loading: 'lazy' }) : h('span', { cls: 'no' }, ic('image')) }
+  const card = (l, back) => {
+    const x = l.screen
+    if (!x) return h('span', { cls: 'lcard none' }, h('span', { cls: 'no' }, ic('help')), h('span', { cls: 'grow' }, h('b', null, 'Экран не указан'), l.note && h('small', null, l.note)))
+    const [t, c] = x.do_not_build ? ['Не делаем', 'no'] : LSTATE[x.state]
+    return h('a', { cls: 'lcard', href: url(x.id) }, thumb(x.id), h('span', { cls: 'grow' }, h('b', null, full(x)), big && h('small', null, h('i', { cls: `dot ${c}` }), t),
+      l.note && h('small', null, l.note), big && l.near.length > 0 && h('small', null, `${back ? 'до этого' : 'дальше'}: ${l.near.slice(0, 3).map((n) => full(n)).join(', ')}${l.near.length > 3 ? ` и ещё ${l.near.length - 3}` : ''}`)),
+      !big && h('i', { cls: `dot ${c}`, role: 'img', 'aria-label': t, title: t }))
+  }
+  const row = (back) => (l, i, all) => h('li', { cls: 'lrow', id: `at-link-${back ? 'in' : 'out'}-${l.link_id}` }, h('span', { cls: 'lact' }, ic('right'), h('span', { cls: 'grow' }, l.action)), card(l, back),
+    can && menu(iconBtn('more', 'Действия', null, { 'aria-label': `Действия со связью «${l.action}»` }), [['edit', 'Изменить', () => linkDialog(s, l, back)], !back && i > 0 && ['up', 'Выше', act2(() => saveLinks([{ op: 'set', link_id: l.link_id, position: i }], 'Порядок изменён'))], !back && i < all.length - 1 && ['dn', 'Ниже', act2(() => saveLinks([{ op: 'set', link_id: l.link_id, position: i + 2 }], 'Порядок изменён'))],
+      '-', ['trash', 'Удалить', act2(async () => { if (await ask('Удалить связь?', `«${l.action}». ТЗ и голоса не изменятся.`, { label: 'Удалить', danger: true })) await saveLinks([{ op: 'delete', link_id: l.link_id }], 'Связь удалена') }), 'red']]))
+  const side = (title, list, back) => h('div', { cls: back ? 'lin' : 'lout' }, h('h3', null, title), list.length ? h('ul', null, list.map(row(back))) : h('p', { cls: 'mute' }, back ? 'Переходы сюда не указаны' : 'Переходы отсюда не указаны'))
+  const some = from.length + to.length > 0
+  const flip = () => { try { localStorage.links = big ? '' : 'big' } catch {} ; view.render() }
+  return h('section', { cls: `panel links ${big ? 'big' : ''}`, id: 'at-links' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, ic('branch'), 'Связанные экраны'),
+    some && h('button', { type: 'button', cls: 'btn ghost sm', 'aria-pressed': String(big), onclick: flip, 'aria-label': big ? 'Компактно' : 'Крупнее' }, ic(big ? 'small' : 'big'), h('span', { cls: 'wide' }, big ? 'Компактно' : 'Крупнее')), some && can && iconBtn('plus', 'Добавить связь', () => linkDialog(s))),
+    some ? h('div', { cls: 'lk' }, side('Откуда', from, true), h('div', { cls: 'lmid' }, h('h3', null, 'Этот экран'), h('span', { cls: 'lcard cur', 'aria-current': 'page' }, thumb(s.id), h('b', null, full(s)))), side('Куда', to, false))
+      : [h('p', { cls: 'mute small' }, 'Пока не указано, откуда попадают на этот экран и куда он ведёт.'), can && h('button', { type: 'button', cls: 'btn sm', onclick: () => linkDialog(s) }, ic('plus'), 'Добавить связь')])
+}
+function linkDialog(s, l, back = false) {
+  const action = h('input', { required: true, maxLength: 200, value: l?.action ?? null, placeholder: 'Как на кнопке, например «Резерв в магазине»' })
+  const note = h('input', { maxLength: 200, value: l?.note ?? null, placeholder: 'Необязательно, например «через окно выбора срока»' })
+  const all = S.list.filter((x) => /^\d/.test(x.id) && x.id !== s.id).map((x) => [x.id, full(x)])
+  let dir = back ? 'in' : 'out', sel
+  const slot = h('div'), label = h('span')
+  // у входящей связи меняется только её конец «куда», а он и есть этот экран
+  const pick = () => { sel = combo(dir === 'out' ? [['', 'Экран не указан'], ...all] : [['', 'Выберите экран'], ...all], sel?.value ?? (dir === 'out' ? (l?.screen?.id ?? '') : ''), 'Экран'); slot.replaceChildren(sel.el); label.textContent = dir === 'out' ? 'Куда ведёт' : 'Откуда попадают' }
+  pick()
+  const seg = !l && h('div', { cls: 'seg', role: 'group', 'aria-label': 'Направление' }, [['out', 'С этого экрана'], ['in', 'На этот экран']].map(([k, t]) => h('button', { type: 'button', 'aria-pressed': String(k === dir), onclick: (e) => { dir = k; for (const b of seg.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); pick() } }, t)))
+  const d = h('dialog', { onclose: () => d.remove() }, h('form', { onsubmit: act(async () => {
+    const v = { action: action.value, note: note.value }
+    if (!l && dir === 'in' && !sel.value) return toast('Выберите экран, с которого сюда попадают')
+    const op = l ? { op: 'set', link_id: l.link_id, ...v, ...(back ? {} : { to: sel.value || null }) } : dir === 'out' ? { op: 'add', from: s.id, to: sel.value || null, ...v } : { op: 'add', from: sel.value, to: s.id, ...v }
+    await api('POST', '/flow', { ops: [op] })
+    d.close(); toast(l ? 'Связь изменена' : 'Связь добавлена'); await refresh()
+  }) }, h('h2', null, l ? 'Изменить связь' : 'Новая связь'), seg, back && h('p', { cls: 'mute small' }, `Откуда: ${full(l.screen)}`),
+    h('label', { cls: 'f' }, h('span', null, 'Действие'), action), !back && h('div', { cls: 'f' }, label, slot), h('label', { cls: 'f' }, h('span', null, 'Пояснение'), note),
+    h('p', { cls: 'mute small' }, 'Редакция ТЗ и голоса от этого не меняются.'),
+    h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn pri', type: 'submit' }, l ? 'Сохранить' : 'Добавить'), h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена'))))
+  document.body.append(d); openDialog(d); action.focus()
+}
+
 // ---------- предложенный снимок ----------
 /** Стоящие снимки меняет владелец прототипа, остальные предлагают. */
 const ownsShots = () => S.owners.includes(S.me.id)
@@ -750,12 +802,12 @@ async function screenPage(id) {
       s.plan.length > 0 && h('p', { cls: 'small' }, 'План: ', s.plan.map((p, i) => [i > 0 && '; ', h('a', { href: `#/plan/${p.stage_id}` }, `${p.n}. ${p.title}`), p.done_at ? ', готово' : p.due ? `, до ${day(p.due)}` : ''])),
       live && [choice, live],
       h('div', { cls: `screen ${live ? 'kit' : ''}` },
-        !live && h('div', { cls: 'shotcol' }, choice,
+        !live && pinned(h('div', { cls: 'shotcol' }, choice,
           h('div', { cls: 'panel', id: 'at-shots' }, id !== KIT && offerBars(s), shots.length ? h('div', { cls: 'shots' }, shots) : h('p', { cls: 'mute' }, 'Снимков нет'),
             shots.length > 0 && h('p', { cls: 'markhint small', role: 'status', hidden: true }, matchMedia('(pointer: coarse)').matches ? 'Коснитесь нужного места на снимке' : 'Обведите место на снимке мышью. Отменить: Esc'),
             shots.length > 0 && h('button', { cls: 'btn ghost sm markbtn', 'aria-pressed': 'false', onclick: (e) => marking(e.currentTarget.getAttribute('aria-pressed') !== 'true') }, ic('spot'), 'Отметить место'),
             id !== KIT && S.me.canVote && (ownsShots() || !shots.length) && h('button', { cls: 'btn ghost sm', onclick: () => metaDialog(s, true) }, ic('image'), shots.length ? 'Заменить снимки' : 'Добавить снимки'),
-            id !== KIT && !ownsShots() && shots.length > 0 && h('button', { cls: 'btn ghost sm', onclick: () => suggestDialog(s) }, ic('image'), 'Предложить снимок'))),
+            id !== KIT && !ownsShots() && shots.length > 0 && h('button', { cls: 'btn ghost sm', onclick: () => suggestDialog(s) }, ic('image'), 'Предложить снимок')), /^\d/.test(id) && linksBox(s))),
         h('div', null,
           s.draft && h('a', { cls: `panel aibar ${s.draft.status === 'waiting' ? 'wait' : 'ready'}`, href: `${url(id)}/edit` }, s.draft.status === 'waiting' ? h('span', { cls: 'spin' }) : h('span', { cls: 'media' }, ic('ai')), h('span', { cls: 'grow' }, h('b', null, s.draft.status === 'waiting' ? 'Ждём агента' : 'Агент заполнил черновик'), h('p', { cls: 'mute small' }, s.draft.status === 'waiting' ? 'Он заполняет поля ТЗ' : 'Прочитайте поля и предложите ТЗ. Черновик видите только вы')), s.draft.status === 'waiting' ? ic('right') : h('span', { cls: 'btn pri' }, 'Проверить', ic('right'))),
           h('section', { cls: 'panel', id: 'at-spec' }, editionHead(s, ed, tab), ed ? specView(ed.spec, before?.spec, fieldsOf(id), s, ed) : null,
@@ -1391,6 +1443,7 @@ const EV = {
   vote_back: (d) => `голос отозван, редакция ${d.n}`,
   shots: (d) => `предложен новый снимок: ${d.text}`,
   shots_set: (d) => (d.take ? `снимок заменён, редакция ${d.edition}: ${d.text}` : `снимок не подошёл: ${d.reason}`),
+  links: (d) => (d.total > 1 ? `связи экранов: ${plural(d.total, 'правка', 'правки', 'правок')}${d.screens > 1 ? `, ${plural(d.screens, 'экран', 'экрана', 'экранов')}` : ''}` : `связь ${d.changes[0]}`),
   poll: (d) => `новый опрос: ${d.question}`,
   poll_vote: (d) => `ответ на опрос «${d.question}»: ${d.answer.join(', ')}`,
   poll_closed: (d) => `опрос закрыт: ${d.question}`,
@@ -1402,7 +1455,7 @@ const EV = {
   talk_deleted: () => 'обсуждения экрана очищены',
   meta: () => 'изменены название, группа или приоритет',
 }
-const EVI = { shots: 'image', shots_set: 'image', screen_deleted: 'trash', talk_deleted: 'trash', react: 'thumbup', vote_back: 'undo', issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
+const EVI = { links: 'branch', shots: 'image', shots_set: 'image', screen_deleted: 'trash', talk_deleted: 'trash', react: 'thumbup', vote_back: 'undo', issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
 /** Значок события и его цвет: зелёный согласие и готово, красный несогласие и ошибки, жёлтый ждёт действия, серый отмена и удаление. */
 function evMark(e) {
   const d = e.data
@@ -1483,6 +1536,7 @@ function topicDialog() {
 
 /** Подробности события: о каком пункте, что изменилось, и куда перейти. */
 function newsMore(e) {
+  if (e.kind === 'links') return [e.data.total > 1 && h('ul', { cls: 'evl small' }, e.data.changes.slice(0, 5).map((t) => h('li', null, t))), e.data.total > 5 && h('p', { cls: 'mute small' }, `и ещё ${e.data.total - 5}`), e.screen_id && h('a', { cls: 'small', href: `${url(e.screen_id)}/links` }, 'Открыть связи')]
   const a = e.about
   if (!a) return null
   const f = fieldsOf(e.screen_id)
