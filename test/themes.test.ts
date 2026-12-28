@@ -30,6 +30,7 @@ test('общая тема: видна на всех экранах, но не с
     assert.equal(s.themes[0].state, 'open')
   }
   assert.equal(core.getScreen('46').themes.length, 0)
+  assert.equal(core.listScreens().find((x) => x.id === '32')!.talks, 0)
   assert.equal(core.mentions(u('vitaly')).length, 1)
   // ответить можно с любого экрана темы, но не с чужого
   core.addNote(u('vitaly'), '45', 'В карточке резерва', [], t)

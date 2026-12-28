@@ -437,6 +437,28 @@ export async function flowPage(kit, path) {
     return box
   }
 
+  // ---------- полупрозрачное окно поверх схемы ----------
+  /** Что открыто рядом: { id } экран или { theme } общая тема. Живёт в st.peek, поэтому переживает обновление страницы. */
+  let peekShow = () => {}
+  const samePeek = (x) => !!st.peek && st.peek.id === x.id && st.peek.theme === x.theme
+  const peekRow = (x, ...kids) => h('button', { type: 'button', cls: 'ln', 'data-peek': x.theme ? `t${x.theme}` : x.id, 'aria-pressed': String(samePeek(x)), onclick: () => peekShow(samePeek(x) ? null : x) }, kids)
+  const cutTo = (t, n) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t)
+  async function peekBody(x) {
+    if (x.theme) {
+      const t = await api('GET', `/themes/${x.theme}`), last = t.notes.filter((n) => n.text).at(-1)
+      return { title: t.title, screens: t.screens.map((s) => s.id), href: `#/t/${t.id}`, go: 'Открыть тему', kids: [
+        h('div', { cls: 'pkpics' }, t.screens.map((s) => h('button', { type: 'button', 'aria-label': full(s), title: full(s), onclick: () => peekShow({ id: s.id }) }, shot(s.id), h('small', null, /^\d/.test(s.id) ? `№${s.id}` : s.title)))),
+        t.decision ? [h('h3', null, 'Решение'), h('p', null, cutTo(t.decision.text, 200))] : last && [h('h3', null, 'Последнее сообщение'), h('p', null, cutTo(last.text, 200))]] }
+    }
+    const s = await api('GET', `/screens/${encodeURIComponent(x.id)}`), ed = s.proposal ?? s.actual, src = ed?.phone_sha ?? ed?.tablet_sha
+    const talks = s.notes.filter((n) => !n.parent_id && !n.resolved_at && !n.issue && (n.text || n.files.length)), asks = ed?.spec.ask ?? [], themes = s.themes.filter((t) => t.state !== 'closed'), polls = s.polls.filter((p) => !p.closed_at)
+    const some = (title, list, row) => list.length > 0 && [h('h3', null, title), h('ul', null, list.slice(0, 4).map((v) => h('li', null, row(v)))), list.length > 4 && h('p', { cls: 'mute small' }, `и ещё ${list.length - 4}`)]
+    return { title: full(s), screens: [s.id], href: `${url(s.id)}${talks.length || polls.length ? '/talk' : asks.length ? '/spec-ask' : ''}`, go: talks.length || polls.length ? 'Открыть обсуждение' : asks.length ? 'Ответить на вопросы' : 'Открыть экран', more: s.id, kids: [
+      src ? h('button', { type: 'button', cls: 'pkpic', 'aria-label': 'Показать крупно', onclick: () => look(s.id) }, h('img', { src: `/files/${src}`, alt: `Снимок экрана ${full(s)}`, draggable: 'false' })) : h('p', { cls: 'mute small' }, 'Снимка пока нет'),
+      some('Вопросы в ТЗ', asks, (v) => cutTo(v, 160)), some('Обсуждают', talks, (n) => cutTo(n.text || 'Приложен файл', 160)), some('Опросы', polls, (v) => cutTo(v.question, 160)),
+      some('Общие темы', themes, (t) => h('button', { type: 'button', cls: 'link', onclick: () => peekShow({ theme: t.id }) }, t.title))] }
+  }
+
   // ---------- полотно ----------
   function board() {
     const lines = svg('g'), world = h('div', { cls: 'wd' }), cv = h('div', { cls: 'cv', 'aria-label': 'Схема экранов', role: 'group' })
@@ -498,6 +520,7 @@ export async function flowPage(kit, path) {
     const pick = (n, more) => {
       // на общей схеме смотрят пути одной группы. Несколько групп: Shift, рамка или «Выбирать несколько»
       if (st.sel.has(n.id)) st.sel.delete(n.id)
+      else if (st.peek && !more && !st.more && n.kind === 'screen') return show({ id: n.id })
       else { if (!more && !st.more && (n.kind === 'group' || [...st.sel].some((id) => at.get(id).kind === 'group'))) st.sel.clear(); st.sel.add(n.id) }
       drawSel()
     }
@@ -595,7 +618,7 @@ export async function flowPage(kit, path) {
       if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open],:popover-open') || e.target.closest?.('input,textarea,select')) return
       const card = e.target.closest?.('.wd [data-id]'), button = !card && e.target.closest?.('button,a,summary')
       if (e.code === 'Space') { if (button) return; e.preventDefault(); if (!e.repeat && !card) { space = Date.now(); cv.classList.add('hold') } return }
-      if (e.key === 'Escape') { if (mode !== 'select') setMode('select')(); else if (st.sel.size) { st.sel.clear(); drawSel() } return }
+      if (e.key === 'Escape') { if (st.peek) peekShow(null); else if (mode !== 'select') setMode('select')(); else if (st.sel.size) { st.sel.clear(); drawSel() } return }
       if (/^Arrow/.test(e.key)) {
         const c = chosen().filter(movable)
         if (!c.length || button) return
@@ -726,7 +749,41 @@ export async function flowPage(kit, path) {
 
     world.append(frames, wires, ...nodes.map((n) => n.el), labels)
     cv.append(world, h('div', { cls: 'fdock' }, bar, tb))
+    const box = h('section', { cls: 'fpeek', hidden: true, 'aria-label': 'Выбранное обсуждение' })
+    for (const t of ['pointerdown', 'pointerup', 'wheel', 'focusin']) box.addEventListener(t, (e) => e.stopPropagation())
+    cv.append(box)
+    let turn = 0
+    const nodeOf = (id) => at.get(id) ?? (home.has(id) ? at.get(`g${home.get(id).id}`) ?? at.get(`g${topOf(id).id}`) : undefined)
+    /** x: что показать, null: закрыть. still: обновилась страница, полотно не двигаем. */
+    const show = async (x, still) => {
+      const my = ++turn
+      st.peek = x
+      for (const b of document.querySelectorAll('.fpan [data-peek]')) b.setAttribute('aria-pressed', String(!!x && b.dataset.peek === (x.theme ? `t${x.theme}` : x.id)))
+      if (!x) { box.hidden = true; return }
+      try {
+        const d = await peekBody(x)
+        if (my !== turn || !cv.isConnected) return
+        const top = box.scrollTop
+        box.replaceChildren(h('div', { cls: 'row pkhead' }, h('b', { cls: 'grow' }, d.title), h('button', { type: 'button', cls: 'icon', 'aria-label': 'Закрыть окно', onclick: () => show(null) }, ic('x'))), h('div', { cls: 'pkbody' }, ...d.kids.flat(9).filter(Boolean)),
+          h('div', { cls: 'row pkend' }, h('a', { cls: 'btn pri sm', href: d.href }, d.go), d.more && h('button', { type: 'button', cls: 'btn sm', onclick: () => look(d.more) }, ic('eye'), 'Всё ТЗ')))
+        box.hidden = false
+        if (still) { box.scrollTop = top; return }
+        const list = [...new Set(d.screens.map(nodeOf).filter(Boolean))]
+        if (!list.length) return
+        st.sel = new Set(list.map((n) => n.id)); drawSel()
+        if (box.offsetWidth < cv.clientWidth * 0.7) {
+          // карточки должны быть видны рядом с окном
+          const b = bounds(list), W = cv.clientWidth - box.offsetWidth - 24, H = cv.clientHeight - tb.offsetHeight - 24
+          const sx = v.x + b.x * v.k, sy = v.y + b.y * v.k
+          if (sx < 10 || sy < 10 || sx + b.w * v.k > W || sy + b.h * v.k > H) { const k = Math.min(v.k, (W - 40) / b.w, (H - 40) / b.h); v = { k, x: W / 2 - (b.x + b.w / 2) * k, y: H / 2 - (b.y + b.h / 2) * k }; paint() }
+        }
+        const c = cv.getBoundingClientRect()
+        if (c.top < 0 || c.top > innerHeight * 0.6) cv.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+      } catch (e) { if (my === turn) { st.peek = null; box.hidden = true; toast(e.message) } }
+    }
     const mount = () => {
+      peekShow = show
+      if (st.peek) show(st.peek, true)
       cv.dataset.mode = mode
       look2()
       addEventListener('keydown', press); addEventListener('keyup', release)
@@ -759,8 +816,8 @@ export async function flowPage(kit, path) {
     return h('aside', { cls: 'fpan' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, open.title), groupMenu(open)), h('p', { cls: 'mute small' }, `${plural(ids.length, 'экран', 'экрана', 'экранов')}, согласовано ${agreed(ids)}`),
       can && open.id !== NONE && h('div', { cls: 'row' }, h('button', { type: 'button', cls: 'btn sm', onclick: () => addDialog(open) }, ic('plus'), 'Экраны'), !open.parent_id && h('button', { type: 'button', cls: 'btn sm', onclick: () => groupDialog(null) }, ic('folder'), 'Группа внутри')),
       kids.length > 0 && [h('h3', null, 'Группы внутри'), kids.map((g) => h('a', { cls: 'ln', href: gurl(g) }, h('span', null, g.title), h('span', { cls: 'mute' }, String(g.screens.length))))],
-      h('h3', null, 'Что обсуждают'), shared.map((t) => h('a', { cls: 'ln', href: `#/t/${t.id}` }, h('span', null, ic('layers'), ' ', t.title), h('span', { cls: 'mute' }, { open: 'общая тема', waiting: 'ждёт согласия', again: 'проверьте' }[t.state]))), talks.length ? talks.map((s) => h('a', { cls: 'ln', href: `${url(s.id)}${s.talks > s.talks_done ? '/talk' : '/spec-ask'}` }, h('span', null, full(s)), h('span', { cls: 'mute' }, [s.talks > s.talks_done && `веток: ${s.talks - s.talks_done}`, s.questions > 0 && `вопросов: ${s.questions}`].filter(Boolean).join(', ')))) : !shared.length && h('p', { cls: 'mute small' }, 'Открытых обсуждений и вопросов нет'),
-      h('h3', null, gaps.length ? `Чего не хватает: ${gaps.length}` : 'Чего не хватает'), gaps.length > 0 && h('p', { cls: 'mute small' }, 'Эти кнопки есть, но не указано, что после них откроется.'), gaps.map((l) => h('div', { cls: 'gapbox' }, h('span', { cls: 'grow' }, h('b', null, l.action), h('small', null, `Кнопка на экране «${by.get(l.from).title}»`), l.note && h('small', null, l.note)), fixMenu(l))), h('button', { type: 'button', cls: 'btn sm', onclick: () => lackDialog() }, ic('plus'), 'Указать, чего не хватает'),
+      h('h3', null, 'Что обсуждают'), shared.map((t) => peekRow({ theme: t.id }, h('span', null, ic('layers'), ' ', t.title), h('span', { cls: 'mute' }, { open: 'общая тема', waiting: 'ждёт согласия', again: 'проверьте' }[t.state]))), talks.length ? talks.map((s) => peekRow({ id: s.id }, h('span', null, full(s)), h('span', { cls: 'mute' }, [s.talks > s.talks_done && `веток: ${s.talks - s.talks_done}`, s.questions > 0 && `вопросов: ${s.questions}`].filter(Boolean).join(', ')))) : !shared.length && h('p', { cls: 'mute small' }, 'Открытых обсуждений и вопросов нет'),
+      h('h3', null, gaps.length ? `Чего не хватает: ${gaps.length}` : 'Чего не хватает'), gaps.length > 0 && h('p', { cls: 'mute small' }, 'Эти кнопки есть, но не указано, что после них откроется.'), gaps.map((l) => h('div', { cls: 'gapbox' }, h('button', { type: 'button', cls: 'grow', title: 'Показать экран на схеме', onclick: () => peekShow({ id: l.from }) }, h('b', null, l.action), h('small', null, `Кнопка на экране «${by.get(l.from).title}»`), l.note && h('small', null, l.note)), fixMenu(l))), h('button', { type: 'button', cls: 'btn sm', onclick: () => lackDialog() }, ic('plus'), 'Указать, чего не хватает'),
       near.size > 0 && [h('h3', null, 'Связана с группами'), [...near].map(([g, x]) => h('button', { type: 'button', cls: 'ln', onclick: () => linksDialog(`${open.title} и ${g.title}`, [...x.in, ...x.out]) }, h('span', null, g.title), h('span', { cls: 'mute' }, [x.in.length && `${x.in.length} сюда`, x.out.length && `${x.out.length} отсюда`].filter(Boolean).join(', '))))])
   }
 
