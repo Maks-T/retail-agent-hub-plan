@@ -13,7 +13,7 @@ import { toCsv, toTsv } from './tables.ts'
 import { AppError, type User } from './types.ts'
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
-const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 // прототипы открываются в изоляции: без доступа к платформе, вместо localStorage даём временную память
 const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
 
@@ -118,7 +118,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   /** Агенту добавляем временные ссылки на картинки и файлы. */
   const withLinks = (user: User, screen: any) => {
     const link = (sha: string | null) => (sha ? cfg.publicUrl + auth.sign('GET', `/files/${sha}`, user) : null)
-    const ed = (e: any) => e && { ...e, phone_url: link(e.phone_sha), tablet_url: link(e.tablet_sha) }
+    const ed = (e: any) => e && { ...e, phone_url: link(e.phone_sha), tablet_url: link(e.tablet_sha), page_url: link(e.page_sha), page_download_url: e.page_sha ? cfg.publicUrl + auth.sign('GET', `/files/${e.page_sha}/raw`, user) : null }
     return { ...screen, link: linkTo(screen.id), polls: screen.polls.map((p: any) => ({ ...p, link: linkTo(screen.id, `poll-${p.id}`) })), actual: ed(screen.actual), proposal: ed(screen.proposal), notes: screen.notes.map((n: any) => ({ ...n, link: linkTo(screen.id, `note-${n.id}`), files: n.files.map((f: any) => ({ ...f, url: link(f.sha) })) })) }
   }
 

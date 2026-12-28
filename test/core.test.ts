@@ -406,3 +406,21 @@ test('прототип: версии, основа, только HTML, возв�
   old.adoptPrototype()
   assert.deepEqual(old.prototypes().map((p) => [p.n, p.sha]), [[1, a]])
 })
+
+test('UI kit: живая страница входит в редакцию и согласуется вместе с правилами', () => {
+  const { core, u } = make()
+  const file = (c: string, mime: string) => (core.addFile(u('maxim'), { sha: c.repeat(64), name: 'x', mime, size: 5 }), c.repeat(64))
+  const a = file('a', 'text/html'), b = file('b', 'text/html'), png = file('c', 'image/png')
+  const k = core.createScreen(u('maxim'), { id: 'ui-kit', title: 'UI kit', group: 'Общее', spec: { screen: ['#0a6cff'] } })
+  assert.throws(() => core.propose(u('maxim'), 'ui-kit', { base_n: 1, page_sha: png, why: 'x' }), err(400, /HTML/))
+  assert.throws(() => core.propose(u('maxim'), '41', { base_n: 1, page_sha: a, why: 'x' }), err(400, /ui-kit/))
+  acceptAll(core, k.edition_id!)
+  const p = core.propose(u('agent-maxim'), 'ui-kit', { base_n: 1, page_sha: a, why: 'страница' })
+  acceptAll(core, p.edition_id!)
+  core.propose(u('agent-vitaly'), 'ui-kit', { base_n: 2, page_sha: b, why: 'другая' })
+  const s = core.getScreen('ui-kit')
+  assert.deepEqual([s.actual!.page_sha, s.proposal!.page_sha, s.proposal!.shots_changed!.page], [a, b, true])
+  // правка правил страницу не теряет
+  core.propose(u('maxim'), 'ui-kit', { base_n: 3, spec: { goal: 'Единый вид' }, why: 'цель' })
+  assert.equal(core.getScreen('ui-kit').proposal!.page_sha, b)
+})

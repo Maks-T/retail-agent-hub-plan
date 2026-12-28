@@ -6,7 +6,7 @@ import { AppError, DEV_LABELS, KIT, SPEC_KEYS, type DevStatus, type Edition, typ
 
 type Row = Record<string, any>
 type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
-export type Proposal = { base_n?: number; spec?: unknown; phone_sha?: string | null; tablet_sha?: string | null; skip?: boolean; why?: string; kit_n?: number }
+export type Proposal = { base_n?: number; spec?: unknown; phone_sha?: string | null; tablet_sha?: string | null; page_sha?: string | null; skip?: boolean; why?: string; kit_n?: number }
 
 const ID = /^(общие|ui-kit|\d{1,4}[а-яёa-z]?)$/
 const text = (v: unknown, name: string, max: number, required = true) => {
@@ -95,7 +95,7 @@ export class Core {
       waiting: this.voters().filter((u) => !votes.some((v) => v.user_id === u.id)).map((u) => u.id),
       blocked: open.spec.ask.length > 0,
       diff: actual ? diffSpec(actual.spec, open.spec) : null,
-      shots_changed: actual ? { phone: actual.phone_sha !== open.phone_sha, tablet: actual.tablet_sha !== open.tablet_sha } : null,
+      shots_changed: actual ? { phone: actual.phone_sha !== open.phone_sha, tablet: actual.tablet_sha !== open.tablet_sha, page: actual.page_sha !== open.page_sha } : null,
       skip_changed: actual ? actual.skip !== open.skip : false,
     }
   }
@@ -303,8 +303,17 @@ export class Core {
       if (!f.mime.startsWith('image/')) throw new AppError(400, 'Снимок должен быть картинкой JPG, PNG, WebP или GIF')
       return String(v)
     }
-    const next = { spec, phone_sha: shot(p.phone_sha, from?.phone_sha), tablet_sha: shot(p.tablet_sha, from?.tablet_sha), skip: p.skip ?? from?.skip ?? false }
-    if (from && next.phone_sha === from.phone_sha && next.tablet_sha === from.tablet_sha && next.skip === from.skip && SPEC_KEYS.every((k) => JSON.stringify(spec[k]) === JSON.stringify(from.spec[k]))) return { unchanged: true, n: from.n }
+    const page = (v: unknown, old: string | null | undefined) => {
+      if (v === undefined) return old ?? null
+      if (v === null) return null
+      if (screen !== KIT) throw new AppError(400, 'page_sha: только для карточки ui-kit')
+      const f = this.file(String(v))
+      if (!f) throw new AppError(400, 'Страница не найдена: сначала загрузите файл')
+      if (f.mime !== 'text/html') throw new AppError(400, 'Страница UI kit: один файл HTML')
+      return f.sha
+    }
+    const next = { spec, page_sha: page(p.page_sha, from?.page_sha), phone_sha: shot(p.phone_sha, from?.phone_sha), tablet_sha: shot(p.tablet_sha, from?.tablet_sha), skip: p.skip ?? from?.skip ?? false }
+    if (from && next.phone_sha === from.phone_sha && next.tablet_sha === from.tablet_sha && next.page_sha === from.page_sha && next.skip === from.skip && SPEC_KEYS.every((k) => JSON.stringify(spec[k]) === JSON.stringify(from.spec[k]))) return { unchanged: true, n: from.n }
     const kit = screen === KIT ? null : this.kit()
     const drawn = (next.phone_sha && next.phone_sha !== from?.phone_sha) || (next.tablet_sha && next.tablet_sha !== from?.tablet_sha)
     if (p.kit_n !== undefined && p.kit_n !== null && !Number.isInteger(p.kit_n)) throw new AppError(400, 'kit_n: номер редакции UI kit')
@@ -315,7 +324,7 @@ export class Core {
     const open = this.byStatus(screen, 'proposed')
     if (open) this.db.prepare("UPDATE editions SET status = 'replaced' WHERE id = ?").run(open.id)
     const n = (last?.n ?? 0) + 1
-    const r = this.db.prepare("INSERT INTO editions(screen_id, n, status, skip, phone_sha, tablet_sha, spec, kit_n, why, author, at) VALUES (?,?,'proposed',?,?,?,?,?,?,?,?)").run(screen, n, next.skip ? 1 : 0, next.phone_sha, next.tablet_sha, JSON.stringify(spec), kitN, why, me.id, this.now())
+    const r = this.db.prepare("INSERT INTO editions(screen_id, n, status, skip, phone_sha, tablet_sha, page_sha, spec, kit_n, why, author, at) VALUES (?,?,'proposed',?,?,?,?,?,?,?,?,?)").run(screen, n, next.skip ? 1 : 0, next.phone_sha, next.tablet_sha, next.page_sha, JSON.stringify(spec), kitN, why, me.id, this.now())
     this.log(me, 'proposed', screen, { n, why, votes_reset: open ? this.votes(open.id).length : 0 })
     return { edition_id: Number(r.lastInsertRowid), n, changes: from ? diffSpec(from.spec, spec) : null }
   }

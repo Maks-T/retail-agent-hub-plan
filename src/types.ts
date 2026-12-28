@@ -21,6 +21,8 @@ export type Edition = {
   skip: boolean
   phone_sha: string | null
   tablet_sha: string | null
+  /** Живая страница UI kit, один файл HTML. У обычных экранов пусто. */
+  page_sha: string | null
   spec: Spec
   /** По какой редакции UI kit нарисованы снимки. */
   kit_n: number | null
