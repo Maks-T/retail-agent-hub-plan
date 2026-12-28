@@ -1,0 +1,71 @@
+export type User = { id: string; name: string; role: string; human: boolean; canVote: boolean; canDev: boolean }
+
+/** ТЗ экрана: один и тот же состав у людей и агентов. */
+export type Spec = {
+  goal: string
+  screen: string[]
+  rules: string[]
+  access: string
+  accept: string[]
+  ask: string[]
+}
+
+export type EditionStatus = 'proposed' | 'accepted' | 'rejected' | 'replaced'
+export type DevStatus = 'none' | 'doing' | 'review' | 'done'
+
+export type Edition = {
+  id: number
+  screen_id: string
+  n: number
+  status: EditionStatus
+  skip: boolean
+  phone_sha: string | null
+  tablet_sha: string | null
+  spec: Spec
+  /** По какой редакции UI kit нарисованы снимки. */
+  kit_n: number | null
+  why: string
+  author: string
+  at: string
+  accepted_at: string | null
+  reason: string | null
+}
+
+export type Vote = { edition_id: number; user_id: string; vote: 'yes' | 'no'; reason: string | null; at: string }
+export type FileRef = { sha: string; name: string; mime: string; size: number }
+export type Note = { id: number; screen_id: string; text: string; author: string; at: string; edited_at: string | null; files: FileRef[] }
+export type Poll = {
+  id: number; screen_id: string; question: string; options: string[]; multi: boolean; author: string; at: string; closed_at: string | null; closed_by: string | null
+  votes: { user_id: string; choices: number[]; at: string }[]
+}
+export type Event = { id: number; at: string; actor: string; kind: string; screen_id: string | null; data: Record<string, unknown> }
+
+export const SPEC_LABELS: Record<keyof Spec, string> = {
+  goal: 'Цель',
+  screen: 'Что на экране',
+  rules: 'Правила',
+  access: 'Права и журнал действий',
+  accept: 'Приёмка',
+  ask: 'Решить',
+}
+export const KIT = 'ui-kit'
+/** UI kit хранится как обычная карточка с тем же согласованием, отличаются только подписи полей. */
+export const KIT_LABELS: Record<keyof Spec, string> = {
+  goal: 'Назначение',
+  screen: 'Значения и компоненты',
+  rules: 'Правила',
+  access: 'Исключения и изменения',
+  accept: 'Проверка экрана',
+  ask: 'Решить',
+}
+export const labelsFor = (id: string) => (id === KIT ? KIT_LABELS : SPEC_LABELS)
+export const SPEC_KEYS = Object.keys(SPEC_LABELS) as (keyof Spec)[]
+export const DEV_LABELS: Record<DevStatus, string> = { none: 'Не начато', doing: 'В работе', review: 'На проверке', done: 'Готово' }
+
+export class AppError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}

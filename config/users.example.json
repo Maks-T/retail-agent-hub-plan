@@ -1,0 +1,8 @@
+[
+  { "id": "vitaly", "name": "Виталий", "role": "Заказчик", "human": true, "canVote": true, "canDev": false },
+  { "id": "andrey", "name": "Андрей", "role": "Менеджер проекта", "human": true, "canVote": true, "canDev": true },
+  { "id": "maxim", "name": "Максим", "role": "Архитектор", "human": true, "canVote": true, "canDev": true },
+  { "id": "agent-vitaly", "name": "Агент Виталия", "role": "ИИ", "human": false, "canVote": false, "canDev": false },
+  { "id": "agent-andrey", "name": "Агент Андрея", "role": "ИИ", "human": false, "canVote": false, "canDev": false },
+  { "id": "agent-maxim", "name": "Агент Максима", "role": "ИИ", "human": false, "canVote": false, "canDev": true }
+]

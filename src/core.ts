@@ -1,0 +1,443 @@
+import type { Db } from './db.ts'
+import { cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
+import { AppError, DEV_LABELS, KIT, SPEC_KEYS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type User, type Vote } from './types.ts'
+
+type Row = Record<string, any>
+type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
+export type Proposal = { base_n?: number; spec?: unknown; phone_sha?: string | null; tablet_sha?: string | null; skip?: boolean; why?: string; kit_n?: number }
+
+const ID = /^(общие|ui-kit|\d{1,4}[а-яёa-z]?)$/
+const text = (v: unknown, name: string, max: number, required = true) => {
+  if (v === undefined || v === null) v = ''
+  if (typeof v !== 'string') throw new AppError(400, `${name}: нужен текст`)
+  const s = v.trim()
+  if (required && !s) throw new AppError(400, `${name}: заполните поле`)
+  if (s.length > max) throw new AppError(400, `${name}: не больше ${max} знаков`)
+  return s
+}
+
+/** Все правила платформы. Страницы, API и MCP меняют данные только через этот класс. */
+export class Core {
+  db: Db
+  users: Map<string, User>
+  onEvent: (e: Event) => void = () => {}
+  now: () => string = () => new Date().toISOString()
+
+  constructor(db: Db, users: User[]) {
+    this.db = db
+    this.users = new Map(users.map((u) => [u.id, u]))
+    if (!this.voters().length) throw new Error('В списке участников нет никого с правом голоса')
+    if (users.some((u) => u.canVote && !u.human)) throw new Error('Голосовать могут только люди: проверьте config/users.json')
+  }
+
+  voters() {
+    return [...this.users.values()].filter((u) => u.canVote)
+  }
+
+  private tx<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE')
+    const pending: Event[] = []
+    const prev = this.pending
+    this.pending = pending
+    try {
+      const r = fn()
+      this.db.exec('COMMIT')
+      this.pending = prev
+      for (const e of pending) this.onEvent(e)
+      return r
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      this.pending = prev
+      throw e
+    }
+  }
+  private pending: Event[] | null = null
+
+  private log(actor: User, kind: string, screen_id: string | null, data: Record<string, unknown> = {}) {
+    const at = this.now()
+    const r = this.db.prepare('INSERT INTO events(at, actor, kind, screen_id, data) VALUES (?,?,?,?,?)').run(at, actor.id, kind, screen_id, JSON.stringify(data))
+    this.pending!.push({ id: Number(r.lastInsertRowid), at, actor: actor.id, kind, screen_id, data })
+  }
+
+  // ---------- чтение ----------
+
+  private edition(r: Row | undefined): Edition | null {
+    return r ? ({ ...r, skip: !!r.skip, spec: JSON.parse(r.spec) } as Edition) : null
+  }
+  private screenRow(id: string): Screen {
+    const r = this.db.prepare('SELECT * FROM screens WHERE id = ?').get(String(id)) as Row | undefined
+    if (!r) throw new AppError(404, `Экрана №${id} нет`)
+    return { ...r, spec_changed: !!r.spec_changed } as Screen
+  }
+  private latest(screen: string) {
+    return this.edition(this.db.prepare('SELECT * FROM editions WHERE screen_id = ? ORDER BY n DESC LIMIT 1').get(screen) as Row)
+  }
+  private byStatus(screen: string, status: string) {
+    return this.edition(this.db.prepare('SELECT * FROM editions WHERE screen_id = ? AND status = ?').get(screen, status) as Row)
+  }
+  votes(edition: number): Vote[] {
+    return this.db.prepare('SELECT * FROM votes WHERE edition_id = ? ORDER BY at').all(edition) as unknown as Vote[]
+  }
+
+  /** Предложение с голосами и отличиями от действующей редакции. */
+  private proposalView(open: Edition | null, actual: Edition | null) {
+    if (!open) return null
+    const votes = this.votes(open.id)
+    return {
+      ...open,
+      votes,
+      waiting: this.voters().filter((u) => !votes.some((v) => v.user_id === u.id)).map((u) => u.id),
+      blocked: open.spec.ask.length > 0,
+      diff: actual ? diffSpec(actual.spec, open.spec) : null,
+      shots_changed: actual ? { phone: actual.phone_sha !== open.phone_sha, tablet: actual.tablet_sha !== open.tablet_sha } : null,
+      skip_changed: actual ? actual.skip !== open.skip : false,
+    }
+  }
+
+  listScreens(me?: User) {
+    const eds = new Map<string, { actual: Edition | null; open: Edition | null; last: number }>()
+    for (const r of this.db.prepare("SELECT * FROM editions WHERE status IN ('accepted','proposed')").all() as Row[]) {
+      const e = this.edition(r)!
+      const x = eds.get(e.screen_id) ?? { actual: null, open: null, last: 0 }
+      if (e.status === 'accepted') x.actual = e
+      else x.open = e
+      eds.set(e.screen_id, x)
+    }
+    const votes = new Map<number, Vote[]>()
+    for (const v of this.db.prepare("SELECT v.* FROM votes v JOIN editions e ON e.id = v.edition_id WHERE e.status = 'proposed' ORDER BY v.at").all() as unknown as Vote[]) votes.set(v.edition_id, [...(votes.get(v.edition_id) ?? []), v])
+    const polls = new Map((this.db.prepare('SELECT p.screen_id, count(*) c, count(*) - count(v.user_id) w FROM polls p LEFT JOIN poll_votes v ON v.poll_id = p.id AND v.user_id = ? WHERE p.closed_at IS NULL GROUP BY p.screen_id').all(me?.id ?? '') as Row[]).map((r) => [r.screen_id, r]))
+    const notes = new Map((this.db.prepare('SELECT screen_id, count(*) c FROM notes GROUP BY screen_id').all() as Row[]).map((r) => [r.screen_id, r.c]))
+    return (this.db.prepare('SELECT * FROM screens ORDER BY sort, id').all() as Row[]).map((s) => {
+      const { actual, open } = eds.get(s.id) ?? { actual: null, open: null }
+      const cur = open ?? actual
+      const v = open ? (votes.get(open.id) ?? []) : []
+      return {
+        id: s.id as string,
+        title: s.title as string,
+        group: s.grp as string,
+        priority: s.priority as number | null,
+        base: s.base as string,
+        dev: s.dev as DevStatus,
+        spec_changed: !!s.spec_changed,
+        state: (actual ? (open ? 'changing' : 'accepted') : open ? 'proposed' : 'empty') as 'changing' | 'accepted' | 'proposed' | 'empty',
+        skip: !!cur?.skip,
+        has_spec: cur ? hasSpec(cur.spec) : false,
+        questions: cur?.spec.ask.length ?? 0,
+        actual_n: actual?.n ?? null,
+        open: open ? { id: open.id, n: open.n, author: open.author, at: open.at, votes: v.map((x) => ({ user_id: x.user_id, vote: x.vote })) } : null,
+        waits_me: !!(me?.canVote && open && !v.some((x) => x.user_id === me.id)),
+        phone_sha: cur?.phone_sha ?? null,
+        tablet_sha: cur?.tablet_sha ?? null,
+        notes: (notes.get(s.id) ?? 0) as number,
+        polls: (polls.get(s.id)?.c ?? 0) as number,
+        polls_wait_me: (me?.human ? (polls.get(s.id)?.w ?? 0) : 0) as number,
+      }
+    })
+  }
+
+  /** Поиск по названию, ТЗ и обсуждению. Возвращает номера экранов. */
+  search(q: string): string[] {
+    const words = q.toLocaleLowerCase('ru').split(/\s+/).filter(Boolean)
+    if (!words.length) return []
+    const hay = new Map<string, string>()
+    const add = (id: string, t: string) => hay.set(id, (hay.get(id) ?? '') + ' ' + t.toLocaleLowerCase('ru'))
+    for (const s of this.db.prepare('SELECT id, title, grp FROM screens').all() as Row[]) add(s.id, `№${s.id} ${s.title} ${s.grp}`)
+    for (const e of this.db.prepare("SELECT screen_id, spec, why FROM editions WHERE status IN ('accepted','proposed')").all() as Row[]) add(e.screen_id, `${(Object.values(JSON.parse(e.spec)) as any[]).flat().join(' ')} ${e.why}`)
+    for (const n of this.db.prepare('SELECT screen_id, text FROM notes').all() as Row[]) add(n.screen_id, n.text)
+    for (const p of this.db.prepare('SELECT screen_id, question, options FROM polls').all() as Row[]) add(p.screen_id, `${p.question} ${JSON.parse(p.options).join(' ')}`)
+    return [...hay].filter(([, t]) => words.every((w) => t.includes(w))).map(([id]) => id)
+  }
+
+  getScreen(id: string) {
+    const s = this.screenRow(id)
+    const actual = this.byStatus(s.id, 'accepted')
+    const open = this.byStatus(s.id, 'proposed')
+    const history = (this.db.prepare('SELECT * FROM editions WHERE screen_id = ? ORDER BY n DESC').all(s.id) as Row[]).map((r) => {
+      const e = this.edition(r)!
+      return { ...e, votes: this.votes(e.id) }
+    })
+    return {
+      id: s.id, title: s.title, group: s.grp, priority: s.priority, base: s.base, dev: s.dev, spec_changed: s.spec_changed,
+      kit: s.id === KIT ? null : this.kit(),
+      latest_n: history[0]?.n ?? 0,
+      actual,
+      proposal: this.proposalView(open, actual),
+      notes: this.notes(s.id),
+      polls: this.polls(s.id),
+      history,
+    }
+  }
+
+  /** Действующий UI kit, а пока его не согласовали, предложенный. */
+  kit() {
+    const actual = this.byStatus(KIT, 'accepted')
+    const ed = actual ?? this.byStatus(KIT, 'proposed')
+    return ed ? { n: ed.n, accepted: !!actual } : null
+  }
+
+  notes(screen: string): Note[] {
+    return (this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((n) => ({ ...n, files: JSON.parse(n.files) }) as Note)
+  }
+
+  polls(screen: string): Poll[] {
+    return (this.db.prepare('SELECT * FROM polls WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((p) => ({ ...p, options: JSON.parse(p.options), multi: !!p.multi, votes: this.pollVotes(p.id) }) as Poll)
+  }
+  pollVotes(poll: number): Poll['votes'] {
+    return (this.db.prepare('SELECT user_id, choices, at FROM poll_votes WHERE poll_id = ? ORDER BY at, user_id').all(poll) as Row[]).map((v) => ({ user_id: v.user_id, choices: JSON.parse(v.choices), at: v.at }))
+  }
+  private openPoll(id: number) {
+    const p = this.db.prepare('SELECT * FROM polls WHERE id = ?').get(id) as Row | undefined
+    if (!p) throw new AppError(404, 'Опроса нет')
+    if (p.closed_at) throw new AppError(409, 'Опрос уже закрыт')
+    return p
+  }
+
+  events(since: number, limit = 200): Event[] {
+    return (this.db.prepare('SELECT * FROM (SELECT * FROM events WHERE id > ? ORDER BY id DESC LIMIT ?) ORDER BY id').all(since, limit) as Row[]).map((e) => ({ ...e, data: JSON.parse(e.data) }) as Event)
+  }
+  eventsSince(date: string, limit = 500): Event[] {
+    const d = new Date(date)
+    if (Number.isNaN(+d)) throw new AppError(400, 'Дата не распознана, пример: 2026-12-28')
+    return (this.db.prepare('SELECT * FROM events WHERE at >= ? ORDER BY id LIMIT ?').all(d.toISOString(), limit) as Row[]).map((e) => ({ ...e, data: JSON.parse(e.data) }) as Event)
+  }
+  seen(me: User) {
+    return ((this.db.prepare('SELECT event_id FROM seen WHERE user_id = ?').get(me.id) as Row)?.event_id ?? 0) as number
+  }
+  markSeen(me: User, event: number) {
+    if (!Number.isInteger(event) || event < 0) throw new AppError(400, 'Неверный номер события')
+    this.db.prepare('INSERT INTO seen VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET event_id = max(event_id, excluded.event_id)').run(me.id, event)
+  }
+
+  // ---------- изменения ----------
+
+  createScreen(me: User, input: { id?: string; title?: string; group?: string; priority?: number | null; base?: string } & Proposal) {
+    const title = text(input.title, 'Название', 200)
+    const grp = text(input.group, 'Группа', 200)
+    const priority = this.priority(input.priority)
+    return this.tx(() => {
+      const max = (this.db.prepare('SELECT max(CAST(id AS INTEGER)) m, max(sort) s FROM screens').get() as Row) ?? {}
+      const id = input.id ? String(input.id).trim().toLocaleLowerCase('ru') : String((max.m ?? 0) + 1)
+      if (!ID.test(id)) throw new AppError(400, 'Номер экрана: число, можно с одной буквой, например 41 или 4а')
+      if (this.db.prepare('SELECT 1 FROM screens WHERE id = ?').get(id)) throw new AppError(409, `Экран №${id} уже есть`)
+      this.db.prepare('INSERT INTO screens(id, title, grp, priority, sort, base) VALUES (?,?,?,?,?,?)').run(id, title, grp, priority, (max.s ?? 0) + 1, text(input.base, 'Основа', 200, false))
+      this.log(me, 'screen', id, { title })
+      const r = this.proposeIn(me, id, { ...input, base_n: 0 }, true)
+      return { id, ...r }
+    })
+  }
+
+  private priority(v: unknown) {
+    if (v === undefined || v === null || v === '') return null
+    if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 999) throw new AppError(400, 'Приоритет: целое число от 1 до 999')
+    return v as number
+  }
+
+  updateScreen(me: User, id: string, patch: { title?: string; group?: string; priority?: number | null }) {
+    if (!me.human && !me.canDev) throw new AppError(403, 'Название, группу и приоритет меняют люди')
+    return this.tx(() => {
+      const s = this.screenRow(id)
+      const next = {
+        title: patch.title === undefined ? s.title : text(patch.title, 'Название', 200),
+        grp: patch.group === undefined ? s.grp : text(patch.group, 'Группа', 200),
+        priority: patch.priority === undefined ? s.priority : this.priority(patch.priority),
+      }
+      const changed: Record<string, unknown> = {}
+      for (const k of ['title', 'grp', 'priority'] as const) if (next[k] !== s[k]) changed[k] = { from: s[k], to: next[k] }
+      if (!Object.keys(changed).length) return { unchanged: true }
+      this.db.prepare('UPDATE screens SET title = ?, grp = ?, priority = ? WHERE id = ?').run(next.title, next.grp, next.priority, s.id)
+      this.log(me, 'meta', s.id, changed)
+      return { ok: true }
+    })
+  }
+
+  /** Новая редакция. Не присланные части берутся из последней редакции экрана. */
+  propose(me: User, screen: string, p: Proposal) {
+    return this.tx(() => this.proposeIn(me, this.screenRow(screen).id, p))
+  }
+
+  private proposeIn(me: User, screen: string, p: Proposal, first = false) {
+    const last = this.latest(screen)
+    // отклонённую редакцию не продолжаем: берём действующую
+    const from = last && last.status !== 'rejected' ? last : this.byStatus(screen, 'accepted')
+    if ((last?.n ?? 0) !== (p.base_n ?? (last ? -1 : 0))) {
+      throw new AppError(409, p.base_n === undefined ? `Укажите base_n: номер редакции, которую вы прочитали. Сейчас последняя ${last!.n}` : `Экран уже изменили: последняя редакция ${last?.n ?? 0}, вы читали ${p.base_n}. Прочитайте экран заново`)
+    }
+    if (p.skip !== undefined && typeof p.skip !== 'boolean') throw new AppError(400, 'skip: true или false')
+    const spec = { ...emptySpec(), ...(from?.spec ?? {}), ...cleanSpec(p.spec) }
+    const shot = (v: unknown, old: string | null | undefined) => {
+      if (v === undefined) return old ?? null
+      if (v === null) return null
+      const f = this.db.prepare('SELECT mime FROM files WHERE sha = ?').get(String(v)) as Row | undefined
+      if (!f) throw new AppError(400, 'Снимок не найден: сначала загрузите файл')
+      if (!f.mime.startsWith('image/')) throw new AppError(400, 'Снимок должен быть картинкой JPG, PNG, WebP или GIF')
+      return String(v)
+    }
+    const next = { spec, phone_sha: shot(p.phone_sha, from?.phone_sha), tablet_sha: shot(p.tablet_sha, from?.tablet_sha), skip: p.skip ?? from?.skip ?? false }
+    if (from && next.phone_sha === from.phone_sha && next.tablet_sha === from.tablet_sha && next.skip === from.skip && SPEC_KEYS.every((k) => JSON.stringify(spec[k]) === JSON.stringify(from.spec[k]))) return { unchanged: true, n: from.n }
+    const kit = screen === KIT ? null : this.kit()
+    const drawn = (next.phone_sha && next.phone_sha !== from?.phone_sha) || (next.tablet_sha && next.tablet_sha !== from?.tablet_sha)
+    if (p.kit_n !== undefined && p.kit_n !== null && !Number.isInteger(p.kit_n)) throw new AppError(400, 'kit_n: номер редакции UI kit')
+    // агент не может прислать рисунок экрана, не прочитав действующий UI kit
+    if (!me.human && drawn && kit && p.kit_n !== kit.n) throw new AppError(409, `Новый снимок делают по UI kit. Прочитайте его (get_ui_kit), приведите экран к нему и передайте kit_n: ${kit.n}`)
+    const kitN = drawn ? (p.kit_n ?? null) : (from?.kit_n ?? null)
+    const why = text(p.why, 'Почему меняем', 2000, !first && !!last)
+    const open = this.byStatus(screen, 'proposed')
+    if (open) this.db.prepare("UPDATE editions SET status = 'replaced' WHERE id = ?").run(open.id)
+    const n = (last?.n ?? 0) + 1
+    const r = this.db.prepare("INSERT INTO editions(screen_id, n, status, skip, phone_sha, tablet_sha, spec, kit_n, why, author, at) VALUES (?,?,'proposed',?,?,?,?,?,?,?,?)").run(screen, n, next.skip ? 1 : 0, next.phone_sha, next.tablet_sha, JSON.stringify(spec), kitN, why, me.id, this.now())
+    this.log(me, 'proposed', screen, { n, why, votes_reset: open ? this.votes(open.id).length : 0 })
+    return { edition_id: Number(r.lastInsertRowid), n, changes: from ? diffSpec(from.spec, spec) : null }
+  }
+
+  vote(me: User, edition: number, vote: 'yes' | 'no', reason?: string) {
+    return this.tx(() => this.voteIn(me, edition, vote, reason))
+  }
+
+  /** Согласование блоком: одни приняты, для остальных возвращается причина. */
+  voteMany(me: User, editions: number[]) {
+    if (!Array.isArray(editions) || !editions.length || editions.length > 500) throw new AppError(400, 'Выберите от 1 до 500 экранов')
+    this.mustVote(me)
+    const done: number[] = []
+    const failed: { edition_id: number; error: string }[] = []
+    for (const id of editions) {
+      try {
+        this.vote(me, id, 'yes')
+        done.push(id)
+      } catch (e) {
+        if (!(e instanceof AppError)) throw e
+        failed.push({ edition_id: id, error: e.message })
+      }
+    }
+    return { done, failed }
+  }
+
+  private mustVote(me: User) {
+    if (!me.human || !me.canVote) throw new AppError(403, 'Согласовывают только люди')
+  }
+
+  private voteIn(me: User, id: number, vote: 'yes' | 'no', reason?: string) {
+    this.mustVote(me)
+    if (vote !== 'yes' && vote !== 'no') throw new AppError(400, 'Голос: yes или no')
+    const e = this.edition(this.db.prepare('SELECT * FROM editions WHERE id = ?').get(id) as Row)
+    if (!e) throw new AppError(404, 'Редакции нет')
+    if (e.status !== 'proposed') throw new AppError(409, e.status === 'replaced' ? 'ТЗ изменилось, прочитайте новую редакцию' : 'Эта редакция уже закрыта')
+    if (vote === 'yes' && e.spec.ask.length) throw new AppError(409, 'Сначала закройте вопросы в поле «Решить»')
+    const why = text(reason, 'Причина', 2000, vote === 'no')
+    this.db.prepare('INSERT INTO votes VALUES (?,?,?,?,?) ON CONFLICT(edition_id, user_id) DO UPDATE SET vote = excluded.vote, reason = excluded.reason, at = excluded.at').run(id, me.id, vote, why || null, this.now())
+    this.log(me, 'vote', e.screen_id, { n: e.n, vote, reason: why || undefined })
+    const votes = this.votes(id)
+    const accepted = this.voters().every((u) => votes.some((v) => v.user_id === u.id && v.vote === 'yes'))
+    if (accepted) {
+      const old = this.byStatus(e.screen_id, 'accepted')
+      if (old) this.db.prepare("UPDATE editions SET status = 'replaced' WHERE id = ?").run(old.id)
+      this.db.prepare("UPDATE editions SET status = 'accepted', accepted_at = ? WHERE id = ?").run(this.now(), id)
+      const s = this.screenRow(e.screen_id)
+      if (s.dev !== 'none') this.db.prepare('UPDATE screens SET spec_changed = 1, dev = ? WHERE id = ?').run(s.dev === 'done' ? 'none' : s.dev, s.id)
+      this.log(me, 'accepted', e.screen_id, { n: e.n, skip: e.skip })
+    }
+    return { accepted, votes }
+  }
+
+  reject(me: User, id: number, reason: string) {
+    return this.tx(() => {
+      const e = this.edition(this.db.prepare('SELECT * FROM editions WHERE id = ?').get(id) as Row)
+      if (!e) throw new AppError(404, 'Редакции нет')
+      if (!me.human && e.author !== me.id) throw new AppError(403, 'Агент может отозвать только своё предложение')
+      if (e.status !== 'proposed') throw new AppError(409, 'Эта редакция уже закрыта')
+      const why = text(reason, 'Причина', 2000)
+      this.db.prepare("UPDATE editions SET status = 'rejected', reason = ? WHERE id = ?").run(why, id)
+      this.log(me, 'rejected', e.screen_id, { n: e.n, reason: why })
+      return { ok: true }
+    })
+  }
+
+  setDev(me: User, id: string, dev: DevStatus) {
+    if (!me.canDev) throw new AppError(403, 'Статус разработки меняют Андрей, Максим и агент Максима')
+    if (!Object.hasOwn(DEV_LABELS, dev)) throw new AppError(400, 'Статус: none, doing, review или done')
+    return this.tx(() => {
+      const s = this.screenRow(id)
+      const actual = this.byStatus(s.id, 'accepted')
+      if (!actual) throw new AppError(409, 'Сначала согласуйте ТЗ: разрабатывать по непринятому нельзя')
+      if (actual.skip) throw new AppError(409, 'Решено не делать этот экран')
+      if (s.dev === dev && !s.spec_changed) return { unchanged: true }
+      this.db.prepare('UPDATE screens SET dev = ?, spec_changed = 0 WHERE id = ?').run(dev, s.id)
+      this.log(me, 'dev', s.id, { from: s.dev, to: dev, n: actual.n })
+      return { ok: true }
+    })
+  }
+
+  addNote(me: User, screen: string, body: string, files: string[] = []) {
+    return this.tx(() => {
+      const s = this.screenRow(screen)
+      if (!Array.isArray(files) || files.length > 20) throw new AppError(400, 'Не больше 20 файлов')
+      const refs = files.map((sha) => {
+        const f = this.db.prepare('SELECT sha, name, mime, size FROM files WHERE sha = ?').get(String(sha)) as unknown as FileRef | undefined
+        if (!f) throw new AppError(400, 'Файл не найден: сначала загрузите его')
+        return { ...f }
+      })
+      const t = text(body, 'Комментарий', 10000, !refs.length)
+      const r = this.db.prepare('INSERT INTO notes(screen_id, text, author, at, files) VALUES (?,?,?,?,?)').run(s.id, t, me.id, this.now(), JSON.stringify(refs))
+      this.log(me, 'note', s.id, { note_id: Number(r.lastInsertRowid), text: t.slice(0, 200), files: refs.length })
+      return { note_id: Number(r.lastInsertRowid) }
+    })
+  }
+
+  editNote(me: User, id: number, body: string) {
+    return this.tx(() => {
+      const n = this.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as Row | undefined
+      if (!n) throw new AppError(404, 'Комментария нет')
+      if (n.author !== me.id) throw new AppError(403, 'Править можно только свой комментарий')
+      const t = text(body, 'Комментарий', 10000)
+      this.db.prepare('UPDATE notes SET text = ?, edited_at = ? WHERE id = ?').run(t, this.now(), id)
+      this.log(me, 'note_edit', n.screen_id, { note_id: id, before: n.text })
+      return { ok: true }
+    })
+  }
+
+  /** Опрос помогает выбрать, но ТЗ не меняет: итог вносят новой редакцией. */
+  createPoll(me: User, screen: string, input: { question?: string; options?: unknown; multi?: unknown }) {
+    const question = text(input.question, 'Вопрос', 500)
+    if (!Array.isArray(input.options)) throw new AppError(400, 'Варианты: нужен список')
+    const options = input.options.map((o) => text(o, 'Вариант', 200))
+    if (options.length < 2 || options.length > 10) throw new AppError(400, 'Нужно от 2 до 10 вариантов')
+    if (new Set(options).size !== options.length) throw new AppError(400, 'Варианты не должны повторяться')
+    if (input.multi !== undefined && typeof input.multi !== 'boolean') throw new AppError(400, 'multi: true или false')
+    return this.tx(() => {
+      const s = this.screenRow(screen)
+      const r = this.db.prepare('INSERT INTO polls(screen_id, question, options, multi, author, at) VALUES (?,?,?,?,?,?)').run(s.id, question, JSON.stringify(options), input.multi ? 1 : 0, me.id, this.now())
+      this.log(me, 'poll', s.id, { poll_id: Number(r.lastInsertRowid), question })
+      return { poll_id: Number(r.lastInsertRowid) }
+    })
+  }
+
+  answerPoll(me: User, id: number, choices: unknown) {
+    if (!me.human) throw new AppError(403, 'На опросы отвечают только люди')
+    return this.tx(() => {
+      const p = this.openPoll(id)
+      const options = JSON.parse(p.options) as string[]
+      if (!Array.isArray(choices) || !choices.length || choices.some((c) => !Number.isInteger(c) || c < 0 || c >= options.length)) throw new AppError(400, 'Выберите вариант')
+      const list = [...new Set(choices as number[])].sort((a, b) => a - b)
+      if (!p.multi && list.length > 1) throw new AppError(400, 'Здесь можно выбрать только один вариант')
+      this.db.prepare('INSERT INTO poll_votes VALUES (?,?,?,?) ON CONFLICT(poll_id, user_id) DO UPDATE SET choices = excluded.choices, at = excluded.at').run(id, me.id, JSON.stringify(list), this.now())
+      this.log(me, 'poll_vote', p.screen_id, { poll_id: id, question: p.question, answer: list.map((i) => options[i]) })
+      return { votes: this.pollVotes(id) }
+    })
+  }
+
+  closePoll(me: User, id: number) {
+    return this.tx(() => {
+      const p = this.openPoll(id)
+      if (!me.human && p.author !== me.id) throw new AppError(403, 'Агент может закрыть только свой опрос')
+      this.db.prepare('UPDATE polls SET closed_at = ?, closed_by = ? WHERE id = ?').run(this.now(), me.id, id)
+      this.log(me, 'poll_closed', p.screen_id, { poll_id: id, question: p.question })
+      return { ok: true }
+    })
+  }
+
+  addFile(me: User, f: FileRef) {
+    this.db.prepare('INSERT INTO files VALUES (?,?,?,?,?,?) ON CONFLICT(sha) DO NOTHING').run(f.sha, f.name, f.mime, f.size, me.id, this.now())
+  }
+  file(sha: string) {
+    return this.db.prepare('SELECT * FROM files WHERE sha = ?').get(sha) as unknown as (FileRef & { author: string; at: string }) | undefined
+  }
+}

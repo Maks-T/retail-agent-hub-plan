@@ -1,0 +1,27 @@
+[Unit]
+Description=Платформа ТЗ
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=plan
+Group=plan
+WorkingDirectory=/opt/plan-app
+Environment=HOME=/var/lib/plan NODE_NO_WARNINGS=1
+Environment=PLAN_ENV=/var/lib/plan/app.env
+ExecStart=/usr/bin/node src/index.ts
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+MemoryMax=768M
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/plan
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

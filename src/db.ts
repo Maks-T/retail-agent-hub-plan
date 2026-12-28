@@ -1,0 +1,48 @@
+import { DatabaseSync } from 'node:sqlite'
+
+export type Db = DatabaseSync
+
+export function openDb(path: string): Db {
+  const db = new DatabaseSync(path)
+  db.exec(`
+    PRAGMA busy_timeout = 5000;
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS screens (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, grp TEXT NOT NULL, priority INTEGER, sort REAL NOT NULL,
+      base TEXT NOT NULL DEFAULT '', dev TEXT NOT NULL DEFAULT 'none', spec_changed INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS editions (
+      id INTEGER PRIMARY KEY, screen_id TEXT NOT NULL REFERENCES screens(id), n INTEGER NOT NULL, status TEXT NOT NULL,
+      skip INTEGER NOT NULL DEFAULT 0, phone_sha TEXT, tablet_sha TEXT, spec TEXT NOT NULL, kit_n INTEGER, why TEXT NOT NULL DEFAULT '',
+      author TEXT NOT NULL, at TEXT NOT NULL, accepted_at TEXT, reason TEXT, UNIQUE(screen_id, n)
+    );
+    -- одно открытое предложение и одна актуальная редакция на экран: гарантирует сама база
+    CREATE UNIQUE INDEX IF NOT EXISTS one_open ON editions(screen_id) WHERE status = 'proposed';
+    CREATE UNIQUE INDEX IF NOT EXISTS one_actual ON editions(screen_id) WHERE status = 'accepted';
+    CREATE TABLE IF NOT EXISTS votes (
+      edition_id INTEGER NOT NULL REFERENCES editions(id), user_id TEXT NOT NULL, vote TEXT NOT NULL, reason TEXT, at TEXT NOT NULL,
+      PRIMARY KEY (edition_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS notes (
+      id INTEGER PRIMARY KEY, screen_id TEXT NOT NULL REFERENCES screens(id), text TEXT NOT NULL, author TEXT NOT NULL,
+      at TEXT NOT NULL, edited_at TEXT, files TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE INDEX IF NOT EXISTS notes_screen ON notes(screen_id);
+    CREATE TABLE IF NOT EXISTS polls (
+      id INTEGER PRIMARY KEY, screen_id TEXT NOT NULL REFERENCES screens(id), question TEXT NOT NULL, options TEXT NOT NULL, multi INTEGER NOT NULL,
+      author TEXT NOT NULL, at TEXT NOT NULL, closed_at TEXT, closed_by TEXT
+    );
+    CREATE INDEX IF NOT EXISTS polls_screen ON polls(screen_id);
+    CREATE TABLE IF NOT EXISTS poll_votes (
+      poll_id INTEGER NOT NULL REFERENCES polls(id), user_id TEXT NOT NULL, choices TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (poll_id, user_id)
+    );
+    CREATE TABLE IF NOT EXISTS files (sha TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, screen_id TEXT, data TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS seen (user_id TEXT PRIMARY KEY, event_id INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS passwords (user_id TEXT PRIMARY KEY, hash TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created TEXT NOT NULL, used TEXT);
+  `)
+  return db
+}

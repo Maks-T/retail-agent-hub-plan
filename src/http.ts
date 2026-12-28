@@ -1,0 +1,248 @@
+import { createReadStream, readFileSync, statSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { extname, join } from 'node:path'
+import { Auth } from './auth.ts'
+import type { Config } from './config.ts'
+import { Core } from './core.ts'
+import type { Db } from './db.ts'
+import { collect, toMarkdown, toZip } from './export.ts'
+import { Files } from './files.ts'
+import { guide, guideText } from './guide.ts'
+import { Hub } from './hub.ts'
+import { AppError, type User } from './types.ts'
+
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
+const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+// прототипы открываются в изоляции: без доступа к платформе, вместо localStorage даём временную память
+const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
+
+export function createApp(cfg: Config, db: Db, users: User[]) {
+  const core = new Core(db, users)
+  const auth = new Auth(db, core.users)
+  const files = new Files(cfg.hubDir)
+  const hub = new Hub(core, cfg.hubDir, cfg.gitPush)
+  const live = new Set<ServerResponse>()
+  const secure = cfg.publicUrl.startsWith('https:')
+  const COOKIE = secure ? '__Host-plan' : 'plan'
+  const origin = new URL(cfg.publicUrl).origin
+
+  const say = (data: unknown) => {
+    for (const r of live) r.write(`data: ${JSON.stringify(data)}\n\n`)
+  }
+  core.onEvent = (e) => {
+    hub.touch(e.screen_id, e.at, e.kind === 'accepted')
+    say({ type: 'event', event: e })
+  }
+  hub.onState = () => say({ type: 'storage', storage: hub.state })
+  const beat = setInterval(() => { for (const r of live) r.write(': ok\n\n') }, 25_000)
+  beat.unref()
+
+  const json = (res: ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(JSON.stringify(body))
+  }
+  const body = async (req: IncomingMessage): Promise<any> => {
+    if (!/^application\/json\b/.test(req.headers['content-type'] ?? '')) throw new AppError(415, 'Нужен Content-Type: application/json')
+    const parts: Buffer[] = []
+    let size = 0
+    for await (const c of req) {
+      size += c.length
+      if (size > 1 << 20) throw new AppError(413, 'Слишком большой запрос')
+      parts.push(c)
+    }
+    try {
+      const v = JSON.parse(Buffer.concat(parts).toString('utf8'))
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v
+    } catch {}
+    throw new AppError(400, 'Неверный JSON')
+  }
+  const cookie = (req: IncomingMessage) => (req.headers.cookie ?? '').split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1)
+  const setCookie = (res: ServerResponse, v: string, age: number) => res.setHeader('set-cookie', `${COOKIE}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`)
+  const sameOrigin = (req: IncomingMessage) => {
+    if (req.headers.origin !== origin) throw new AppError(403, 'Запрос с чужого адреса отклонён')
+  }
+  const int = (v: unknown, name: string) => {
+    const n = Number(v)
+    if (!Number.isInteger(n) || n < 0) throw new AppError(400, `${name}: нужно число`)
+    return n
+  }
+
+  const who = (req: IncomingMessage, url: URL): { user: User; via: 'cookie' | 'token' | 'link' } => {
+    const h = req.headers.authorization
+    if (h) {
+      const user = auth.byToken(h.replace(/^Bearer\s+/i, ''))
+      if (!user) throw new AppError(401, 'Токен не подходит или отозван')
+      return { user, via: 'token' }
+    }
+    if (url.searchParams.has('sig')) {
+      const user = auth.bySignature(req.method!, url)
+      if (!user) throw new AppError(401, 'Ссылка устарела, запросите новую')
+      return { user, via: 'link' }
+    }
+    const c = cookie(req)
+    const user = c ? auth.bySession(c) : null
+    if (!user) throw new AppError(401, 'Войдите')
+    return { user, via: 'cookie' }
+  }
+
+  const sendFile = (req: IncomingMessage, res: ServerResponse, sha: string) => {
+    const f = core.file(sha)
+    if (!f) throw new AppError(404, 'Файла нет')
+    const path = files.path(f)
+    let size: number
+    try { size = statSync(path).size } catch { throw new AppError(404, 'Файл есть в списке, но не найден в хранилище') }
+    const etag = `"${sha}"`
+    const head: Record<string, string | number> = { etag, 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', 'content-type': f.mime }
+    if (req.headers['if-none-match'] === etag) return void res.writeHead(304, head).end()
+    if (f.mime === 'text/html') {
+      const html = readFileSync(path, 'utf8')
+      const at = html.match(/<head[^>]*>/i)
+      const out = Buffer.from(at ? html.slice(0, at.index! + at[0].length) + SHIM + html.slice(at.index! + at[0].length) : SHIM + html)
+      return void res.writeHead(200, { ...head, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': 'sandbox allow-scripts allow-forms allow-modals', 'content-length': out.length }).end(out)
+    }
+    if (!f.mime.startsWith('image/')) head['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`
+    res.writeHead(200, { ...head, 'content-length': size })
+    createReadStream(path).on('error', () => res.destroy()).pipe(res)
+  }
+
+  /** Агенту добавляем временные ссылки на картинки и файлы. */
+  const withLinks = (user: User, screen: any) => {
+    const link = (sha: string | null) => (sha ? cfg.publicUrl + auth.sign('GET', `/files/${sha}`, user) : null)
+    const ed = (e: any) => e && { ...e, phone_url: link(e.phone_sha), tablet_url: link(e.tablet_sha) }
+    return { ...screen, actual: ed(screen.actual), proposal: ed(screen.proposal), notes: screen.notes.map((n: any) => ({ ...n, files: n.files.map((f: any) => ({ ...f, url: link(f.sha) })) })) }
+  }
+
+  const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
+    const p = url.pathname.slice(4)
+    const q = url.searchParams
+    const key = `${req.method} ${p}`
+    if (key === 'POST /login') {
+      sameOrigin(req)
+      const b = await body(req)
+      const ip = String(req.headers['x-real-ip'] ?? req.socket.remoteAddress)
+      const token = await auth.login(String(b.login ?? '').trim().toLowerCase(), String(b.password ?? ''), ip)
+      setCookie(res, token, 30 * 86400)
+      return json(res, 200, { ok: true })
+    }
+    const { user: me, via } = who(req, url)
+    if (via === 'cookie' && req.method !== 'GET') sameOrigin(req)
+    // временная ссылка годится только для выгрузки и загрузки файла
+    if (via === 'link' && key !== 'GET /export' && key !== 'PUT /files') throw new AppError(403, 'Ссылка для другого действия')
+
+    if (key === 'POST /logout') {
+      auth.logout(cookie(req) ?? '')
+      setCookie(res, '', 0)
+      return json(res, 200, { ok: true })
+    }
+    if (key === 'GET /me') return json(res, 200, { me, users: [...core.users.values()], seen: core.seen(me), last_event: core.events(0, 1).at(-1)?.id ?? 0, storage: hub.state })
+    if (key === 'GET /guide') {
+      const sections = guide(me, cfg)
+      return json(res, 200, { sections, text: guideText(`Инструкция: ${me.name}`, sections) })
+    }
+    if (key === 'GET /live') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
+      res.write('retry: 3000\n\n')
+      live.add(res)
+      res.on('close', () => live.delete(res))
+      return
+    }
+    if (key === 'GET /screens') {
+      let list = core.listScreens(me)
+      if (q.get('q')) { const ids = new Set(core.search(q.get('q')!)); list = list.filter((s) => ids.has(s.id)) }
+      if (q.get('state')) list = list.filter((s) => s.state === q.get('state'))
+      if (q.get('priority')) list = list.filter((s) => s.priority === int(q.get('priority'), 'priority'))
+      return json(res, 200, list)
+    }
+    if (key === 'POST /screens') return json(res, 201, core.createScreen(me, await body(req)))
+    if (key === 'GET /events') return json(res, 200, q.get('since') ? core.eventsSince(q.get('since')!) : core.events(int(q.get('after') ?? 0, 'after')))
+    if (key === 'POST /seen') { core.markSeen(me, (await body(req)).event_id); return json(res, 200, { ok: true }) }
+    if (key === 'POST /votes') return json(res, 200, core.voteMany(me, (await body(req)).editions))
+    if (key === 'PUT /files') {
+      const ref = await files.receive(req, q.get('name') ?? 'файл')
+      core.addFile(me, ref)
+      return json(res, 201, { ...core.file(ref.sha), author: undefined })
+    }
+    if (key === 'POST /links') {
+      const b = await body(req)
+      if (b.kind === 'upload') return json(res, 200, { url: cfg.publicUrl + auth.sign('PUT', '/api/files', me), minutes: 60 })
+      if (b.kind === 'export') {
+        const s = new URLSearchParams({ format: 'zip' })
+        for (const k of ['priority', 'group', 'all']) if (b[k] !== undefined) s.set(k, String(b[k]))
+        return json(res, 200, { url: cfg.publicUrl + auth.sign('GET', `/api/export?${s}`, me), minutes: 60 })
+      }
+      throw new AppError(400, 'kind: upload или export')
+    }
+    if (key === 'GET /export') {
+      const f = { priority: q.get('priority') ? int(q.get('priority'), 'priority') : undefined, group: q.get('group') ?? undefined, all: ['1', 'true'].includes(q.get('all') ?? '') }
+      const day = core.now().slice(0, 10)
+      const send = (type: string, ext: string, data: string | Buffer) => void res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'content-disposition': `attachment; filename="tz-${day}.${ext}"` }).end(data)
+      const format = q.get('format') ?? 'json'
+      if (format === 'md') return send('text/markdown; charset=utf-8', 'md', toMarkdown(core, f))
+      if (format === 'json') return send('application/json; charset=utf-8', 'json', JSON.stringify(collect(core, f), null, 2))
+      if (format === 'zip') return send('application/zip', 'zip', toZip(core, files, f))
+      throw new AppError(400, 'format: md, json или zip')
+    }
+
+    let m = p.match(/^\/screens\/([^/]+)(\/editions|\/notes|\/polls|\/dev)?$/)
+    if (m) {
+      let id: string
+      try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
+      const k = `${req.method} ${m[2] ?? ''}`
+      if (k === 'GET ') return json(res, 200, via === 'token' ? withLinks(me, core.getScreen(id)) : core.getScreen(id))
+      if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
+      if (k === 'POST /editions') return json(res, 201, core.propose(me, id, await body(req)))
+      if (k === 'POST /notes') { const b = await body(req); return json(res, 201, core.addNote(me, id, b.text, b.files ?? [])) }
+      if (k === 'POST /polls') return json(res, 201, core.createPoll(me, id, await body(req)))
+      if (k === 'POST /dev') return json(res, 200, core.setDev(me, id, (await body(req)).status))
+    }
+    m = p.match(/^\/editions\/(\d+)\/(vote|reject)$/)
+    if (m && req.method === 'POST') {
+      const b = await body(req)
+      return json(res, 200, m[2] === 'vote' ? core.vote(me, Number(m[1]), b.vote, b.reason) : core.reject(me, Number(m[1]), b.reason))
+    }
+    m = p.match(/^\/polls\/(\d+)\/(vote|close)$/)
+    if (m && req.method === 'POST') {
+      const b = await body(req)
+      return json(res, 200, m[2] === 'vote' ? core.answerPoll(me, Number(m[1]), b.choices) : core.closePoll(me, Number(m[1])))
+    }
+    m = p.match(/^\/notes\/(\d+)$/)
+    if (m && req.method === 'PATCH') return json(res, 200, core.editNote(me, Number(m[1]), (await body(req)).text))
+    throw new AppError(404, 'Нет такого адреса')
+  }
+
+  const page = (req: IncomingMessage, res: ServerResponse, url: URL) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw new AppError(405, 'Только чтение')
+    const name = /^\/[\w-]+\.(js|css|svg|woff2|webmanifest)$/.test(url.pathname) ? url.pathname.slice(1) : 'index.html'
+    let data: Buffer
+    try { data = readFileSync(join(cfg.root, 'public', name)) } catch { throw new AppError(404, 'Не найдено') }
+    res.writeHead(200, { 'content-type': MIME[extname(name)], 'cache-control': name.endsWith('.woff2') ? 'public, max-age=31536000' : 'no-cache', 'content-security-policy': APP_CSP }).end(data)
+  }
+
+  const server = createServer(async (req, res) => {
+    res.setHeader('x-content-type-options', 'nosniff')
+    res.setHeader('referrer-policy', 'no-referrer')
+    res.setHeader('x-robots-tag', 'noindex')
+    if (secure) res.setHeader('strict-transport-security', 'max-age=31536000')
+    try {
+      const url = new URL(req.url ?? '/', 'http://x')
+      if (url.pathname === '/health') return json(res, 200, { ok: true })
+      if (url.pathname.startsWith('/api/')) await api(req, res, url)
+      else if (/^\/files\/[0-9a-f]{64}$/.test(url.pathname) && req.method === 'GET') { who(req, url); sendFile(req, res, url.pathname.slice(7)) }
+      else page(req, res, url)
+    } catch (e: any) {
+      if (!(e instanceof AppError)) console.error(e)
+      if (res.headersSent) return void res.destroy()
+      const status = e instanceof AppError ? e.status : 500
+      if (!req.complete) res.setHeader('connection', 'close')
+      json(res, status, { error: e instanceof AppError ? e.message : 'Ошибка сервера' })
+    }
+  })
+  server.requestTimeout = 300_000
+  const close = async () => {
+    clearInterval(beat)
+    for (const r of live) r.end()
+    await new Promise((r) => { server.close(r); server.closeIdleConnections() })
+    await hub.close()
+  }
+  return { server, core, auth, files, hub, close }
+}

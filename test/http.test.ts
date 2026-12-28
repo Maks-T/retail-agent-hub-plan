@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { after, before, test } from 'node:test'
+import { openDb } from '../src/db.ts'
+import { collect } from '../src/export.ts'
+import { restore } from '../src/hub.ts'
+import { createApp } from '../src/http.ts'
+import type { User } from '../src/types.ts'
+
+const root = resolve(import.meta.dirname, '..')
+const USERS = JSON.parse(readFileSync(join(root, 'config/users.example.json'), 'utf8')) as User[]
+const tmp = mkdtempSync(join(tmpdir(), 'plan-'))
+const hubDir = join(tmp, 'hub')
+const bare = join(tmp, 'remote.git')
+const ORIGIN = 'http://plan.test'
+let app: ReturnType<typeof createApp>
+let base = ''
+const cookies: Record<string, string> = {}
+const tokens: Record<string, string> = {}
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+
+const call = async (who: string | null, method: string, path: string, body?: unknown, extra: Record<string, string> = {}) => {
+  const h: Record<string, string> = { ...extra }
+  if (who && tokens[who]) h.authorization = `Bearer ${tokens[who]}`
+  else { h.origin ??= ORIGIN; if (who) h.cookie = cookies[who] }
+  if (body !== undefined && !Buffer.isBuffer(body)) h['content-type'] = 'application/json'
+  const r = await fetch(path.startsWith('http') ? path : base + path, { method, headers: h, body: body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body) })
+  const t = r.headers.get('content-type')?.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer())
+  return { status: r.status, body: t as any, headers: r.headers }
+}
+
+before(async () => {
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare])
+  execFileSync('git', ['clone', '-q', bare, hubDir], { stdio: 'ignore' })
+  execFileSync('git', ['-C', hubDir, 'checkout', '-q', '-B', 'main'])
+  app = createApp({ root, port: 0, host: '127.0.0.1', publicUrl: ORIGIN, mcpUrl: 'http://mcp.test/mcp', dbPath: '', hubDir, gitPush: true, usersFile: '' }, openDb(':memory:'), USERS)
+  await new Promise<void>((r) => app.server.listen(0, '127.0.0.1', r))
+  base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`
+  for (const u of USERS) {
+    if (u.human) {
+      await app.auth.setPassword(u.id, 'correct-horse')
+      const r = await fetch(`${base}/api/login`, { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ login: u.id, password: 'correct-horse' }) })
+      cookies[u.id] = r.headers.get('set-cookie')!.split(';')[0]
+    } else tokens[u.id] = app.auth.addToken(u.id)
+  }
+})
+after(async () => {
+  await app.close()
+  rmSync(tmp, { recursive: true, force: true })
+})
+
+test('без входа ничего не видно', async () => {
+  for (const p of ['/api/screens', '/api/me', '/api/export', '/api/live', `/files/${'a'.repeat(64)}`]) assert.equal((await call(null, 'GET', p)).status, 401, p)
+  assert.equal((await call(null, 'GET', '/api/screens', undefined, { authorization: 'Bearer plan_x' })).status, 401)
+  assert.equal((await call(null, 'GET', '/')).status, 200)
+  assert.equal((await call(null, 'GET', '/..%2fpackage.json')).body.toString().includes('retail-agent-hub-plan'), false)
+})
+
+test('инструкция: у каждого своя, чужого в ней нет', async () => {
+  const text = async (u: string) => (await call(u, 'GET', '/api/guide')).body.text as string
+  assert.match(await text('vitaly'), /Прочитал и согласен/)
+  assert.doesNotMatch(await text('vitaly'), /ход разработки|Bearer/)
+  assert.match(await text('andrey'), /ход разработки/)
+  assert.match(await text('agent-vitaly'), /http:\/\/mcp\.test\/mcp/)
+  assert.doesNotMatch(await text('agent-vitaly'), /set_dev_status/)
+  assert.match(await text('agent-maxim'), /set_dev_status/)
+})
+
+test('чужой сайт не может действовать от имени вошедшего', async () => {
+  assert.equal((await call('maxim', 'POST', '/api/screens', { title: 'x', group: 'x' }, { origin: 'https://app.sklad-chat.online' })).status, 403)
+  assert.equal((await call('maxim', 'POST', '/api/screens', { title: 'x', group: 'x' }, { origin: 'null' })).status, 403)
+})
+
+test('пять неверных паролей: пауза', async () => {
+  const go = (password: string) => call(null, 'POST', '/api/login', { login: 'andrey', password }, { 'x-real-ip': '9.9.9.9' })
+  for (let i = 0; i < 5; i++) assert.equal((await go('wrong')).status, 401)
+  assert.equal((await go('correct-horse')).status, 429)
+  assert.equal((await call(null, 'POST', '/api/login', { login: 'andrey', password: 'correct-horse' }, { 'x-real-ip': '8.8.8.8' })).status, 200)
+})
+
+let shot = ''
+test('полный путь: снимок, экран, правка агентом, три согласия, выгрузка', async () => {
+  const up = await call('andrey', 'PUT', '/api/files?name=экран.png', PNG)
+  assert.equal(up.body.mime, 'image/png')
+  shot = up.body.sha
+  assert.equal((await call('andrey', 'POST', '/api/screens', { id: '4а', title: 'Чек', group: 'Продажи', priority: 2, phone_sha: shot, spec: { goal: 'Показать чек' } })).status, 201)
+  const s = (await call('agent-vitaly', 'GET', `/api/screens/${encodeURIComponent('4а')}`)).body
+  const img = new URL(s.proposal.phone_url)
+  assert.equal((await call(null, 'GET', img.pathname + img.search)).body.length, PNG.length)
+  assert.equal((await call(null, 'GET', img.pathname + img.search.replace(/sig=./, 'sig=!'))).status, 401)
+  assert.equal((await call(null, 'GET', `/api/screens${img.search}`)).status, 401)
+  const p = await call('agent-vitaly', 'POST', `/api/screens/${encodeURIComponent('4а')}/editions`, { base_n: 1, spec: { rules: ['Удержание не меняет кассу'] }, why: 'Депозит' })
+  assert.equal(p.status, 201)
+  assert.equal((await call('agent-maxim', 'POST', `/api/editions/${p.body.edition_id}/vote`, { vote: 'yes' })).status, 403)
+  assert.equal((await call('agent-vitaly', 'GET', '/api/export?format=json')).body.screens.length, 0)
+  for (const u of ['vitaly', 'andrey', 'maxim']) assert.equal((await call(u, 'POST', `/api/editions/${p.body.edition_id}/vote`, { vote: 'yes' })).status, 200)
+  const out = (await call('agent-maxim', 'GET', '/api/export?format=json')).body
+  assert.equal(out.screens[0].edition, 2)
+  assert.match((await call('agent-maxim', 'GET', '/api/export?format=md')).body.toString(), /Удержание не меняет кассу/)
+  assert.equal((await call('vitaly', 'POST', `/api/screens/${encodeURIComponent('4а')}/dev`, { status: 'doing' })).status, 403)
+  assert.equal((await call('agent-maxim', 'POST', `/api/screens/${encodeURIComponent('4а')}/dev`, { status: 'doing' })).status, 200)
+})
+
+test('временные ссылки: ZIP скачивается, загрузка от имени агента', async () => {
+  const l = new URL((await call('agent-vitaly', 'POST', '/api/links', { kind: 'export', group: 'Продажи' })).body.url)
+  const z = await call(null, 'GET', l.pathname + l.search)
+  assert.equal(z.status, 200)
+  const f = join(tmp, 'x.zip')
+  writeFileSync(f, z.body)
+  const names = execFileSync('python3', ['-I', '-c', 'import zipfile,sys;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;print(z.namelist())', f]).toString()
+  assert.match(names, /spec\.md.*spec\.json.*images\/004а-phone\.png/)
+  assert.equal((await call(null, 'GET', l.pathname + l.search.replace('format=zip', 'format=json'))).status, 401)
+  const u = new URL((await call('agent-vitaly', 'POST', '/api/links', { kind: 'upload' })).body.url)
+  const r = await call(null, 'PUT', `${u.pathname}${u.search}&name=proto.html`, Buffer.from('<!doctype html><html><head></head><body>x</body></html>'))
+  assert.equal(r.status, 201)
+  const h = await call('vitaly', 'GET', `/files/${r.body.sha}`)
+  assert.match(h.headers.get('content-security-policy')!, /^sandbox allow-scripts/)
+  assert.doesNotMatch(h.headers.get('content-security-policy')!, /same-origin/)
+})
+
+test('подмена типа: HTML под видом картинки и снимок не картинкой', async () => {
+  const r = await call('vitaly', 'PUT', '/api/files?name=a.png', Buffer.from('<script>alert(1)</script>'))
+  assert.equal(r.body.mime, 'application/octet-stream')
+  assert.match((await call('vitaly', 'GET', `/files/${r.body.sha}`)).headers.get('content-disposition')!, /attachment/)
+  assert.equal((await call('vitaly', 'POST', `/api/screens/${encodeURIComponent('4а')}/editions`, { base_n: 2, phone_sha: r.body.sha, why: 'x' })).status, 400)
+})
+
+test('живые обновления приходят', async () => {
+  const ac = new AbortController()
+  const r = await fetch(`${base}/api/live`, { headers: { cookie: cookies.vitaly }, signal: ac.signal })
+  const rd = r.body!.getReader()
+  await rd.read()
+  await call('maxim', 'POST', `/api/screens/${encodeURIComponent('4а')}/notes`, { text: 'Привет' })
+  assert.match(Buffer.from((await rd.read()).value!).toString(), /"kind":"note"/)
+  ac.abort()
+})
+
+test('опрос по сети', async () => {
+  const s = encodeURIComponent('4а')
+  const p = (await call('agent-vitaly', 'POST', `/api/screens/${s}/polls`, { question: 'Какой чек?', options: ['Короткий', 'Полный'], multi: true })).body.poll_id
+  assert.equal((await call('agent-vitaly', 'POST', `/api/polls/${p}/vote`, { choices: [0] })).status, 403)
+  assert.equal((await call('vitaly', 'POST', `/api/polls/${p}/vote`, { choices: [0, 1] })).status, 200)
+  assert.deepEqual((await call('agent-vitaly', 'GET', `/api/screens/${s}`)).body.polls[0].votes[0].choices, [0, 1])
+  assert.equal((await call('maxim', 'POST', `/api/polls/${p}/close`, {})).status, 200)
+})
+
+test('GitHub: данные дошли, база восстановилась точь-в-точь', async () => {
+  app.hub.write()
+  await app.hub.sync()
+  assert.equal(app.hub.state.ok, true, app.hub.state.error ?? '')
+  const copy = join(tmp, 'copy')
+  execFileSync('git', ['clone', '-q', '-b', 'main', bare, copy])
+  const db2 = openDb(':memory:')
+  restore(db2, copy)
+  const app2 = createApp({ root, port: 0, host: '', publicUrl: ORIGIN, mcpUrl: '', dbPath: '', hubDir: copy, gitPush: false, usersFile: '' }, db2, USERS)
+  app2.core.now = app.core.now = () => '2026-12-28T00:00:00.000Z'
+  assert.deepEqual(collect(app2.core, { all: true }), collect(app.core, { all: true }))
+  assert.deepEqual(app2.core.getScreen('4а'), app.core.getScreen('4а'))
+  assert.deepEqual(app2.core.events(0), app.core.events(0))
+  assert.throws(() => restore(db2, copy), /не пустая/)
+  app2.hub.writeAll()
+  assert.equal(execFileSync('git', ['-C', copy, 'status', '--porcelain']).toString(), '')
+  await app2.close().catch(() => {})
+})
+
+test('GitHub недоступен: работа продолжается, состояние видно, потом догоняет', async () => {
+  execFileSync('git', ['-C', hubDir, 'remote', 'set-url', 'origin', join(tmp, 'нет')])
+  assert.equal((await call('maxim', 'POST', `/api/screens/${encodeURIComponent('4а')}/notes`, { text: 'Без сети' })).status, 201)
+  await app.hub.sync()
+  assert.equal((await call('maxim', 'GET', '/api/me')).body.storage.ok, false)
+  execFileSync('git', ['-C', hubDir, 'remote', 'set-url', 'origin', bare])
+  await app.hub.sync()
+  assert.equal((await call('maxim', 'GET', '/api/me')).body.storage.ok, true)
+})
+
+test('GitHub: ручная правка не ломает отправку и не портит данные', async () => {
+  const other = join(tmp, 'other')
+  const git = (...a: string[]) => execFileSync('git', ['-C', other, '-c', 'user.name=x', '-c', 'user.email=x@x', ...a])
+  execFileSync('git', ['clone', '-q', '-b', 'main', bare, other])
+  writeFileSync(join(other, 'README.md'), 'Привет')
+  writeFileSync(join(other, 'screens/004а.json'), '{}')
+  git('add', '-A'); git('commit', '-qm', 'руками'); git('push', '-q')
+  await call('maxim', 'POST', `/api/screens/${encodeURIComponent('4а')}/notes`, { text: 'После правки' })
+  await app.hub.sync()
+  assert.equal(app.hub.state.ok, true)
+  git('pull', '-q')
+  assert.equal(readFileSync(join(other, 'README.md'), 'utf8'), 'Привет')
+  assert.equal(JSON.parse(readFileSync(join(other, 'screens/004а.json'), 'utf8')).id, '4а')
+})
+
+test('GitHub: одновременные отправки идут по очереди', async () => {
+  const errors: string[] = []
+  const log = console.error
+  console.error = (...a) => void errors.push(a.join(' '))
+  try {
+    for (let i = 0; i < 4; i++) {
+      await call('maxim', 'POST', `/api/screens/${encodeURIComponent('4а')}/notes`, { text: `Параллельно ${i}` })
+      await Promise.all([app.hub.sync(), app.hub.sync(), app.hub.sync()])
+    }
+  } finally { console.error = log }
+  assert.deepEqual(errors, [])
+  assert.equal(app.hub.state.ok, true)
+})
+
+test('отозванный токен не работает', async () => {
+  assert.equal(app.auth.revoke('agent-andrey'), 1)
+  assert.equal((await call('agent-andrey', 'GET', '/api/screens')).status, 401)
+})

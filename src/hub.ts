@@ -1,0 +1,204 @@
+import { execFile } from 'node:child_process'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import type { Core } from './core.ts'
+import type { Db } from './db.ts'
+import { fileKey, screenMarkdown } from './export.ts'
+
+const run = promisify(execFile)
+type Row = Record<string, any>
+const EVENTS = 'events'
+
+/** Хранение в виде обычных файлов и отправка в GitHub. База собирается из этих файлов заново. */
+export class Hub {
+  core: Core
+  db: Db
+  dir: string
+  push: boolean
+  dirty = new Set<string>()
+  months = new Set<string>()
+  writeTimer: NodeJS.Timeout | null = null
+  pushTimer: NodeJS.Timeout | null = null
+  busy: Promise<void> = Promise.resolve()
+  state: { ok: boolean; pending_since: string | null; error: string | null } = { ok: true, pending_since: null, error: null }
+  onState: () => void = () => {}
+
+  constructor(core: Core, dir: string, push: boolean) {
+    this.core = core
+    this.db = core.db
+    this.dir = dir
+    this.push = push
+    for (const d of ['screens', 'threads', 'polls', 'spec', EVENTS, 'files']) mkdirSync(join(dir, d), { recursive: true })
+    const ignore = join(dir, '.gitignore')
+    if (!existsSync(ignore)) writeFileSync(ignore, '.git-ignored-tmp/\n')
+  }
+
+  private put(rel: string, body: string) {
+    const to = join(this.dir, rel)
+    if (existsSync(to) && readFileSync(to, 'utf8') === body) return
+    writeFileSync(to + '.part', body)
+    renameSync(to + '.part', to)
+  }
+
+  /** Вызывается на каждое событие. */
+  touch(screen: string | null, at: string, urgent = false) {
+    if (screen) this.dirty.add(screen)
+    this.months.add(at.slice(0, 7))
+    this.state.pending_since ??= this.core.now()
+    this.writeTimer ??= setTimeout(() => this.write(), 500)
+    this.schedule(urgent ? 1500 : 60_000)
+  }
+  private due = 0
+  private schedule(ms: number) {
+    if (!this.push) return
+    const due = Date.now() + ms
+    if (this.pushTimer && this.due <= due) return
+    if (this.pushTimer) clearTimeout(this.pushTimer)
+    this.due = due
+    this.pushTimer = setTimeout(() => {
+      this.pushTimer = null
+      void this.sync()
+    }, ms)
+  }
+
+  /** Записывает изменённое в файлы. */
+  write() {
+    if (this.writeTimer) clearTimeout(this.writeTimer)
+    this.writeTimer = null
+    for (const id of this.dirty) this.writeScreen(id)
+    for (const m of this.months) this.put(join(EVENTS, `${m}.jsonl`), this.lines(this.db.prepare('SELECT * FROM events WHERE substr(at,1,7) = ? ORDER BY id').all(m) as Row[], ['data']))
+    this.put('files/index.jsonl', this.lines(this.db.prepare('SELECT * FROM files ORDER BY at, sha').all() as Row[]))
+    this.dirty.clear()
+    this.months.clear()
+    if (!this.push) this.state.pending_since = null
+  }
+  private markAll() {
+    for (const s of this.db.prepare('SELECT id FROM screens').all() as Row[]) this.dirty.add(s.id)
+    for (const m of this.db.prepare('SELECT DISTINCT substr(at,1,7) m FROM events').all() as Row[]) this.months.add(m.m)
+  }
+  writeAll() {
+    this.markAll()
+    this.write()
+    if (this.push) {
+      this.state.pending_since ??= this.core.now()
+      this.schedule(5000)
+    }
+  }
+  private lines(rows: Row[], json: string[] = []) {
+    return rows.map((r) => JSON.stringify({ ...r, ...Object.fromEntries(json.map((k) => [k, JSON.parse(r[k])])) }) + '\n').join('')
+  }
+  private writeScreen(id: string) {
+    const s = this.db.prepare('SELECT * FROM screens WHERE id = ?').get(id) as Row
+    const editions = (this.db.prepare('SELECT * FROM editions WHERE screen_id = ? ORDER BY n').all(id) as Row[]).map(({ screen_id: _, ...e }) => ({ ...e, spec: JSON.parse(e.spec), votes: this.core.votes(e.id).map(({ edition_id: __, ...v }) => v) }))
+    const key = fileKey(id)
+    this.put(`screens/${key}.json`, JSON.stringify({ ...s, editions }, null, 2) + '\n')
+    const notes = this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(id) as Row[]
+    if (notes.length) this.put(`threads/${key}.jsonl`, this.lines(notes, ['files']))
+    const polls = this.db.prepare('SELECT * FROM polls WHERE screen_id = ? ORDER BY id').all(id) as Row[]
+    if (polls.length) this.put(`polls/${key}.jsonl`, polls.map((p) => JSON.stringify({ ...p, options: JSON.parse(p.options), votes: this.core.pollVotes(p.id) }) + '\n').join(''))
+    const full = this.core.getScreen(id)
+    const ed = full.actual ?? full.proposal ?? full.history[0]
+    if (!ed) return
+    const pic = (side: 'phone' | 'tablet') => {
+      const f = ed[`${side}_sha`] && this.core.file(ed[`${side}_sha`]!)
+      return f ? `![${side === 'phone' ? 'Телефон' : 'Планшет'}](../files/${f.sha.slice(0, 2)}/${f.sha}.${f.mime.split('/')[1].replace('jpeg', 'jpg')})\n` : ''
+    }
+    this.put(`spec/${key}.md`, `${screenMarkdown({ ...full, accepted: !!full.actual, edition: ed.n, accepted_at: ed.accepted_at, do_not_build: ed.skip, spec: ed.spec }).replace(/^## /, '# ')}\n${pic('phone')}${pic('tablet')}`)
+  }
+
+  private git(...args: string[]) {
+    return run('git', ['-C', this.dir, '-c', 'user.name=plan', '-c', 'user.email=plan@localhost', ...args], { timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 16 << 20 })
+  }
+  /** Отправки идут строго по очереди: две одновременные команды git мешают друг другу. */
+  sync() {
+    return (this.busy = this.busy.then(() => this.syncNow()))
+  }
+  private async syncNow() {
+    if (!this.push) return
+    const since = this.core.now()
+    try {
+      this.write()
+      await this.git('add', '-A')
+      const { stdout } = await this.git('status', '--porcelain')
+      if (stdout.trim()) await this.git('commit', '-q', '-m', `Обновление ${since.slice(0, 16).replace('T', ' ')} UTC`)
+      try {
+        await this.git('push', '-q', 'origin', 'HEAD')
+      } catch {
+        // в репозиторий что-то добавили руками: забираем, но данные платформы главнее
+        const branch = (await this.git('rev-parse', '--abbrev-ref', 'HEAD')).stdout.trim()
+        await this.git('fetch', '-q', 'origin', branch)
+        try {
+          await this.git('merge', '-q', '--no-edit', '-X', 'ours', 'FETCH_HEAD')
+        } catch (e) {
+          await this.git('merge', '--abort').catch(() => {})
+          throw e
+        }
+        this.markAll()
+        this.write()
+        await this.git('add', '-A')
+        if ((await this.git('status', '--porcelain')).stdout.trim()) await this.git('commit', '-q', '-m', 'Данные платформы восстановлены после ручной правки')
+        await this.git('push', '-q', 'origin', 'HEAD')
+      }
+      const more = this.dirty.size || this.months.size
+      this.state = { ok: true, pending_since: more ? since : null, error: null }
+    } catch (e: any) {
+      const msg = String(e.stderr || e.message).split('\n').filter(Boolean).pop() ?? 'ошибка'
+      console.error('GitHub:', msg)
+      this.state = { ok: false, pending_since: this.state.pending_since ?? since, error: 'Не удалось отправить в GitHub, повторю через минуту' }
+      this.schedule(60_000)
+    }
+    this.onState()
+  }
+  async close() {
+    if (this.writeTimer || this.dirty.size) this.write()
+    if (this.pushTimer) {
+      clearTimeout(this.pushTimer)
+      this.pushTimer = null
+      void this.sync()
+    }
+    await this.busy
+    if (this.pushTimer) clearTimeout(this.pushTimer)
+  }
+}
+
+/** Собирает пустую базу из файлов хранилища. */
+export function restore(db: Db, dir: string) {
+  if ((db.prepare('SELECT count(*) c FROM screens').get() as Row).c) throw new Error('База не пустая: восстановление возможно только в новую базу')
+  const read = (d: string, ext: string) => (existsSync(join(dir, d)) ? readdirSync(join(dir, d)).filter((f) => f.endsWith(ext)).sort().map((f) => readFileSync(join(dir, d, f), 'utf8')) : [])
+  const jsonl = (t: string) => t.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Row)
+  const ins = (table: string, r: Row) => {
+    const k = Object.keys(r)
+    if (!k.every((x) => /^[a-z_]+$/.test(x))) throw new Error(`Неверное поле в ${table}`)
+    db.prepare(`INSERT INTO ${table}(${k.join(',')}) VALUES (${k.map(() => '?').join(',')})`).run(...k.map((x) => (r[x] !== null && typeof r[x] === 'object' ? JSON.stringify(r[x]) : r[x])))
+  }
+  const count = { screens: 0, editions: 0, votes: 0, notes: 0, polls: 0, events: 0, files: 0 }
+  db.exec('BEGIN')
+  try {
+    for (const t of read('screens', '.json')) {
+      const { editions, ...s } = JSON.parse(t) as Row
+      ins('screens', s)
+      count.screens++
+      for (const { votes, ...e } of editions) {
+        ins('editions', { ...e, screen_id: s.id })
+        count.editions++
+        for (const v of votes) ins('votes', { ...v, edition_id: e.id }), count.votes++
+      }
+    }
+    for (const t of read('threads', '.jsonl')) for (const n of jsonl(t)) ins('notes', n), count.notes++
+    for (const t of read('polls', '.jsonl'))
+      for (const { votes, ...p } of jsonl(t)) {
+        ins('polls', p)
+        count.polls++
+        for (const v of votes) ins('poll_votes', { ...v, poll_id: p.id })
+      }
+    for (const t of read(EVENTS, '.jsonl')) for (const e of jsonl(t)) ins('events', e), count.events++
+    const index = join(dir, 'files/index.jsonl')
+    if (existsSync(index)) for (const f of jsonl(readFileSync(index, 'utf8'))) ins('files', f), count.files++
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+  return count
+}

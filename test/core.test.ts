@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { Core } from '../src/core.ts'
+import { openDb } from '../src/db.ts'
+import type { User } from '../src/types.ts'
+
+export const USERS = JSON.parse(readFileSync(new URL('../config/users.example.json', import.meta.url), 'utf8')) as User[]
+const make = () => {
+  const core = new Core(openDb(':memory:'), USERS)
+  const u = (id: string) => core.users.get(id)!
+  const s = core.createScreen(u('andrey'), { id: '41', title: 'Отмена заказа', group: 'Заказы', priority: 6, spec: { goal: 'Закрыть заказ', rules: ['Возврат уменьшает кассу'] } })
+  return { core, u, e: s.edition_id! }
+}
+const err = (status: number, re: RegExp) => (e: any) => e.status === status && re.test(e.message)
+const acceptAll = (core: Core, e: number) => ['vitaly', 'andrey', 'maxim'].map((id) => core.vote(core.users.get(id)!, e, 'yes')).at(-1)!
+
+test('принимают только все трое людей', () => {
+  const { core, u, e } = make()
+  assert.equal(core.vote(u('vitaly'), e, 'yes').accepted, false)
+  assert.equal(core.vote(u('andrey'), e, 'yes').accepted, false)
+  assert.equal(core.getScreen('41').actual, null)
+  assert.deepEqual(core.getScreen('41').proposal!.waiting, ['maxim'])
+  assert.equal(core.vote(u('maxim'), e, 'yes').accepted, true)
+  assert.equal(core.getScreen('41').actual!.n, 1)
+})
+
+test('агент не голосует ни одним способом', () => {
+  const { core, u, e } = make()
+  for (const a of ['agent-vitaly', 'agent-andrey', 'agent-maxim']) {
+    assert.throws(() => core.vote(u(a), e, 'yes'), err(403, /только люди/))
+    assert.throws(() => core.voteMany(u(a), [e]), err(403, /только люди/))
+  }
+  assert.throws(() => new Core(openDb(':memory:'), USERS.map((x) => (x.id === 'agent-maxim' ? { ...x, canVote: true } : x))), /только люди/)
+})
+
+test('новая редакция не отменяет действующую и сбрасывает голоса', () => {
+  const { core, u, e } = make()
+  acceptAll(core, e)
+  const p = core.propose(u('agent-vitaly'), '41', { base_n: 1, spec: { rules: ['Возврат уменьшает кассу', 'Удержание не меняет кассу'] }, why: 'Уточнили депозит' })
+  assert.deepEqual(p.changes![0].added, ['Удержание не меняет кассу'])
+  let s = core.getScreen('41')
+  assert.equal(s.actual!.n, 1)
+  assert.equal(s.proposal!.spec.goal, 'Закрыть заказ')
+  core.vote(u('vitaly'), p.edition_id!, 'yes')
+  core.vote(u('andrey'), p.edition_id!, 'yes')
+  const p2 = core.propose(u('maxim'), '41', { base_n: 2, spec: { goal: 'Закрыть заказ с депозитом' }, why: 'Точнее' })
+  s = core.getScreen('41')
+  assert.equal(s.proposal!.votes.length, 0)
+  assert.equal(s.proposal!.spec.rules.length, 2)
+  assert.throws(() => core.vote(u('maxim'), p.edition_id!, 'yes'), err(409, /изменилось/))
+  assert.equal(acceptAll(core, p2.edition_id!).accepted, true)
+  s = core.getScreen('41')
+  assert.equal(s.actual!.n, 3)
+  assert.deepEqual(s.history.map((x) => x.status), ['accepted', 'replaced', 'replaced'])
+})
+
+test('устаревшее чтение не затирает чужую правку', () => {
+  const { core, u } = make()
+  core.propose(u('maxim'), '41', { base_n: 1, spec: { goal: 'А' }, why: 'а' })
+  assert.throws(() => core.propose(u('agent-vitaly'), '41', { base_n: 1, spec: { goal: 'Б' }, why: 'б' }), err(409, /заново/))
+  assert.throws(() => core.propose(u('agent-vitaly'), '41', { spec: { goal: 'Б' }, why: 'б' }), err(409, /base_n/))
+})
+
+test('без изменений редакция не создаётся, причина обязательна', () => {
+  const { core, u } = make()
+  assert.equal(core.propose(u('vitaly'), '41', { base_n: 1, spec: { goal: 'Закрыть  заказ '.replace('  ', ' ') } }).unchanged, true)
+  assert.throws(() => core.propose(u('vitaly'), '41', { base_n: 1, spec: { goal: 'Иначе' } }), err(400, /Почему/))
+  assert.equal(core.getScreen('41').history.length, 1)
+})
+
+test('открытые вопросы не дают согласовать', () => {
+  const { core, u } = make()
+  const p = core.propose(u('andrey'), '41', { base_n: 1, spec: { ask: ['Куда относить депозит?'] }, why: 'вопрос' })
+  assert.throws(() => core.vote(u('vitaly'), p.edition_id!, 'yes'), err(409, /Решить/))
+  core.vote(u('vitaly'), p.edition_id!, 'no', 'Не согласен')
+  const p2 = core.propose(u('andrey'), '41', { base_n: 2, spec: { ask: [] }, why: 'ответили' })
+  assert.equal(acceptAll(core, p2.edition_id!).accepted, true)
+})
+
+test('против: причина обязательна, голос можно изменить', () => {
+  const { core, u, e } = make()
+  assert.throws(() => core.vote(u('vitaly'), e, 'no'), err(400, /Причина/))
+  core.vote(u('vitaly'), e, 'no', 'Нет кнопки')
+  core.vote(u('andrey'), e, 'yes')
+  assert.equal(core.vote(u('maxim'), e, 'yes').accepted, false)
+  assert.equal(core.vote(u('vitaly'), e, 'yes').accepted, true)
+})
+
+test('принятое закрыто для голосов и отклонения', () => {
+  const { core, u, e } = make()
+  acceptAll(core, e)
+  assert.throws(() => core.reject(u('vitaly'), e, 'поздно'), err(409, /закрыта/))
+  assert.throws(() => core.vote(u('vitaly'), e, 'no', 'поздно'), err(409, /закрыта/))
+})
+
+test('отклонение возвращает к действующей редакции', () => {
+  const { core, u, e } = make()
+  acceptAll(core, e)
+  const p = core.propose(u('agent-vitaly'), '41', { base_n: 1, spec: { goal: 'Плохая цель' }, why: 'x' })
+  assert.throws(() => core.reject(u('agent-maxim'), p.edition_id!, 'нет'), err(403, /только своё/))
+  core.reject(u('andrey'), p.edition_id!, 'Не нужно')
+  const p2 = core.propose(u('maxim'), '41', { base_n: 2, spec: { access: 'Право «Возвраты»' }, why: 'права' })
+  assert.equal(core.getScreen('41').proposal!.spec.goal, 'Закрыть заказ')
+  assert.equal(p2.n, 3)
+})
+
+test('статус разработки: права, порядок, сброс готового', () => {
+  const { core, u, e } = make()
+  assert.throws(() => core.setDev(u('maxim'), '41', 'doing'), err(409, /согласуйте/))
+  acceptAll(core, e)
+  for (const x of ['vitaly', 'agent-vitaly', 'agent-andrey']) assert.throws(() => core.setDev(u(x), '41', 'done'), err(403, /Статус/))
+  core.setDev(u('agent-maxim'), '41', 'done')
+  const p = core.propose(u('vitaly'), '41', { base_n: 1, spec: { goal: 'Новая' }, why: 'x' })
+  assert.equal(core.getScreen('41').dev, 'done')
+  acceptAll(core, p.edition_id!)
+  const s = core.getScreen('41')
+  assert.equal(s.dev, 'none')
+  assert.equal(s.spec_changed, true)
+  core.setDev(u('andrey'), '41', 'none')
+  assert.equal(core.getScreen('41').spec_changed, false)
+})
+
+test('согласование блоком: спорные возвращаются с причиной', () => {
+  const { core, u, e } = make()
+  const b = core.createScreen(u('andrey'), { title: 'Второй', group: 'Заказы', spec: { goal: 'x', ask: ['?'] } })
+  assert.equal(b.id, '42')
+  const r = core.voteMany(u('vitaly'), [e, b.edition_id!, 999])
+  assert.deepEqual(r.done, [e])
+  assert.equal(r.failed.length, 2)
+})
+
+test('UI kit: снимок агента только по действующей редакции', () => {
+  const { core, u } = make()
+  const shot = (c: string) => { core.addFile(u('maxim'), { sha: c.repeat(64), name: 'x', mime: 'image/png', size: 1 }); return c.repeat(64) }
+  const k = core.createScreen(u('maxim'), { id: 'ui-kit', title: 'UI kit', group: 'Общее', spec: { screen: ['#0a6cff'] } })
+  assert.equal(core.kit()!.accepted, false)
+  acceptAll(core, k.edition_id!)
+  const k2 = core.propose(u('vitaly'), 'ui-kit', { base_n: 1, spec: { screen: ['#ff0000'] }, why: 'красный' })
+  const a = shot('a')
+  // предложенный, но не принятый UI kit не действует
+  assert.throws(() => core.propose(u('agent-vitaly'), '41', { base_n: 1, phone_sha: a, kit_n: 2, why: 'x' }), err(409, /kit_n: 1/))
+  assert.throws(() => core.propose(u('agent-vitaly'), '41', { base_n: 1, phone_sha: a, why: 'x' }), err(409, /get_ui_kit/))
+  assert.equal(core.propose(u('agent-vitaly'), '41', { base_n: 1, phone_sha: a, kit_n: 1, why: 'x' }).n, 2)
+  // правка текста не требует kit_n и сохраняет прежний
+  core.propose(u('agent-vitaly'), '41', { base_n: 2, spec: { goal: 'Иначе' }, why: 'x' })
+  assert.equal(core.getScreen('41').proposal!.kit_n, 1)
+  acceptAll(core, k2.edition_id!)
+  assert.throws(() => core.propose(u('agent-vitaly'), '41', { base_n: 3, phone_sha: shot('b'), kit_n: 1, why: 'x' }), err(409, /kit_n: 2/))
+  assert.equal(core.propose(u('vitaly'), '41', { base_n: 3, phone_sha: shot('c'), why: 'человек' }).n, 4)
+})
+
+test('опрос: один или несколько вариантов, отвечают люди, закрытый не меняется', () => {
+  const { core, u } = make()
+  const one = core.createPoll(u('agent-vitaly'), '41', { question: 'Куда депозит?', options: ['В прочие доходы', 'В продажи'] }).poll_id
+  const many = core.createPoll(u('andrey'), '41', { question: 'Что показать?', options: ['А', 'Б', 'В'], multi: true }).poll_id
+  for (const bad of [['А'], ['А', 'А'], ['А', ''], Array.from({ length: 11 }, (_, i) => `${i}`)]) assert.throws(() => core.createPoll(u('andrey'), '41', { question: 'x', options: bad }), (e: any) => e.status === 400)
+  assert.throws(() => core.answerPoll(u('agent-maxim'), one, [0]), err(403, /только люди/))
+  assert.throws(() => core.answerPoll(u('vitaly'), one, [0, 1]), err(400, /один/))
+  for (const bad of [[], [2], [-1], ['0'], null]) assert.throws(() => core.answerPoll(u('vitaly'), one, bad), err(400, /Выберите/))
+  assert.equal(core.listScreens(u('vitaly'))[0].polls_wait_me, 2)
+  core.answerPoll(u('vitaly'), one, [0])
+  core.answerPoll(u('vitaly'), one, [1])
+  core.answerPoll(u('vitaly'), many, [2, 0, 2])
+  assert.equal(core.listScreens(u('vitaly'))[0].polls_wait_me, 0)
+  assert.equal(core.listScreens(u('maxim'))[0].polls_wait_me, 2)
+  assert.deepEqual(core.getScreen('41').polls.map((p) => p.votes.map((v) => v.choices)), [[[1]], [[0, 2]]])
+  assert.throws(() => core.closePoll(u('agent-vitaly'), many), err(403, /свой/))
+  core.closePoll(u('agent-vitaly'), one)
+  assert.throws(() => core.answerPoll(u('maxim'), one, [0]), err(409, /закрыт/))
+  assert.equal(core.getScreen('41').latest_n, 1)
+  assert.deepEqual(core.search('прочие доходы'), ['41'])
+})
+
+test('обсуждение, журнал, поиск, чужой комментарий', () => {
+  const { core, u } = make()
+  const n = core.addNote(u('vitaly'), '41', 'Нужна кнопка «Удержать»')
+  assert.throws(() => core.editNote(u('maxim'), n.note_id, 'x'), err(403, /свой/))
+  core.editNote(u('vitaly'), n.note_id, 'Нужна кнопка «Оставить себе»')
+  assert.deepEqual(core.search('оставить кнопка'), ['41'])
+  assert.deepEqual(core.search('возврат кассу'), ['41'])
+  assert.deepEqual(core.search('удержать'), [])
+  assert.deepEqual(core.events(0).map((x) => x.kind), ['screen', 'proposed', 'note', 'note_edit'])
+  assert.equal((core.events(0).at(-1)!.data as any).before, 'Нужна кнопка «Удержать»')
+})
+
+test('ошибка откатывает всё и не попадает в журнал', () => {
+  const { core, u } = make()
+  const seen: string[] = []
+  core.onEvent = (e) => seen.push(e.kind)
+  assert.throws(() => core.createScreen(u('andrey'), { title: 'Новый', group: 'X', spec: { wrong: 1 } }), err(400, /Неизвестное/))
+  assert.equal(core.listScreens().length, 1)
+  assert.deepEqual(seen, [])
+  assert.throws(() => core.createScreen(u('andrey'), { id: '41', title: 'Дубль', group: 'X' }), err(409, /уже есть/))
+})
