@@ -27,6 +27,8 @@ as_plan() { runuser -u plan -- env HOME=$DATA GIT_TERMINAL_PROMPT=0 "$@"; }
 hgit() { as_plan git -C "$HUB" -c user.name=plan -c user.email=plan@localhost "$@"; }
 
 [[ $EUID -eq 0 ]] || die 'запустите от root: sudo bash install.sh'
+[[ $SSH_KEY == /* ]] || SSH_KEY=$PWD/$SSH_KEY
+cd / # служба не может читать /root, а git и node требуют доступной текущей папки
 
 say '1/8 Программы'
 need=()
