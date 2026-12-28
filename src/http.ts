@@ -12,7 +12,7 @@ import { Hub } from './hub.ts'
 import { toCsv, toTsv } from './tables.ts'
 import { AppError, type User } from './types.ts'
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
 const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 // прототипы открываются в изоляции: без доступа к платформе, вместо localStorage даём временную память
 const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
@@ -249,10 +249,12 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
 
   const page = (req: IncomingMessage, res: ServerResponse, url: URL) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new AppError(405, 'Только чтение')
-    const name = /^\/[\w-]+\.(js|css|svg|png|woff2|webmanifest)$/.test(url.pathname) ? url.pathname.slice(1) : 'index.html'
+    const name = /^\/[\w-]+\.(js|css|svg|png|webp|woff2|webmanifest)$/.test(url.pathname) ? url.pathname.slice(1) : 'index.html'
+    const photo = name.startsWith('ava-')
+    if (photo) who(req, url) // фото участников видят только вошедшие
     let data: Buffer
     try { data = readFileSync(join(cfg.root, 'public', name)) } catch { throw new AppError(404, 'Не найдено') }
-    res.writeHead(200, { 'content-type': MIME[extname(name)], 'cache-control': name.endsWith('.woff2') ? 'public, max-age=31536000' : name.endsWith('.png') ? 'public, max-age=86400' : 'no-cache', 'content-security-policy': APP_CSP }).end(data)
+    res.writeHead(200, { 'content-type': MIME[extname(name)], 'cache-control': name.endsWith('.woff2') ? 'public, max-age=31536000' : photo ? 'private, max-age=86400' : name.endsWith('.png') ? 'public, max-age=86400' : 'no-cache', 'content-security-policy': APP_CSP }).end(data)
   }
 
   const server = createServer(async (req, res) => {

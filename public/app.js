@@ -249,11 +249,13 @@ function login() {
 
 // ---------- каркас ----------
 let view = null // { key, render }
+/** Фото участников: public/ava-<логин>.webp. У остальных первая буква имени. */
+const PHOTOS = new Set(['andrey', 'maxim'])
 const avatar = (id, cls = '') => {
   const u = S.users[id]
   const owner = u && !u.human ? id.replace(/^agent-/, '') : id
   const n = Math.max(0, Object.values(S.users).filter((x) => x.human).findIndex((x) => x.id === owner))
-  return h('span', { cls: `ava c${n % 4} ${u && !u.human ? 'bot' : ''} ${cls}`, 'aria-hidden': 'true' }, u && !u.human ? 'ИИ' : name(id)[0])
+  return h('span', { cls: `ava c${n % 4} ${u && !u.human ? 'bot' : ''} ${cls}`, 'aria-hidden': 'true' }, u && !u.human ? 'ИИ' : PHOTOS.has(id) ? h('img', { src: `/ava-${id}.webp`, alt: '' }) : name(id)[0])
 }
 const role = (id) => (S.users[id]?.human ? S.users[id].role : 'ИИ-агент')
 /** Ширина боковой панели: тянуть за край, стрелки с клавиатуры, двойное нажатие сворачивает до значков. */
