@@ -930,7 +930,7 @@ async function tablePage(id) {
   const t = await api('GET', `/tables/${id}`)
   const st = (S.tab[`t:${id}`] ??= { q: '', max: 200 })
   const save = async (body) => { const r = await api('POST', `/tables/${id}`, { base_n: t.n, ...body }); toast(r.unchanged ? 'Ничего не изменилось' : `Сохранено: ${r.summary}`); await refresh() }
-  const isNum = t.columns.map((_, i) => { const v = t.rows.map((r) => r[i]).filter(Boolean); return v.length > 0 && v.every((x) => /^[-−]?[\d\s.,]+%?$/.test(x) && !/^\d+\.\d+\./.test(x)) })
+  const isNum = t.columns.map((_, i) => { const v = t.rows.map((r) => r[i]).filter(Boolean); return v.length > 0 && v.every((x) => /^[-−]?[\d\s.,]+%?$/.test(x) && !/^\d+\.\d+\.|, /.test(x)) })
   const dates = (v) => (/^\d{4}-\d\d-\d\d$/.test(v) ? v.split('-').reverse().join('.') : v)
   const box = h('div')
   const draw = () => {
