@@ -260,7 +260,7 @@ export class Core {
     const notes = all.filter((n) => !n.parent_id).map((n) => {
       const list = [n, ...(kids.get(n.id) ?? [])]
       const last = list.at(-1)!
-      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, voted: [] as string[] }
+      return { kind: 'note', id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, decision: !!n.decision, voted: [] as string[] }
     })
     const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).map((p) => {
       const votes = this.pollVotes(p.id)

@@ -435,8 +435,8 @@ function decideDialog(s, n) {
   const votes = s.proposal?.votes.length
   const d = h('dialog', { onclose: () => d.remove() }, h('form', { onsubmit: act(async () => {
     await api('POST', `/notes/${n.id}/decide`, { text: area.value, field: to ? to.value : undefined, base_n: s.latest_n })
-    d.close(); S.tab[s.id] = 'new'; S.open.delete(n.id); toast('Решение записано, ждём согласия всех'); await refresh()
-  }) }, h('h2', null, 'Записать решение'), h('div', { cls: `quote ${ask ? 'q' : ''}` }, h('div', null, h('small', null, ic(SPEC[n.ref.field]), fieldsOf(s.id)[n.ref.field]), h('span', null, n.ref.text))),
+    d.close(); S.tab[s.id] = 'new'; S.open.delete(n.id); toast(ask ? 'Ответ записан, ждём согласия всех' : 'Пункт изменён, ждём согласия всех'); await refresh()
+  }) }, h('h2', null, ask ? 'Записать ответ' : 'Изменить пункт'), h('div', { cls: `quote ${ask ? 'q' : ''}` }, h('div', null, h('small', null, ic(SPEC[n.ref.field]), fieldsOf(s.id)[n.ref.field]), h('span', null, n.ref.text))),
     h('label', { cls: 'f' }, h('span', null, ask ? 'Ответ' : 'Новый текст пункта'), area), to && h('label', { cls: 'f' }, h('span', null, 'В какой раздел ТЗ записать'), to),
     h('p', { cls: 'mute small' }, `Получится новая редакция ТЗ, её согласуют все.${votes ? ` Прежние голоса сбросятся: ${votes}.` : ''}`),
     h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Записать'), h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена'))))
@@ -561,7 +561,7 @@ function voteBox(s, p) {
     return h('div', null, avatar(u.id, v ? (v.vote === 'yes' ? 'ok' : 'bad') : ''), h('span', null, h('b', null, u.name), v ? `: ${v.vote === 'yes' ? 'согласие' : 'против'}, ${when(v.at)}` : ': ответа ещё нет', v?.reason && h('p', { cls: 'why' }, v.reason)))
   })),
   S.me.canVote && h('div', { cls: 'votebar' },
-    p.blocked && h('p', { cls: 'small mute' }, p.spec.ask.length ? 'Согласовать нельзя, пока в ТЗ есть вопросы. Обсудите вопрос значком рядом с ним и запишите решение.' : 'ТЗ пустое, согласовать пока нечего. Заполните его сами или попросите агента.'),
+    p.blocked && h('p', { cls: 'small mute' }, p.spec.ask.length ? 'Согласовать нельзя, пока в ТЗ есть вопросы. Обсудите вопрос значком рядом с ним и запишите ответ.' : 'ТЗ пустое, согласовать пока нечего. Заполните его сами или попросите агента.'),
     mine?.vote !== 'yes' && h('button', { cls: 'btn pri', disabled: p.blocked, onclick: act(async () => { await send('yes'); await refresh() }) }, ic('check'), 'Прочитал и согласен'),
     mine?.vote !== 'no' && h('button', { cls: 'btn danger', onclick: () => objectDialog(s, p) }, ic('x'), 'Не согласен'),
     mine && h('button', { cls: 'btn', onclick: act(async () => { await api('DELETE', `/editions/${p.id}/vote`); toast('Голос отозван'); await refresh() }) }, ic('undo'), 'Отозвать голос'),
@@ -646,6 +646,7 @@ function noteView(s, n) {
     S.mentions.some((x) => x.note_id === n.id) && h('div', { cls: 'row small' }, h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вашего ответа'), doneBtn(n.id))))
 }
 /** Ветка: первый комментарий, ответы и кнопки. Решённая свёрнута. */
+const ended = (n) => (n.ref && !n.decision ? 'Закрыто' : 'Решено')
 function threadView(s, n) {
   const replies = s.notes.filter((x) => x.parent_id === n.id)
   const reply = async () => { S.reply = n.id; await refresh(); document.querySelector(`[data-draft="reply:${n.id}"]`)?.focus() }
@@ -653,12 +654,12 @@ function threadView(s, n) {
   const mark = (resolved) => act(async () => { await api('POST', `/notes/${n.id}/resolve`, { resolved }); S.open.delete(n.id); await refresh() })
   const can = n.ref && !n.resolved_at && !x && S.me.canVote && [].concat((s.proposal ?? s.actual)?.spec[n.ref.field] ?? []).some((t) => flat(t) === n.ref.text)
   const body = [x && issueBar(s, x), n.ref && quote(s, n.ref), noteView(s, n), h('div', { cls: 'replies' }, replies.map((r) => noteView(s, r)),
-    S.reply === n.id ? noteForm(s, n.id) : h('div', { cls: 'row' }, h('button', { cls: 'btn ghost sm', onclick: act(reply) }, ic('reply'), 'Ответить'), can && h('button', { cls: 'btn sm', onclick: () => decideDialog(s, n) }, ic('review'), 'Записать решение'), S.me.canVote && !x && h('button', { cls: 'btn ghost sm', onclick: mark(!n.resolved_at) }, ic(n.resolved_at ? 'undo' : 'check'), n.resolved_at ? 'Открыть снова' : can ? 'Закрыть без решения' : 'Решено'))),
+    S.reply === n.id ? noteForm(s, n.id) : h('div', { cls: 'row' }, h('button', { cls: 'btn ghost sm', onclick: act(reply) }, ic('reply'), 'Ответить'), can && h('button', { cls: 'btn sm', onclick: () => decideDialog(s, n) }, ic(n.ref.field === 'ask' ? 'review' : 'edit'), n.ref.field === 'ask' ? 'Записать ответ' : 'Изменить пункт'), S.me.canVote && !x && h('button', { cls: 'btn ghost sm', onclick: mark(!n.resolved_at) }, ic(n.resolved_at ? 'undo' : 'check'), n.resolved_at ? 'Открыть снова' : can && n.ref.field !== 'ask' ? 'Оставить как есть' : n.ref ? 'Закрыть обсуждение' : 'Решено'))),
     n.decision && h('div', { cls: 'outcome' }, h('div', { cls: 'row small' }, h('b', null, 'Решение'), decidedTag(n.decision)), h('p', null, n.decision.text))]
   if (!n.resolved_at) return h('div', { cls: `thread ${x ? 'issue' : ''}` }, body)
   const d = h('details', { cls: 'thread solved', ontoggle: () => (d.open ? S.open.add(n.id) : S.open.delete(n.id)) },
-    h('summary', null, x ? stateTag(x) : h('span', { cls: 'tag ok' }, ic('check'), 'Решено'), h('span', { cls: 'grow cut' }, gone(n) ? 'Комментарий удалён' : n.text || n.files[0].name), h('span', { cls: 'mute small' }, replies.length ? plural(replies.length, 'ответ', 'ответа', 'ответов') : '')),
-    body, h('p', { cls: 'marker' }, h('span', null, `${x ? ISSUE[x.state][0] : 'Решено'}: ${name(n.resolved_by)}, ${when(n.resolved_at)}`)))
+    h('summary', null, x ? stateTag(x) : h('span', { cls: 'tag ok' }, ic('check'), ended(n)), h('span', { cls: 'grow cut' }, gone(n) ? 'Комментарий удалён' : n.text || n.files[0].name), h('span', { cls: 'mute small' }, replies.length ? plural(replies.length, 'ответ', 'ответа', 'ответов') : '')),
+    body, h('p', { cls: 'marker' }, h('span', null, `${x ? ISSUE[x.state][0] : ended(n)}: ${name(n.resolved_by)}, ${when(n.resolved_at)}`)))
   d.open = S.open.has(n.id)
   return d
 }
@@ -1047,7 +1048,7 @@ const EV = {
   issue: (d) => `новое замечание${d.urgent ? ', срочно' : ''}: ${d.text}`,
   issue_set: (d) => `замечание «${d.text}»: ${[...d.changes, d.comment].filter(Boolean).join(', ')}`,
   issue_moved: (d) => `замечание перенесено на экран №${d.to}`,
-  note_resolved: (d) => `решено: ${d.text || 'комментарий'}`,
+  note_resolved: (d) => `обсуждение закрыто: ${d.text || 'комментарий'}`,
   note_reopened: (d) => `обсуждение снова открыто: ${d.text || 'комментарий'}`,
   react: (d) => (d.reaction ? `${REACT.find((r) => r[0] === d.reaction)[1].toLowerCase()}: «${d.text}»` : `реакция убрана: «${d.text}»`),
   vote_back: () => 'голос отозван',
@@ -1109,7 +1110,7 @@ const topicRow = (t) => {
   const word = t.kind === 'poll' ? ['голос', 'голоса', 'голосов'] : ['ответ', 'ответа', 'ответов']
   return h('a', { cls: 'topic', href: `${url(t.screen_id)}/${t.kind}-${t.id}` }, avatar(t.author),
     h('div', { cls: 'grow' }, h('b', { cls: 'subj' }, t.text || (t.files ? plural(t.files, 'файл', 'файла', 'файлов') : 'Комментарий удалён')),
-      h('div', { cls: 'row small mute' }, h('span', { cls: 'where' }, full({ id: t.screen_id, title: t.title })), t.ref && h('span', { cls: 'where cut about' }, `${fieldsOf(t.screen_id)[t.ref.field]}: ${t.ref.text}`), t.kind === 'poll' && h('span', { cls: 'tag new' }, ic('poll'), 'Опрос'), wait && h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вас'), t.closed && h('span', { cls: 'tag ok' }, ic('check'), t.kind === 'poll' ? 'Закрыт' : 'Решено'))),
+      h('div', { cls: 'row small mute' }, h('span', { cls: 'where' }, full({ id: t.screen_id, title: t.title })), t.ref && h('span', { cls: 'where cut about' }, `${fieldsOf(t.screen_id)[t.ref.field]}: ${t.ref.text}`), t.kind === 'poll' && h('span', { cls: 'tag new' }, ic('poll'), 'Опрос'), wait && h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вас'), t.closed && h('span', { cls: 'tag ok' }, ic('check'), t.kind === 'poll' ? 'Закрыт' : ended(t)))),
     h('div', { cls: 'faces', 'aria-hidden': 'true' }, t.people.slice(0, 4).map((id) => avatar(id, 's'))),
     h('div', { cls: 'last small' }, h('b', null, plural(t.replies, ...word)), h('span', { cls: 'mute' }, t.replies ? `${name(t.last_by)}, ${when(t.last_at)}` : when(t.at))))
 }
