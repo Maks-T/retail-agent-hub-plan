@@ -253,7 +253,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
       if (k === 'POST /answer') { const r = core.answer(me, id, await body(req)); return json(res, 200, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
-      if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to, b.about, b.spot); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
+      if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to, b.about, b.spot, b.mark); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
       if (k === 'POST /shots') { const r = core.suggestShots(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
       if (k === 'POST /polls') { const r = core.createPoll(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `poll-${r.poll_id}`) }) }
       if (k === 'POST /dev') return json(res, 200, core.setDev(me, id, (await body(req)).status))
@@ -316,6 +316,12 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     }
     m = p.match(/^\/notes\/(\d+)\/(theme|suggested)$/)
     if (m && req.method === 'POST') { const b = await body(req); return json(res, 200, m[2] === 'theme' ? core.themes.turn(me, Number(m[1]), b) : core.themes.accept(me, Number(m[1]), b.take)) }
+    if (key === 'GET /marks') {
+      const kind = q.get('kind') || undefined, screen = q.get('screen') || undefined
+      const list = core.marks({ kind, screen, author: q.get('author') || undefined }).map((x) => ({ ...x, link: linkTo(x.screen_id, `note-${x.note_id}`) }))
+      const spec = q.get('spec') === '1' && (!kind || kind === 'ask') ? core.listScreens().filter((s) => s.questions > 0 && (!screen || s.id === screen)).map((s) => ({ screen_id: s.id, title: s.title, questions: core.baseOf(s.id)!.spec.ask })) : undefined
+      return json(res, 200, { marks: list, spec_questions: spec })
+    }
     if (key === 'GET /topics') return json(res, 200, core.topics())
     if (key === 'GET /mentions') return json(res, 200, core.mentions(me).map((x) => (via === 'token' ? { ...x, link: linkTo(x.screen_id, `note-${x.note_id}`) } : x)))
     m = p.match(/^\/notes\/(\d+)\/resolve$/)
@@ -331,7 +337,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       return json(res, 200, m[2] === 'vote' ? core.answerPoll(me, Number(m[1]), b.choices) : core.closePoll(me, Number(m[1])))
     }
     m = p.match(/^\/notes\/(\d+)$/)
-    if (m && req.method === 'PATCH') return json(res, 200, core.editNote(me, Number(m[1]), (await body(req)).text))
+    if (m && req.method === 'PATCH') { const b = await body(req); return json(res, 200, b.mark !== undefined ? core.markNote(me, Number(m[1]), b.mark) : core.editNote(me, Number(m[1]), b.text)) }
     throw new AppError(404, 'Нет такого адреса')
   }
 

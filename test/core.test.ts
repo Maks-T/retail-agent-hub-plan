@@ -949,3 +949,48 @@ test('схема: отмена и повтор своих правок, чужи
   edit(u('agent-maxim'), [{ op: 'add', title: 'Агент' }])
   assert.doesNotMatch(h.view(m).undo ?? '', /Агент/)
 })
+
+test('метки тем: вопрос, исправить, нет экрана', () => {
+  const { core, u } = make()
+  const m = u('maxim'), v = u('vitaly')
+  core.createScreen(u('andrey'), { id: '45', title: 'Курьеры', group: 'Заказы' })
+  core.links.update(m, [{ op: 'add', from: '41', to: '45', action: 'Касса' }])
+  const ask = core.addNote(v, '41', 'Нужен ли возврат?', [], null, null, null, { kind: 'ask' }).note_id
+  const plain = core.addNote(v, '41', 'Поменять фильтры').note_id
+  const gap = core.addNote(m, '41', '', [], null, null, null, { kind: 'gap', action: 'Фильтры' }).note_id
+  const link = () => core.links.list().find((l) => l.from === '41' && l.action === 'Фильтры')!
+  assert.equal(link().to, null)
+  const s = () => core.listScreens().find((x) => x.id === '41')!
+  assert.deepEqual(s().marks, { ask: 1, fix: 0, gap: 1 })
+  assert.match(core.getScreen('41').notes.find((n) => n.id === gap)!.text, /«Фильтры»/)
+  core.markNote(v, plain, { kind: 'fix' })
+  assert.deepEqual(core.marks({ screen: '41' }).map((x) => x.kind), ['gap', 'fix', 'ask'])
+  assert.deepEqual(core.marks({ author: v.id, kind: 'ask' }).map((x) => x.note_id), [ask])
+  // тот же пробел не заводится дважды, а занятую кнопку отметить нельзя
+  const again = core.addNote(m, '41', 'И ещё', [], null, null, null, { kind: 'gap', action: ' фильтры ' }).note_id
+  assert.equal(core.links.list().filter((l) => l.from === '41').length, 2)
+  assert.throws(() => core.addNote(m, '41', 'x', [], null, null, null, { kind: 'gap', action: 'касса' }), err(409, /уже ведёт на №45/))
+  assert.throws(() => core.addNote(m, '41', 'x', [], null, null, null, { kind: 'gap' }), err(400, /Название кнопки/))
+  assert.throws(() => core.addNote(m, '41', 'x', [], ask, null, null, { kind: 'ask' }), err(400, /новой темы/))
+  assert.throws(() => core.markNote(m, ask, { kind: 'bad' }), err(400, /mark/))
+  // экран указали: пробел закрыт сам
+  core.links.update(m, [{ op: 'set', link_id: link().link_id, to: '45' }])
+  assert.deepEqual([s().marks.gap, core.getScreen('41').notes.find((n) => n.id === again)!.mark!.done], [0, true])
+  // гость отмечает своё, но связи не меняет и чужое не трогает
+  const g = { ...v, id: 'g', name: 'Гость', canVote: false, human: true, guest: true } as typeof v
+  assert.throws(() => core.markNote(g, ask, null), err(403, /своё/))
+  core.markNote(v, plain, null)
+  assert.deepEqual(core.marks().map((x) => x.note_id), [ask])
+})
+
+test('решение из темы с меткой становится новым пунктом ТЗ', () => {
+  const { core, u } = make()
+  const v = u('vitaly')
+  const before = core.baseOf('41') ?? (core.propose(v, '41', { base_n: 0, why: 'ТЗ', spec: { goal: 'Цель', ask: ['Старый вопрос?'] } }), core.baseOf('41'))!
+  const id = core.addNote(v, '41', 'Нужен ли возврат?', [], null, null, null, { kind: 'ask' }).note_id
+  core.decide(v, id, { text: 'Да, в течение 14 дней', field: 'rules', with_question: true, base_n: before.n })
+  const now = core.baseOf('41')!
+  assert.deepEqual([now.spec.rules.at(-1), now.spec.ask], ['Нужен ли возврат? Ответ: Да, в течение 14 дней', before.spec.ask])
+  assert.equal(core.marks().length, 0)
+  assert.throws(() => core.decide(v, core.addNote(v, '41', 'просто').note_id, { text: 'x' }), err(400, /не связана/))
+})

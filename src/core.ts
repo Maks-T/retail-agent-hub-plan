@@ -8,7 +8,7 @@ import { Links } from './links.ts'
 import { Themes } from './themes.ts'
 import { Groups } from './groups.ts'
 import { History } from './history.ts'
-import { AppError, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Spot, type Decision, type ShotsOffer } from './types.ts'
+import { type Mark, isGuest, AppError, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Spot, type Decision, type ShotsOffer } from './types.ts'
 
 type Row = Record<string, any>
 type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
@@ -148,6 +148,8 @@ export class Core {
     const notes = new Map((this.db.prepare("SELECT screen_id, count(*) c FROM notes WHERE text <> '' OR files <> '[]' GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r.c]))
     const talks = new Map((this.db.prepare("SELECT screen_id, count(*) c, count(resolved_at) d FROM notes WHERE parent_id IS NULL AND issue IS NULL AND theme IS NULL AND (text <> '' OR files <> '[]') GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r]))
     const themes = this.themes.live()
+    const marks = Map.groupBy(this.marks(), (x) => x.screen_id)
+    const kinds = (id: string) => { const l = marks.get(id) ?? [], c = (k: string) => l.filter((x) => x.kind === k).length; return { ask: c('ask'), fix: c('fix'), gap: c('gap') } }
     const asked = me?.canVote ? (this.db.prepare("SELECT p.id poll_id, p.screen_id, n.id, json_extract(n.theme, '$.title') title FROM polls p JOIN notes n ON n.id = p.theme_id WHERE p.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM poll_votes v WHERE v.poll_id = p.id AND v.user_id = ?)").all(me.id) as Row[]) : []
     const bugs = new Map((this.db.prepare("SELECT screen_id, sum(issue = 'bug' AND state <> 'dropped') c, sum(issue = 'bug' AND state = 'done') d, sum(state NOT IN ('done','spec','dropped')) o FROM notes WHERE issue IS NOT NULL GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r]))
     return (this.db.prepare('SELECT * FROM screens ORDER BY sort, id').all() as Row[]).map((s) => {
@@ -174,6 +176,7 @@ export class Core {
         skip: !!cur?.skip,
         has_spec: cur ? hasSpec(cur.spec) : false,
         questions: cur?.spec.ask.length ?? 0,
+        marks: kinds(s.id),
         actual_n: actual?.n ?? null,
         open: open ? { id: open.id, n: open.n, author: open.author, at: open.at, votes: v.map((x) => ({ user_id: x.user_id, vote: x.vote })) } : null,
         waits_me: !!(me?.canVote && open && !v.some((x) => x.user_id === me.id)),
@@ -242,7 +245,64 @@ export class Core {
   }
   private noteView(n: Row): Note {
     const { theme, ...x } = n
-    return { ...x, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), decision: this.decision(n), shots: this.offer(n), suggest: n.parent_id && theme ? JSON.parse(theme) : null } as Note
+    return { ...x, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), decision: this.decision(n), mark: this.markOf(n), shots: this.offer(n), suggest: n.parent_id && theme ? JSON.parse(theme) : null } as Note
+  }
+  private markOf(n: Row): Mark | null {
+    if (!n.mark) return null
+    const m = JSON.parse(n.mark) as Mark
+    if (m.kind !== 'gap') return m
+    const l = m.link_id ? (this.db.prepare('SELECT to_id, no_screen FROM links WHERE id = ?').get(m.link_id) as Row | undefined) : null
+    // связь указали, убрали или решили, что экран не нужен: пробела больше нет
+    return { ...m, to: l?.to_id ?? null, done: !!m.link_id && (!l || !!l.to_id || !!l.no_screen) }
+  }
+  /** Метка темы. Для «Нет экрана» кнопка сразу появляется в связях экрана и на схеме. */
+  setMark(me: User, id: number, v: unknown) {
+    return this.tx(() => {
+      const n = this.note(id)
+      if (n.author !== me.id && isGuest(me)) throw new AppError(403, 'Отметить можно только своё сообщение')
+      if (n.parent_id || n.issue || n.theme || n.shots) throw new AppError(400, 'Отметить можно только первое сообщение обычной темы')
+      const p = v as Mark | null
+      let m: Mark | null = null
+      if (p !== null) {
+        if (typeof p !== 'object' || !['ask', 'fix', 'gap'].includes(p.kind)) throw new AppError(400, 'mark: { kind: ask вопрос, fix исправить или gap нет экрана, action: название кнопки для gap } или null')
+        m = { kind: p.kind }
+        if (p.kind === 'gap') {
+          if (!/^\d/.test(n.screen_id)) throw new AppError(400, '«Нет экрана» отмечают у экранов с номером')
+          m.action = text(p.action, 'Название кнопки', 200)
+          m.link_id = isGuest(me) ? null : this.gapLink(me, n.screen_id, m.action)
+        }
+      }
+      this.db.prepare('UPDATE notes SET mark = ? WHERE id = ?').run(m && JSON.stringify(m), id)
+      return { ok: true, mark: m }
+    })
+  }
+  /** Метку поставили или сменили у написанного раньше. */
+  markNote(me: User, id: number, v: unknown) {
+    return this.tx(() => {
+      const r = this.setMark(me, id, v), n = this.note(id)
+      this.log(me, 'note_edit', n.screen_id, { note_id: id, before: n.text, mark: r.mark?.kind ?? null })
+      return r
+    })
+  }
+  private gapLink(me: User, screen: string, action: string): number {
+    const low = (x: string) => x.replace(/\s+/g, ' ').trim().toLocaleLowerCase('ru')
+    const same = this.links.list().filter((l) => l.from === screen && low(l.action) === low(action))
+    const open = same.find((l) => !l.to)
+    if (open) {
+      if (open.no_screen) this.links.update(me, [{ op: 'set', link_id: open.link_id, no_screen: false }])
+      return open.link_id
+    }
+    if (same.length) throw new AppError(409, `Кнопка «${same[0].action}» уже ведёт на №${same[0].to}`)
+    return this.links.update(me, [{ op: 'add', from: screen, to: null, action }]).link_ids![0] as number
+  }
+  /** Открытые темы с меткой по всем экранам: новые сверху. */
+  marks(q: { kind?: string; screen?: string; author?: string } = {}) {
+    if (q.kind !== undefined && !['ask', 'fix', 'gap'].includes(q.kind)) throw new AppError(400, 'kind: ask, fix или gap')
+    const rows = this.db.prepare("SELECT n.*, s.title FROM notes n JOIN screens s ON s.id = n.screen_id WHERE n.mark IS NOT NULL AND n.parent_id IS NULL AND n.resolved_at IS NULL AND n.issue IS NULL AND n.theme IS NULL AND (n.text <> '' OR n.files <> '[]') ORDER BY n.id DESC").all() as Row[]
+    return rows.filter((n) => (!q.screen || n.screen_id === q.screen) && (!q.author || n.author === q.author)).map((n) => ({ n, m: this.markOf(n)! })).filter(({ m }) => !m.done && (!q.kind || m.kind === q.kind)).map(({ n, m }) => {
+      const replies = this.db.prepare("SELECT author, text, at FROM notes WHERE parent_id = ? AND text <> '' ORDER BY id").all(n.id) as Row[]
+      return { note_id: n.id as number, screen_id: n.screen_id as string, title: n.title as string, kind: m.kind, action: m.action, text: n.text as string, author: n.author as string, at: n.at as string, files: (JSON.parse(n.files) as FileRef[]).length, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, replies: replies.length, last: replies.length ? { ...replies.at(-1)! } : null }
+    })
   }
   private offer(n: Row): ShotsOffer | null {
     if (!n.shots) return null
@@ -303,11 +363,15 @@ export class Core {
   private decideIn(me: User, id: number, p: { text?: unknown; field?: unknown; with_question?: unknown; base_n?: number }) {
     const n = this.note(id)
     if (n.theme) throw new AppError(400, 'Это общая тема: решение записывают сразу для всех её экранов')
-    if (!n.ref) throw new AppError(400, 'Ветка не связана с пунктом ТЗ')
-    const ref = JSON.parse(n.ref) as SpecRef
+    const kind = n.mark ? (JSON.parse(n.mark) as Mark).kind : null
+    // вопрос или правка из обсуждения: пункта в ТЗ ещё нет, решение станет новым пунктом
+    const loose = !n.ref && (kind === 'ask' || kind === 'fix')
+    if (!n.ref && !loose) throw new AppError(400, 'Ветка не связана с пунктом ТЗ')
+    const ref: SpecRef = loose ? { field: 'ask', text: (n.text as string).replace(/\s+/g, ' ').trim() } : JSON.parse(n.ref)
     const from = this.base(n.screen_id)
     const i = this.specItem(from, ref)
-    if (!from || i < 0) throw new AppError(409, 'Этого пункта в ТЗ уже нет: его успели изменить')
+    if (loose && !from) throw new AppError(409, 'У экрана ещё нет ТЗ: сначала предложите первую редакцию')
+    if (!from || (i < 0 && !loose)) throw new AppError(409, 'Этого пункта в ТЗ уже нет: его успели изменить')
     const t = text(p.text, 'Решение', LISTS.has(ref.field) || ref.field === 'ask' ? 1000 : 4000)
     const to = (ref.field === 'ask' ? (p.field ?? 'rules') : ref.field) as keyof Spec
     if (ref.field === 'ask' && !['screen', 'rules', 'access', 'accept'].includes(to)) throw new AppError(400, 'field: screen, rules, access или accept')
@@ -316,7 +380,7 @@ export class Core {
       // короткое «да» без вопроса никто не поймёт: по просьбе пишем вопрос вместе с ответом
       const line = p.with_question === true ? `${ref.text} Ответ: ${t}` : t
       if (line.length > 1000) throw new AppError(400, 'Вместе с вопросом длиннее 1000 знаков: сократите ответ или запишите его без вопроса')
-      spec.ask = from.spec.ask.filter((_, k) => k !== i)
+      if (!loose) spec.ask = from.spec.ask.filter((_, k) => k !== i)
       if (to === 'access') spec.access = [from.spec.access, line].filter(Boolean).join('\n')
       else (spec as Row)[to] = [...(from.spec[to] as string[]), line]
     } else if (LISTS.has(to)) (spec as Row)[to] = (from.spec[to] as string[]).map((x, k) => (k === i ? t : x))
@@ -338,7 +402,7 @@ export class Core {
       const list = [n, ...(kids.get(n.id) ?? [])]
       const last = list.at(-1)!
       const theme = n.theme ? this.themes.short(n) : null
-      return { kind: theme ? 'theme' : 'note', theme, id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, shots: n.shots ? (JSON.parse(n.shots) as ShotsOffer).state : null, voted: [] as string[] }
+      return { kind: theme ? 'theme' : 'note', theme, id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, mark: n.issue || n.theme ? null : this.markOf(n), shots: n.shots ? (JSON.parse(n.shots) as ShotsOffer).state : null, voted: [] as string[] }
     })
     const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).map((p) => {
       const votes = this.pollVotes(p.id)
@@ -748,13 +812,18 @@ export class Core {
   }
 
   /** Ответы лежат одним уровнем: ответ на ответ попадает в ту же ветку. */
-  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown, spot?: unknown) {
+  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown, spot?: unknown, mark?: unknown) {
     return this.tx(() => {
+      const m = mark === undefined || mark === null ? null : (mark as Mark)
+      if (m && reply_to) throw new AppError(400, 'Метку ставят у новой темы, а не у ответа')
+      // отметили кнопку и больше ничего не написали: этого достаточно
+      if (m?.kind === 'gap' && typeof m.action === 'string' && m.action.trim() && !String(body ?? '').trim()) body = `Не хватает экрана после «${m.action.trim()}»`
       const ref = about === undefined || about === null ? null : this.refTo(screen, about, reply_to)
       const place = spot === undefined || spot === null ? null : this.spotOn(screen, spot, reply_to)
       const { to: _, ...r } = this.noteIn(me, screen, body, files, reply_to)
       if (place) this.db.prepare('UPDATE notes SET spot = ? WHERE id = ?').run(JSON.stringify(place), r.note_id)
       if (ref) this.db.prepare('UPDATE notes SET ref = ? WHERE id = ?').run(JSON.stringify(ref), r.note_id)
+      if (m) this.setMark(me, r.note_id, m)
       return r
     })
   }

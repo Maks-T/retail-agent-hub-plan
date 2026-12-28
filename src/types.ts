@@ -37,7 +37,9 @@ export type Edition = {
 
 export type Vote = { edition_id: number; user_id: string; vote: 'yes' | 'no'; reason: string | null; at: string }
 export type FileRef = { sha: string; name: string; mime: string; size: number }
-export type Note = { id: number; spot: Spot | null; screen_id: string; text: string; author: string; at: string; edited_at: string | null; files: FileRef[]; parent_id: number | null; resolved_at: string | null; resolved_by: string | null; issue: string | null; state: string | null; urgent: number | null; doer: string | null; ed_n: number | null; reactions: Record<string, string>; ref: SpecRef | null; decision: Decision | null; shots: ShotsOffer | null; suggest: { suggest: string; state: 'waiting' | 'added' | 'declined'; by?: string } | null }
+/** Что это за тема: ask вопрос, fix исправить, gap после кнопки action нет экрана. to: куда кнопка ведёт теперь, done: экран уже указан или не нужен. */
+export type Mark = { kind: 'ask' | 'fix' | 'gap'; action?: string; link_id?: number | null; to?: string | null; done?: boolean }
+export type Note = { id: number; mark: Mark | null; spot: Spot | null; screen_id: string; text: string; author: string; at: string; edited_at: string | null; files: FileRef[]; parent_id: number | null; resolved_at: string | null; resolved_by: string | null; issue: string | null; state: string | null; urgent: number | null; doer: string | null; ed_n: number | null; reactions: Record<string, string>; ref: SpecRef | null; decision: Decision | null; shots: ShotsOffer | null; suggest: { suggest: string; state: 'waiting' | 'added' | 'declined'; by?: string } | null }
 /** Предложенный снимок: текущий остаётся на месте, пока не решит владелец прототипа. phone и tablet: только те стороны, что меняют; old: что стояло тогда. */
 export type ShotsOffer = { phone?: string; tablet?: string; old: { phone: string | null; tablet: string | null }; kit_n: number | null; state: 'waiting' | 'taken' | 'declined'; by?: string; at?: string; n?: number; reason?: string; changed?: boolean }
 /** Пункт ТЗ, о котором идёт ветка: текст запоминаем таким, каким его видели. */

@@ -115,7 +115,7 @@ dialog.sheet[open]{animation:side .22s cubic-bezier(.2,.8,.3,1)}
 .i-flow,.i-tables,.i-kit,.i-proto,.i-progress,.i-plan{display:none}
 .userbtn{display:flex;align-items:center;gap:10px;padding:4px;border:0;border-radius:10px;background:none;text-align:left}.userbtn .who,.userbtn .ic{display:none}
 .who small{display:block;color:var(--mute)}
-main{max-width:1280px;margin:auto;padding:18px 16px calc(var(--tab) + 72px)}
+main{max-width:1760px;margin:auto;padding:18px 16px calc(var(--tab) + 72px)}
 main.wide{max-width:none}
 .warn{display:flex;align-items:center;justify-content:center;gap:8px;padding:9px 16px;background:var(--amberbg);color:var(--amber);font-weight:500;font-size:14px}
 .nav{margin-bottom:14px}
@@ -529,7 +529,7 @@ input[type=checkbox].switch:focus-visible{outline:3px solid var(--ring);outline-
 .fixit{flex:none;color:var(--blue2);font-size:13px;font-weight:500}.fpan .row{margin-top:0}.fpan .row .btn{margin-top:8px}
 .gapname{display:block!important;color:var(--ink)!important}.gapname b{display:block}.gapname a{font-size:13px}.fllinks .row{margin-top:8px}
 dialog.look{width:min(860px,calc(100vw - 32px));padding:0;overflow:hidden}.lookin{display:grid;grid-template-columns:minmax(0,320px) minmax(0,1fr);height:min(700px,calc(100dvh - 40px))}.lookpic{display:grid;place-items:start center;padding:18px;overflow-y:auto;background:var(--soft)}.lookpic img{width:100%;border:1px solid var(--line);border-radius:14px}.lookpic .nop{align-self:center;gap:8px}.looktx{padding:22px 24px;overflow-y:auto}.looktx h2+p{margin:4px 0 0}.lookact{margin:12px 0}
-.hops{display:grid;gap:6px;margin-top:6px}.hops>*{display:block;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);text-align:left;font-size:14px;line-height:1.35}.hops button:hover{border-color:#8fb0fb;background:#f6f9ff}.hops small{display:block;color:var(--mute)}.hops .nohop{border-style:dashed;color:var(--mute)}.plain{padding-left:18px;font-size:14px}.plain li{margin:4px 0}
+.hops{display:grid;gap:6px;margin-top:6px}.hops>*{display:block;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);text-align:left;font-size:14px;line-height:1.35}.hops button:hover{border-color:#8fb0fb;background:#f6f9ff}.hops small{display:block;color:var(--mute)}.hops .nohop{border-style:dashed;color:var(--mute)}ul.plain{padding-left:18px;font-size:14px}ul.plain li{margin:4px 0}
 @media(max-width:559px){dialog.look:not(.big){width:100%;padding:0;height:92dvh}.lookin{display:block;height:100%;overflow-y:auto}.lookpic{overflow:visible;max-height:46dvh;overflow:hidden}.lookpic img{width:58%}.looktx{overflow:visible;padding:18px 18px 30px}}
 .redo .ic{transform:scaleX(-1)}.sx .icon:disabled{opacity:.35;cursor:default}
 .sx .icon[data-tip]::after{left:auto;bottom:auto;top:calc(100% + 6px);right:0;width:max-content;max-width:300px;white-space:normal;text-align:left;transform:none}
@@ -606,3 +606,13 @@ dialog.look{width:min(860px,calc(100vw - 32px));padding:0;overflow:hidden}.looki
 .fpan .ln .pills{align-self:center}.fpan .ln .pill{align-self:center}@media(max-width:699px){.fban small{display:none}}
 .cv.aim :is(.pill,.eyeb,.lb,.gb a){pointer-events:none}
 @media(pointer:fine){.gapbox{user-select:none;-webkit-user-select:none}}
+
+/* вид новой темы: комментарий, вопрос, исправить, нет экрана */
+.kinds{display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px 2px}.kinds button{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 11px;border:1px solid transparent;border-radius:9px;background:none;color:var(--mute);font-size:13.5px;font-weight:500}.kinds button:hover{background:var(--soft);color:var(--ink)}.kinds .ic{width:15px;height:15px}.kinds button[aria-pressed=true]{background:var(--soft);color:var(--ink)}.kinds button[data-kind=ask][aria-pressed=true],.kinds button[data-kind=gap][aria-pressed=true]{border-color:#e9c777;background:var(--amberbg);color:#6b3d00}.kinds button[data-kind=fix][aria-pressed=true]{border-color:#9db9f7;background:var(--bluebg);color:var(--blue2)}@media(pointer:coarse){.kinds button{min-height:44px}}
+.composer input.kindact{width:calc(100% - 16px);margin:6px 8px 2px}.kindhint{margin:0;padding:0 12px 6px}.markline{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-bottom:10px}button.thbar{width:100%;text-align:left;font:inherit}
+
+/* окна: на большом экране просторнее, на телефоне как раньше */
+@media(min-width:700px){dialog:not(.big,.sheet,.look){width:min(520px,calc(100vw - 48px))}dialog:not(.big,.sheet,.look):has(textarea,.picklist,.fllinks,.uploads,.prompt){width:min(720px,calc(100vw - 48px))}dialog.wide:not(.big,.sheet,.look){width:min(960px,calc(100vw - 48px))}dialog.offerdlg.wide:not(.big){width:min(1180px,calc(100vw - 48px))}dialog.sheet{width:min(620px,100vw)}dialog textarea{min-height:120px}dialog .picklist,dialog .fllinks{max-height:60dvh}}
+@media(min-width:560px){dialog.look{width:min(1240px,calc(100vw - 48px))}.lookin{height:min(960px,calc(100dvh - 40px));grid-template-columns:minmax(0,min(420px,42%)) minmax(0,1fr)}dialog.look.wideshot .lookin{grid-template-columns:minmax(0,min(700px,58%)) minmax(0,1fr)}}
+.lookpic>div{display:grid;justify-items:center;gap:12px;width:100%}.lookpic:has(.nop)>div{align-self:center}
+@media(max-width:559px){.lookpic{max-height:none}.lookpic img{width:auto;max-width:100%;max-height:40dvh}}
