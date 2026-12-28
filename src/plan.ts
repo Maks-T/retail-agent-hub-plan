@@ -1,5 +1,5 @@
 import type { Core } from './core.ts'
-import { AppError, KIT, type User } from './types.ts'
+import { AppError, average, KIT, type User } from './types.ts'
 
 type Row = Record<string, any>
 export type PlanOp =
@@ -69,13 +69,18 @@ export class Plan {
         stage_id: r.id as number, n: r.n as number, title: r.title as string, due: r.due as string | null, note: r.note as string, done, done_at: r.done_at as string | null,
         status: (done ? 'done' : late ? 'late' : now ? 'now' : soon ? 'soon' : 'next') as 'done' | 'late' | 'now' | 'soon' | 'next',
         due_before_priority: early,
-        total: work.length, accepted: work.filter((s) => s.actual_n !== null).length, ready: work.filter((s) => s.dev === 'done').length,
-        screens: list.map((s) => ({ id: s.id, title: s.title, state: s.state, dev: s.dev, has_spec: s.has_spec, questions: s.questions, do_not_build: s.skip })),
+        total: work.length, accepted: work.filter((s) => s.actual_n !== null).length, ready: work.filter((s) => s.dev === 'done').length, percent: average(work),
+        screens: list.map((s) => ({ id: s.id, title: s.title, state: s.state, dev: s.dev, step: s.step, percent: s.percent, has_spec: s.has_spec, questions: s.questions, do_not_build: s.skip })),
       }
     })
     const used = new Set(stages.flatMap((s) => s.screens.map((x) => x.id)))
     const changes = (this.db.prepare("SELECT at, actor, data FROM events WHERE kind = 'plan' ORDER BY id DESC LIMIT 15").all() as Row[]).map((e) => ({ at: e.at as string, actor: e.actor as string, ...(JSON.parse(e.data) as { changes: string[]; why?: string }) }))
-    return { today: day, stages, without_priority: [...screens.values()].filter((s) => /^\d/.test(s.id) && !used.has(s.id) && !s.skip).map((s) => s.id), changes }
+    const all = [...screens.values()].filter((s) => /^\d/.test(s.id) && !s.skip)
+    const from = new Date(Date.parse(this.core.now()) - 7 * 86_400_000).toISOString()
+    const moved = this.db.prepare("SELECT DISTINCT kind, screen_id, json_extract(data, '$.to') t FROM events WHERE kind IN ('accepted','dev') AND at >= ?").all(from) as Row[]
+    const count = (k: string, t?: string) => moved.filter((e) => e.kind === k && (!t || e.t === t) && /^\d/.test(e.screen_id)).length
+    const progress = { percent: average(all), total: all.length, week: { agreed: count('accepted'), doing: count('dev', 'doing'), review: count('dev', 'review'), done: count('dev', 'done') } }
+    return { today: day, progress, stages, without_priority: [...screens.values()].filter((s) => /^\d/.test(s.id) && !used.has(s.id) && !s.skip).map((s) => s.id), changes }
   }
 
   /** Несколько правок разом: либо все, либо ни одной. dry показывает итог, ничего не сохраняя. */

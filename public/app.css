@@ -112,7 +112,7 @@ dialog.sheet[open]{animation:side .22s cubic-bezier(.2,.8,.3,1)}
 .tab .ic{width:21px;height:21px}
 .tab[aria-current]{color:var(--blue)}
 .tab .num{position:absolute;top:5px;left:calc(50% + 5px);min-width:18px;height:18px;line-height:18px;font-size:11px;letter-spacing:0;padding:0 5px;box-shadow:0 0 0 2px #fff}
-.i-tables,.i-kit,.i-proto{display:none}
+.i-tables,.i-kit,.i-proto,.i-progress{display:none}
 .userbtn{display:flex;align-items:center;gap:10px;padding:4px;border:0;border-radius:10px;background:none;text-align:left}.userbtn .who,.userbtn .ic{display:none}
 .who small{display:block;color:var(--mute)}
 main{max-width:1280px;margin:auto;padding:18px 16px calc(var(--tab) + 72px)}
@@ -134,7 +134,7 @@ main.wide{max-width:none}
 .tab .ic{width:17px;height:17px}
 .tab:hover{background:#eceff5}.tab[aria-current]{background:#e4ebfb;color:var(--blue2)}
 .tab .num{position:static;min-width:22px;height:20px;line-height:20px;box-shadow:none}
-.i-tables,.i-kit,.i-proto{display:flex}.only-s{display:none!important}
+.i-tables,.i-kit,.i-proto,.i-progress{display:flex}.only-s{display:none!important}
 .user{border-top:1px solid var(--line);padding-top:10px}.userbtn{width:100%;padding:7px 8px}.userbtn:hover,.userbtn[aria-expanded=true]{background:#eceff5}.userbtn .who{display:block;flex:1;line-height:1.3;font-size:14px}.userbtn .ic{display:block;color:var(--mute)}
 .sticky{left:var(--sb,244px)!important}
 .grip{position:absolute;top:0;right:-5px;bottom:0;width:10px;cursor:col-resize;touch-action:none;z-index:2}.grip::after{content:"";position:absolute;top:0;bottom:0;left:4px;width:2px;background:var(--blue);opacity:0;transition:opacity .15s}.grip:hover::after,.grip:focus-visible::after,.moving .grip::after{opacity:1}.grip:focus-visible{outline:0}
@@ -331,3 +331,16 @@ kbd{padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-
 @keyframes rise{from{opacity:0;transform:translateY(12px)}}
 @keyframes load{from{transform:scaleX(.15)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{animation:none!important;transition:none!important}}
+
+/* ход работ: цвет = этап */
+.st-empty{--c:#e6eaf0;--t:#4d596c}.st-spec{--c:#cbd5e3;--t:#27344a}.st-agreed{--c:#bcd6ff;--t:#0a3f9c}.st-doing{--c:#1a6dff;--t:#fff}.st-review{--c:#ffd166;--t:#5a3a00}.st-done{--c:#12834a;--t:#fff}
+.meter{display:flex;align-items:center;gap:8px;margin:2px 0}.meter .prog{flex:1;margin:0}.meter small{color:var(--mute);font-variant-numeric:tabular-nums}.meter .prog span{background:var(--c)}
+.total .big{font-size:40px;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums;margin-right:8px}
+.strip{display:flex;gap:2px;height:12px;border-radius:6px;overflow:hidden;margin:12px 0}.strip span{background:var(--c);flex:1 1 0;min-width:3px}
+.legend{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px}.legend li{display:flex;align-items:center;gap:6px}.legend i{width:12px;height:12px;border-radius:4px;background:var(--c)}.legend small{color:var(--mute)}
+.total+.seg{margin-top:16px}.steps li>i .ic{width:14px;height:14px}
+.heat{display:grid;gap:22px;margin:18px 0}.heat .strip{height:6px;margin:8px 0}.heat .pc{font-variant-numeric:tabular-nums}.heat h2{font-size:15px}.heat h2 a{color:inherit}.heat h2 a:hover{color:var(--blue2)}
+.cells{display:flex;flex-wrap:wrap;gap:5px}.cell{position:relative;display:grid;place-items:center;min-width:44px;height:36px;padding:0 6px;border-radius:8px;background:var(--c);color:var(--t);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}.cell:hover{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--c)}
+.cell i{position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:#f5a300;box-shadow:0 0 0 1.5px #fff}
+.steps{list-style:none;margin:10px 0 14px;padding:0;display:grid;gap:2px}.steps li{display:flex;align-items:center;gap:10px;min-height:32px;color:var(--mute);font-size:14px}.steps li>span{flex:1}.steps li>i{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--soft);font-style:normal;font-size:12px;font-weight:600}.steps .past>i{background:var(--green);color:#fff}.steps .now{color:var(--ink);font-weight:600}.steps .now>i{background:var(--blue);color:#fff}
+@media(pointer:coarse),(max-width:699px){.cell{min-width:48px;height:44px}}

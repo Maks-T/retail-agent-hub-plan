@@ -288,9 +288,9 @@ function shell(tab, ...content) {
   const sel = focus && [document.activeElement.selectionStart, document.activeElement.selectionEnd]
   const next = [
     h('header', { cls: 'side' }, h('a', { cls: 'brand', href: '#/', 'aria-label': 'Vistegra, на карту экранов' }, h('img', { cls: 'mark', src: '/mark.png', alt: '' }), h('img', { cls: 'word', src: '/wordmark.png', alt: '' })),
-      h('nav', { 'aria-label': 'Разделы' }, h('small', null, 'Работа'), t('map', '#/', 'Карта'), t('talk', '#/talk', 'Обсуждения', S.mentions.length, true), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('news', '#/news', 'Новое', S.unread), h('small', null, 'Материалы'), t('proto', '#/proto', 'Прототип'), t('plan', '#/plan', 'План'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit')),
+      h('nav', { 'aria-label': 'Разделы' }, h('small', null, 'Работа'), t('map', '#/', 'Карта'), t('talk', '#/talk', 'Обсуждения', S.mentions.length, true), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('news', '#/news', 'Новое', S.unread), h('small', null, 'Материалы'), t('proto', '#/proto', 'Прототип'), t('plan', '#/plan', 'План'), t('progress', '#/progress', 'Ход работ'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit')),
       h('div', { cls: 'user' }, menu(h('button', { type: 'button', cls: 'userbtn', 'aria-label': `Меню, ${S.me.name}` }, avatar(S.me.id), h('span', { cls: 'who' }, h('b', null, S.me.name), h('small', null, S.me.role)), ic('updown')), [
-        ['proto', 'Прототип', '#/proto', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], ['plus', 'Добавить экран', '#/new', 'only-s'],
+        ['proto', 'Прототип', '#/proto', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], ['plus', 'Добавить экран', '#/new', 'only-s'],
         ['zip', 'Скачать ТЗ и снимки, ZIP', '/api/export?format=zip'], ['file', 'Скачать ТЗ текстом', '/api/export?format=md'], '-',
         ['book', 'Как пользоваться', '#/guide'], ['logout', 'Выйти', act(async () => { await api('POST', '/logout'); location.reload() })]])), grip()),
     S.storage?.error ? h('div', { cls: 'warn', role: 'status' }, ic('alert'), S.storage.error) : '',
@@ -381,10 +381,14 @@ function mapPage() {
   draw()
   shell('map', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Карта экранов'), h('a', { cls: 'btn pri addbtn', href: '#/new' }, ic('plus'), 'Добавить экран')), h('div', { cls: 'tools' }, h('div', { cls: 'find' }, ic('search'), search), sel, size), h('div', { cls: 'row filters' }, chips, all), box)
 }
+/** Этапы экрана по порядку: [ключ, название, процент]. Процент приходит с сервера. */
+const STEPS = [['empty', 'ТЗ нет', 0], ['spec', 'ТЗ написано', 10], ['agreed', 'ТЗ согласовано', 25], ['doing', 'В работе', 50], ['review', 'На проверке', 80], ['done', 'Готово', 100]]
+const stepName = (k) => STEPS.find((x) => x[0] === k)[1]
+const meter = (s) => { const b = h('span', { cls: `st-${s.step}` }); b.style.width = `${s.percent}%`; return h('div', { cls: 'meter' }, h('div', { cls: 'prog', 'aria-hidden': 'true' }, b), h('small', { 'aria-label': `Готовность ${s.percent}%, ${stepName(s.step)}` }, `${s.percent}%`)) }
 const card = (s) => h('a', { cls: 'card', href: url(s.id) },
   h('div', { cls: 'thumb' }, s.phone_sha || s.tablet_sha ? h('img', { src: `/files/${s.phone_sha ?? s.tablet_sha}`, alt: '', loading: 'lazy' }) : 'Нет снимка'),
   h('div', { cls: 'plates' }, h('span', { cls: 'plate' }, `№${s.id}`), s.priority !== null && h('span', { cls: 'plate prio' }, `Приоритет ${s.priority}`)),
-  h('div', { cls: 'cap' }, h('b', null, s.title),
+  h('div', { cls: 'cap' }, h('b', null, s.title), !s.skip && /^\d/.test(s.id) && meter(s),
     h('div', { cls: 'row' }, badge(s), s.dev !== 'none' && h('span', { cls: 'tag' }, ic('code'), DEV[s.dev]), s.spec_changed && h('span', { cls: 'tag ask' }, ic('alert'), 'ТЗ изменилось'), s.questions > 0 && h('span', { cls: 'tag ask' }, ic('help'), plural(s.questions, 'вопрос', 'вопроса', 'вопросов')), !s.has_spec && !s.skip && h('span', { cls: 'tag' }, ic('nofile'), 'Без ТЗ'), s.polls > 0 && h('span', { cls: `tag ${s.polls_wait_me ? 'ask' : ''}` }, ic('poll'), s.polls_wait_me ? 'Опрос ждёт ответа' : 'Опрос'), s.notes > 0 && h('span', { cls: 'tag', 'aria-label': `Комментариев: ${s.notes}` }, ic('talk'), String(s.notes)))))
 
 // ---------- ТЗ ----------
@@ -477,13 +481,20 @@ function voteBox(s, p) {
     h('a', { cls: 'btn', href: `${url(s.id)}/edit` }, ic('edit'), s.id === KIT ? 'Изменить UI kit' : 'Изменить ТЗ'),
     h('button', { cls: 'link small', onclick: act(async () => { const r = await ask('Отклонить предложение?', s.actual ? 'Продолжит действовать прежняя редакция.' : 'Экран останется без ТЗ, пока не предложат новое.', { label: 'Отклонить', reason: 'Причина', danger: true }); if (r) { await api('POST', `/editions/${p.id}/reject`, { reason: r }); await refresh() } }) }, ic('ban'), 'Отклонить предложение'))]
 }
-const devBox = (s) => h('section', { cls: 'panel', id: 'at-dev' }, h('h2', null, ic('code'), 'Разработка'),
+const steps = (s) => {
+  const x = S.list.find((e) => e.id === s.id)
+  if (!x || x.skip) return null
+  const at = STEPS.findIndex((e) => e[0] === x.step)
+  return [h('ol', { cls: 'steps', 'aria-label': 'Этапы' }, STEPS.slice(1).map(([k, name, pc], i) => h('li', { cls: i + 1 < at || x.step === 'done' ? 'past' : i + 1 === at ? 'now' : '', 'aria-current': i + 1 === at ? 'step' : null }, h('i', { 'aria-hidden': 'true' }, i + 1 < at || x.step === 'done' ? ic('check') : String(i + 1)), h('span', null, name), h('small', null, `${pc}%`)))),
+    x.talks > 0 && h('p', { cls: 'small mute' }, `Обсуждения: решено ${x.talks_done} из ${x.talks}`)]
+}
+const devBox = (s) => h('section', { cls: 'panel', id: 'at-dev' }, h('h2', null, ic('code'), 'Разработка'), /^\d/.test(s.id) && steps(s),
   s.spec_changed && h('p', null, h('span', { cls: 'tag ask' }, ic('alert'), 'ТЗ изменилось после начала работы')),
   S.me.canDev ? (() => {
     const sel = h('select', { 'aria-label': 'Статус разработки', onchange: async () => { try { await api('POST', `/screens/${encodeURIComponent(s.id)}/dev`, { status: sel.value }); toast('Статус сохранён') } catch (e) { toast(e.message) } await refresh() } }, Object.entries(DEV).map(([k, v]) => h('option', { value: k }, v)))
     sel.value = s.dev
     return [h('label', { cls: 'f' }, sel), s.spec_changed && h('button', { cls: 'link', onclick: act(async () => { await api('POST', `/screens/${encodeURIComponent(s.id)}/dev`, { status: s.dev }); await refresh() }) }, 'Изменения учтены')]
-  })() : h('p', null, DEV[s.dev]))
+  })() : null)
 
 const fileLink = (f) => { const img = f.mime.startsWith('image/'); return h('a', { cls: `file ${img ? 'pic' : ''}`, href: `/files/${f.sha}`, target: '_blank', rel: 'noopener' }, h('span', { cls: 'media' }, img ? h('img', { src: `/files/${f.sha}`, alt: '', loading: 'lazy' }) : ic(f.mime === 'application/zip' ? 'zip' : 'file')), h('span', { cls: 'grow' }, h('b', { cls: 'cut' }, f.name), h('small', null, f.size < 1048576 ? `${Math.max(1, Math.round(f.size / 1024))} КБ` : mb(f.size)))) }
 async function upload(file) {
@@ -843,6 +854,33 @@ async function newsPage() {
 
 // ---------- план ----------
 const STAGE = { now: ['Сейчас', 'new'], late: ['Просрочен', 'no'], soon: ['Срок скоро', 'ask'], done: ['Готово', 'ok'], next: ['Дальше', ''] }
+/** Ход работ: все экраны, закрашенные по этапу. */
+async function progressPage() {
+  const p = await api('GET', '/plan')
+  let by = localStorage.getItem('progress') === 'group' ? 'group' : 'plan'
+  const draw = () => {
+    const all = S.list.filter((s) => /^\d/.test(s.id) && !s.skip)
+    const get = new Map(all.map((s) => [s.id, s]))
+    const avg = (l) => (l.length ? Math.floor(l.reduce((a, s) => a + s.percent, 0) / l.length) : 0)
+    const n = (l, k) => l.filter((s) => s.step === k).length
+    const strip = (l) => h('div', { cls: 'strip', 'aria-hidden': 'true' }, [...STEPS].reverse().map(([k]) => { const c = n(l, k); if (!c) return null; const e = h('span', { cls: `st-${k}` }); e.style.flexGrow = c; return e }))
+    const cell = (s) => h('a', { cls: `cell st-${s.step}`, href: url(s.id), title: `${full(s)}: ${stepName(s.step)}, ${s.percent}%`, 'aria-label': `${full(s)}: ${stepName(s.step)}, ${s.percent}%${s.questions ? ', есть вопросы' : ''}` }, s.id, s.questions > 0 && h('i', { 'aria-hidden': 'true' }))
+    const rows = by === 'plan'
+      ? [...p.stages.map((x) => ({ title: `${x.n}. ${x.title}`, href: `#/plan/${x.stage_id}`, due: x.due, late: x.status === 'late', list: x.screens.map((e) => get.get(e.id)).filter(Boolean) })), { title: 'Вне приоритетов', list: p.without_priority.map((id) => get.get(id)).filter(Boolean) }]
+      : [...new Set(all.map((s) => s.group))].map((g) => ({ title: g, list: all.filter((s) => s.group === g) }))
+    const pick = (k, label) => h('button', { type: 'button', 'aria-pressed': String(by === k), onclick: () => { by = k; localStorage.setItem('progress', k); draw() } }, label)
+    const talks = all.reduce((a, s) => a + s.talks, 0)
+    const w = p.progress.week
+    const week = [[w.agreed, 'согласовано'], [w.doing, 'взято в работу'], [w.review, 'отдано на проверку'], [w.done, 'готово']].filter((x) => x[0]).map(([c, t]) => `${t} ${c}`)
+    shell('progress', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Ход работ')),
+      h('section', { cls: 'panel total' }, h('div', { cls: 'row' }, h('b', { cls: 'big' }, `${avg(all)}%`), h('div', { cls: 'grow' }, h('b', null, `Готово ${n(all, 'done')} из ${plural(all.length, 'экрана', 'экранов', 'экранов')}`), h('p', { cls: 'small mute' }, week.length ? `За 7 дней: ${week.join(', ')}` : 'За 7 дней этапы не менялись'), talks > 0 && h('p', { cls: 'small mute' }, `Обсуждения: решено ${all.reduce((a, s) => a + s.talks_done, 0)} из ${talks}`))),
+        strip(all), h('ul', { cls: 'legend' }, STEPS.map(([k, name, pc]) => h('li', null, h('i', { cls: `st-${k}`, 'aria-hidden': 'true' }), h('span', null, name), h('b', null, String(n(all, k))), h('small', null, `${pc}%`))))),
+      h('div', { cls: 'seg', role: 'group', 'aria-label': 'Группировка' }, pick('plan', 'По приоритетам'), pick('group', 'По разделам')),
+      h('div', { cls: 'heat' }, rows.filter((x) => x.list.length).map((x) => h('section', null, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, x.href ? h('a', { href: x.href }, x.title) : x.title), x.due && h('span', { cls: `tag ${x.late ? 'bad' : ''}` }, ic(x.late ? 'alert' : 'clock'), `до ${day(x.due)}`), h('b', { cls: 'pc' }, `${avg(x.list)}%`)), strip(x.list), h('div', { cls: 'cells' }, x.list.map(cell))))),
+      h('p', { cls: 'small mute' }, 'Процент экрана зависит от этапа, вручную его не вводят. Общий процент — среднее по экранам, без учёта часов. Жёлтая точка: в ТЗ есть вопросы.'))
+  }
+  return draw
+}
 async function planPage() {
   const p = await api('GET', '/plan')
   const save = async (ops, why) => { const r = await api('POST', '/plan', { ops, why }); toast(r.saved ? 'План сохранён' : 'Ничего не изменилось'); await refresh() }
@@ -855,13 +893,13 @@ async function planPage() {
     const list = h('details', { cls: 'stagelist' }, h('summary', null, s.screens.length ? `Экраны: ${s.screens.map((x) => x.id).join(', ')}` : 'Экранов нет'), s.screens.map((x) => h('div', { cls: 'row' }, h('a', { cls: 'grow', href: url(x.id) }, full(x)),
       h('span', { cls: `tag ${x.dev === 'done' ? 'ok' : ''}` }, x.do_not_build ? 'Не делаем' : x.dev !== 'none' ? DEV[x.dev] : x.state === 'accepted' || x.state === 'changing' ? 'ТЗ согласовано' : x.questions ? 'Есть вопросы' : 'ТЗ не согласовано'))))
     const bar = h('span')
-    bar.style.width = `${s.total ? (100 * s.ready) / s.total : 0}%`
+    bar.style.width = `${s.percent}%`
     return h('section', { cls: `panel stage ${s.status}`, id: `at-stage-${s.stage_id}` },
       h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, `${s.n}. ${s.title}`), h('span', { cls: `tag ${cls}` }, ic({ now: 'play', late: 'alert', soon: 'clock', done: 'check', next: 'plan' }[s.status]), label)),
       s.note && h('p', { cls: 'mute' }, s.note),
       h('div', { cls: 'row stagectl' }, h('label', { cls: 'due' }, h('span', { cls: 'mute small' }, ic('plan'), ' Срок'), date), move(s.n - 1, '↑', 'Важнее'), move(s.n + 1, '↓', 'Менее важно'), h('button', { cls: 'btn', onclick: () => stageDialog(p, s, save) }, ic('edit'), 'Изменить')),
       s.due_before_priority && h('p', { cls: 'small' }, h('span', { cls: 'tag ask' }, `Срок раньше, чем у приоритета ${s.due_before_priority}`)),
-      s.total > 0 && [h('div', { cls: 'prog', 'aria-hidden': 'true' }, bar), h('p', { cls: 'small mute' }, `Сделано ${s.ready} из ${s.total}, ТЗ согласовано ${s.accepted} из ${s.total}`)], list)
+      s.total > 0 && [h('div', { cls: 'prog', 'aria-hidden': 'true' }, bar), h('p', { cls: 'small mute' }, `Готовность ${s.percent}%. Сделано ${s.ready} из ${s.total}, ТЗ согласовано ${s.accepted} из ${s.total}`)], list)
   }
   return () => {
     const late = open.filter((s) => s.status === 'late')
@@ -1033,6 +1071,7 @@ async function route(keep = false) {
     else if (path === '/new') render = await editPage(null)
     else if (path === '/review' && S.me.canVote) render = reviewPage
     else if (/^\/plan(\/\d+)?$/.test(path)) render = await planPage()
+    else if (path === '/progress') render = await progressPage()
     else if (path === '/tables') render = await tablesPage()
     else if (/^\/tables\/[a-z0-9-]+$/.test(path)) render = await tablePage(path.slice(8))
     else if (path === '/guide') render = await guidePage()

@@ -2,7 +2,7 @@ import type { Db } from './db.ts'
 import { Plan } from './plan.ts'
 import { Tables } from './tables.ts'
 import { cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
-import { AppError, DEV_LABELS, KIT, SPEC_KEYS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type User, type Vote } from './types.ts'
+import { AppError, DEV_LABELS, KIT, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote } from './types.ts'
 
 type Row = Record<string, any>
 type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
@@ -113,11 +113,17 @@ export class Core {
     for (const v of this.db.prepare("SELECT v.* FROM votes v JOIN editions e ON e.id = v.edition_id WHERE e.status = 'proposed' ORDER BY v.at").all() as unknown as Vote[]) votes.set(v.edition_id, [...(votes.get(v.edition_id) ?? []), v])
     const polls = new Map((this.db.prepare('SELECT p.screen_id, count(*) c, count(*) - count(v.user_id) w FROM polls p LEFT JOIN poll_votes v ON v.poll_id = p.id AND v.user_id = ? WHERE p.closed_at IS NULL GROUP BY p.screen_id').all(me?.id ?? '') as Row[]).map((r) => [r.screen_id, r]))
     const notes = new Map((this.db.prepare("SELECT screen_id, count(*) c FROM notes WHERE text <> '' OR files <> '[]' GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r.c]))
+    const talks = new Map((this.db.prepare("SELECT screen_id, count(*) c, count(resolved_at) d FROM notes WHERE parent_id IS NULL AND (text <> '' OR files <> '[]') GROUP BY screen_id").all() as Row[]).map((r) => [r.screen_id, r]))
     return (this.db.prepare('SELECT * FROM screens ORDER BY sort, id').all() as Row[]).map((s) => {
       const { actual, open } = eds.get(s.id) ?? { actual: null, open: null }
       const cur = open ?? actual
       const v = open ? (votes.get(open.id) ?? []) : []
+      const step: Step = actual ? (s.dev === 'none' ? 'agreed' : (s.dev as Step)) : cur && hasSpec(cur.spec) ? 'spec' : 'empty'
       return {
+        step,
+        percent: STEPS[step] as number,
+        talks: (talks.get(s.id)?.c ?? 0) as number,
+        talks_done: (talks.get(s.id)?.d ?? 0) as number,
         id: s.id as string,
         title: s.title as string,
         group: s.grp as string,

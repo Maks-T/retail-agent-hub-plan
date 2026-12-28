@@ -62,6 +62,10 @@ export const KIT_LABELS: Record<keyof Spec, string> = {
 }
 export const labelsFor = (id: string) => (id === KIT ? KIT_LABELS : SPEC_LABELS)
 export const SPEC_KEYS = Object.keys(SPEC_LABELS) as (keyof Spec)[]
+/** Этап экрана и доля готовности. Процент никто не вводит: он следует из ТЗ, согласия троих и статуса разработки. */
+export const STEPS = { empty: 0, spec: 10, agreed: 25, doing: 50, review: 80, done: 100 } as const
+export type Step = keyof typeof STEPS
+export const average = (list: { percent: number }[]) => (list.length ? Math.floor(list.reduce((a, s) => a + s.percent, 0) / list.length) : 0)
 export const DEV_LABELS: Record<DevStatus, string> = { none: 'Не начато', doing: 'В работе', review: 'На проверке', done: 'Готово' }
 
 export class AppError extends Error {

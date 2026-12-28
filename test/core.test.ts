@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { Plan } from '../src/plan.ts'
 import { Core } from '../src/core.ts'
 import { openDb } from '../src/db.ts'
 import { parseTable, toCsv, toTsv } from '../src/tables.ts'
@@ -423,4 +424,23 @@ test('UI kit: живая страница входит в редакцию и с
   // правка правил страницу не теряет
   core.propose(u('maxim'), 'ui-kit', { base_n: 3, spec: { goal: 'Единый вид' }, why: 'цель' })
   assert.equal(core.getScreen('ui-kit').proposal!.page_sha, b)
+})
+
+test('ход работ: процент следует за этапом', () => {
+  const { core, u, e } = make()
+  const s = () => core.listScreens().find((x) => x.id === '41')!
+  assert.deepEqual([s().step, s().percent], ['spec', 10])
+  acceptAll(core, e)
+  assert.deepEqual([s().step, s().percent], ['agreed', 25])
+  for (const [d, n] of [['doing', 50], ['review', 80], ['done', 100]] as const) {
+    core.setDev(u('maxim'), '41', d)
+    assert.equal(s().percent, n)
+  }
+  const view = new Plan(core).view()
+  const all = core.listScreens().filter((x) => /^\d/.test(x.id) && !x.skip)
+  assert.equal(view.progress.percent, Math.floor(all.reduce((a, x) => a + x.percent, 0) / all.length))
+  assert.deepEqual(view.progress.week, { agreed: 1, doing: 1, review: 1, done: 1 })
+  // новое ТЗ у готового экрана возвращает его к «согласовано»
+  acceptAll(core, core.propose(u('vitaly'), '41', { base_n: 1, spec: { goal: 'Новая' }, why: 'x' }).edition_id!)
+  assert.equal(s().percent, 25)
 })
