@@ -649,28 +649,62 @@ const pinned = (el) => { const fit = () => { el.style.top = `${Math.min(12, inne
 // ---------- связанные экраны ----------
 const LSTATE = { accepted: ['Согласован', 'ok'], changing: ['Есть новое предложение', 'new'], proposed: ['Ждёт согласования', ''], empty: ['Нет ТЗ', ''] }
 const saveLinks = async (ops, text) => { await api('POST', '/flow', { ops }); toast(text); await refresh() }
-/** Вид блока помнит устройство: списком или крупнее, со снимками. */
-const bigLinks = () => { try { return localStorage.links === 'big' } catch { return false } }
+/** Снимок крупно рядом с маленьким: наведением, с клавиатуры или касанием картинки. Мышь на него не попадает, список под ним остаётся рабочим. */
+const peek = (() => {
+  const img = h('img', { alt: '' }), text = h('p'), box = h('div', { cls: 'peek', popover: 'manual', 'aria-hidden': 'true' }, img, text)
+  let at = null, timer
+  const hide = () => { clearTimeout(timer); at = null; if (box.isConnected && box.matches(':popover-open')) box.hidePopover() }
+  const place = () => {
+    if (!at) return
+    const b = at.getBoundingClientRect(), w = box.offsetWidth, t = box.offsetHeight
+    const x = b.right + 12 + w < innerWidth ? b.right + 12 : b.left - 12 - w > 0 ? b.left - 12 - w : (innerWidth - w) / 2
+    box.style.left = `${Math.max(8, x)}px`
+    box.style.top = `${Math.max(8, Math.min(b.top + b.height / 2 - t / 2, innerHeight - t - 8))}px`
+  }
+  img.addEventListener('load', place)
+  addEventListener('hashchange', hide); addEventListener('scroll', hide, { passive: true, capture: true })
+  document.addEventListener('pointerdown', hide); document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide() })
+  document.addEventListener('pointermove', () => { if (at && !at.isConnected) hide() })
+  const show = (el, src, lines, wait) => { hide(); at = el; timer = setTimeout(() => {
+    if (!el.isConnected) return
+    if (img.getAttribute('src') !== src) img.src = src
+    text.replaceChildren(...lines.filter(Boolean).map((x, i) => h(i ? 'small' : 'b', null, x)))
+    if (!box.isConnected) document.body.append(box)
+    box.showPopover(); place()
+  }, wait) }
+  /** el показывает снимок, картинка внутри него открывает его касанием. */
+  return (el, src, lines) => {
+    if (!src) return el
+    el.addEventListener('pointerenter', (e) => e.pointerType === 'mouse' && show(el, src, lines, 120)); el.addEventListener('pointerleave', (e) => e.pointerType === 'mouse' && hide())
+    el.addEventListener('focus', () => el.matches(':focus-visible') && show(el, src, lines, 0)); el.addEventListener('blur', hide)
+    let touch = false
+    const pic = el.querySelector('.lpic')
+    pic?.addEventListener('pointerdown', (e) => { touch = e.pointerType !== 'mouse' })
+    pic?.addEventListener('click', (e) => { if (touch) { e.preventDefault(); show(el, src, lines, 0) } })
+    return el
+  }
+})()
 function linksBox(s) {
-  const big = bigLinks(), { from, to } = s.links, can = S.me.canVote
-  const thumb = (id) => { const x = S.list.find((e) => e.id === id), sha = x?.phone_sha ?? x?.tablet_sha; return sha ? h('img', { src: `/files/${sha}`, alt: '', loading: 'lazy' }) : h('span', { cls: 'no' }, ic('image')) }
+  const { from, to } = s.links, can = S.me.canVote
+  const shot = (id) => { const x = S.list.find((e) => e.id === id), sha = x?.phone_sha ?? x?.tablet_sha; return sha ? `/files/${sha}` : null }
+  const thumb = (src) => h('span', { cls: 'lpic' }, src ? h('img', { src, alt: '', loading: 'lazy' }) : h('span', { cls: 'no' }, ic('image')))
   const card = (l, back) => {
     const x = l.screen
-    if (!x) return h('span', { cls: 'lcard none' }, h('span', { cls: 'no' }, ic('help')), h('span', { cls: 'grow' }, h('b', null, 'Экран не указан'), l.note && h('small', null, l.note)))
-    const [t, c] = x.do_not_build ? ['Не делаем', 'no'] : LSTATE[x.state]
-    return h('a', { cls: 'lcard', href: url(x.id) }, thumb(x.id), h('span', { cls: 'grow' }, h('b', null, full(x)), big && h('small', null, h('i', { cls: `dot ${c}` }), t),
-      l.note && h('small', null, l.note), big && l.near.length > 0 && h('small', null, `${back ? 'до этого' : 'дальше'}: ${l.near.slice(0, 3).map((n) => full(n)).join(', ')}${l.near.length > 3 ? ` и ещё ${l.near.length - 3}` : ''}`)),
-      !big && h('i', { cls: `dot ${c}`, role: 'img', 'aria-label': t, title: t }))
+    if (!x) return h('span', { cls: 'lcard none' }, h('span', { cls: 'lpic' }, h('span', { cls: 'no' }, ic('help'))), h('span', { cls: 'grow' }, h('b', null, l.action), h('small', null, `Экран не указан${l.note ? `: ${l.note}` : ''}`)))
+    const [t, c] = x.do_not_build ? ['Не делаем', 'no'] : LSTATE[x.state], src = shot(x.id)
+    const near = l.near.length > 0 && `${back ? 'До этого' : 'Дальше'}: ${l.near.slice(0, 3).map((n) => full(n)).join(', ')}${l.near.length > 3 ? ` и ещё ${l.near.length - 3}` : ''}`
+    // действие пишем, только когда оно не повторяет название экрана
+    const act = l.action.replace(/^[⋯+]\s*→\s*/, ''), same = x.title.toLowerCase().includes(act.toLowerCase())
+    return peek(h('a', { cls: 'lcard', href: url(x.id) }, thumb(src), h('span', { cls: 'grow' }, h('b', null, full(x)), !same && h('small', { cls: 'lact' }, ic('right'), act)), h('i', { cls: `dot ${c}`, role: 'img', 'aria-label': t, title: t })), src, [full(x), `«${l.action}»${l.note ? `: ${l.note}` : ''}`, t, near])
   }
-  const row = (back) => (l, i, all) => h('li', { cls: 'lrow', id: `at-link-${back ? 'in' : 'out'}-${l.link_id}` }, h('span', { cls: 'lact' }, ic('right'), h('span', { cls: 'grow' }, l.action)), card(l, back),
+  const row = (back) => (l, i, all) => h('li', { cls: 'lrow', id: `at-link-${back ? 'in' : 'out'}-${l.link_id}` }, card(l, back),
     can && menu(iconBtn('more', 'Действия', null, { 'aria-label': `Действия со связью «${l.action}»` }), [['edit', 'Изменить', () => linkDialog(s, l, back)], !back && i > 0 && ['up', 'Выше', act2(() => saveLinks([{ op: 'set', link_id: l.link_id, position: i }], 'Порядок изменён'))], !back && i < all.length - 1 && ['dn', 'Ниже', act2(() => saveLinks([{ op: 'set', link_id: l.link_id, position: i + 2 }], 'Порядок изменён'))],
       '-', ['trash', 'Удалить', act2(async () => { if (await ask('Удалить связь?', `«${l.action}». ТЗ и голоса не изменятся.`, { label: 'Удалить', danger: true })) await saveLinks([{ op: 'delete', link_id: l.link_id }], 'Связь удалена') }), 'red']]))
   const side = (title, list, back) => h('div', { cls: back ? 'lin' : 'lout' }, h('h3', null, title), list.length ? h('ul', null, list.map(row(back))) : h('p', { cls: 'mute' }, back ? 'Переходы сюда не указаны' : 'Переходы отсюда не указаны'))
   const some = from.length + to.length > 0
-  const flip = () => { try { localStorage.links = big ? '' : 'big' } catch {} ; view.render() }
-  return h('section', { cls: `panel links ${big ? 'big' : ''}`, id: 'at-links' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, ic('branch'), 'Связанные экраны'),
-    some && h('button', { type: 'button', cls: 'btn ghost sm', 'aria-pressed': String(big), onclick: flip, 'aria-label': big ? 'Компактно' : 'Крупнее' }, ic(big ? 'small' : 'big'), h('span', { cls: 'wide' }, big ? 'Компактно' : 'Крупнее')), some && can && iconBtn('plus', 'Добавить связь', () => linkDialog(s))),
-    some ? h('div', { cls: 'lk' }, side('Откуда', from, true), h('div', { cls: 'lmid' }, h('h3', null, 'Этот экран'), h('span', { cls: 'lcard cur', 'aria-current': 'page' }, thumb(s.id), h('b', null, full(s)))), side('Куда', to, false))
+  return h('section', { cls: 'panel links', id: 'at-links' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, ic('branch'), 'Связанные экраны'),
+    some && can && iconBtn('plus', 'Добавить связь', () => linkDialog(s))),
+    some ? h('div', { cls: 'lk' }, side('Откуда', from, true), h('div', { cls: 'lmid' }, h('span', { cls: 'lcard cur', 'aria-current': 'page' }, thumb(shot(s.id)), h('b', null, full(s)))), side('Куда', to, false))
       : [h('p', { cls: 'mute small' }, 'Пока не указано, откуда попадают на этот экран и куда он ведёт.'), can && h('button', { type: 'button', cls: 'btn sm', onclick: () => linkDialog(s) }, ic('plus'), 'Добавить связь')])
 }
 function linkDialog(s, l, back = false) {
@@ -807,6 +841,7 @@ async function screenPage(id) {
             shots.length > 0 && h('p', { cls: 'markhint small', role: 'status', hidden: true }, matchMedia('(pointer: coarse)').matches ? 'Коснитесь нужного места на снимке' : 'Обведите место на снимке мышью. Отменить: Esc'),
             shots.length > 0 && h('button', { cls: 'btn ghost sm markbtn', 'aria-pressed': 'false', onclick: (e) => marking(e.currentTarget.getAttribute('aria-pressed') !== 'true') }, ic('spot'), 'Отметить место'),
             id !== KIT && S.me.canVote && (ownsShots() || !shots.length) && h('button', { cls: 'btn ghost sm', onclick: () => metaDialog(s, true) }, ic('image'), shots.length ? 'Заменить снимки' : 'Добавить снимки'),
+            s.walk && h('a', { cls: 'btn ghost sm', href: s.walk, target: '_blank', rel: 'noopener' }, ic('open'), 'Открыть в прототипе'),
             id !== KIT && !ownsShots() && shots.length > 0 && h('button', { cls: 'btn ghost sm', onclick: () => suggestDialog(s) }, ic('image'), 'Предложить снимок')), /^\d/.test(id) && linksBox(s))),
         h('div', null,
           s.draft && h('a', { cls: `panel aibar ${s.draft.status === 'waiting' ? 'wait' : 'ready'}`, href: `${url(id)}/edit` }, s.draft.status === 'waiting' ? h('span', { cls: 'spin' }) : h('span', { cls: 'media' }, ic('ai')), h('span', { cls: 'grow' }, h('b', null, s.draft.status === 'waiting' ? 'Ждём агента' : 'Агент заполнил черновик'), h('p', { cls: 'mute small' }, s.draft.status === 'waiting' ? 'Он заполняет поля ТЗ' : 'Прочитайте поля и предложите ТЗ. Черновик видите только вы')), s.draft.status === 'waiting' ? ic('right') : h('span', { cls: 'btn pri' }, 'Проверить', ic('right'))),

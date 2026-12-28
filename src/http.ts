@@ -23,6 +23,10 @@ const GUEST = /^((PUT|POST|DELETE) \/push|POST \/(logout|seen|push\/test|links|i
 
 const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
 
+/** Путь к экрану внутри прототипа: walk.js нажимает кнопки за человека, walk.json хранит шаги для каждого экрана. */
+const WALK = `<script>${readFileSync(new URL('./walk.js', import.meta.url), 'utf8')}</script>`
+const STEPS = JSON.parse(readFileSync(new URL('./walk.json', import.meta.url), 'utf8')) as Record<string, unknown[]>
+
 export function createApp(cfg: Config, db: Db, users: User[]) {
   const core = new Core(db, users)
   const auth = new Auth(db, core.users)
@@ -103,6 +107,12 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     return { user, via: 'cookie' }
   }
 
+  /** Адрес, по которому прототип сам дойдёт до экрана. w меняется вместе с walk.js: старую страницу браузер держит в памяти. */
+  const walkTo = (id: string) => {
+    const p = STEPS[id] && core.prototypes()[0]
+    return p ? `/files/${p.sha}?w=1#walk=${encodeURIComponent(id)}.${Buffer.from(JSON.stringify(STEPS[id])).toString('base64url')}` : null
+  }
+
   const sendFile = (req: IncomingMessage, res: ServerResponse, sha: string, raw = false) => {
     const f = core.file(sha)
     if (!f) throw new AppError(404, 'Файла нет')
@@ -117,7 +127,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     else if (f.mime === 'text/html') {
       const html = readFileSync(path, 'utf8')
       const at = html.match(/<head[^>]*>/i)
-      const out = Buffer.from(at ? html.slice(0, at.index! + at[0].length) + SHIM + html.slice(at.index! + at[0].length) : SHIM + html)
+      const out = Buffer.from(at ? html.slice(0, at.index! + at[0].length) + SHIM + WALK + html.slice(at.index! + at[0].length) : SHIM + WALK + html)
       return void res.writeHead(200, { ...head, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': 'sandbox allow-scripts allow-forms allow-modals', 'content-length': out.length }).end(out)
     }
     if (!raw && !f.mime.startsWith('image/') && f.mime !== 'video/mp4') head['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`
@@ -237,7 +247,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       let id: string
       try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
       const k = `${req.method} ${m[2] ?? ''}`
-      if (k === 'GET ') return json(res, 200, via === 'token' ? withLinks(me, core.getScreen(id)) : { ...core.getScreen(id), draft: core.drafts.mine(me, id) })
+      if (k === 'GET ') return json(res, 200, via === 'token' ? withLinks(me, core.getScreen(id)) : { ...core.getScreen(id), draft: core.drafts.mine(me, id), walk: walkTo(id) })
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
       if (k === 'POST /answer') { const r = core.answer(me, id, await body(req)); return json(res, 200, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
