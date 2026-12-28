@@ -102,7 +102,7 @@ export class Hub {
     const key = fileKey(id)
     this.put(`screens/${key}.json`, JSON.stringify({ ...s, editions }, null, 2) + '\n')
     const notes = this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(id) as Row[]
-    if (notes.length) this.put(`threads/${key}.jsonl`, this.lines(notes, ['files']))
+    if (notes.length) this.put(`threads/${key}.jsonl`, this.lines(notes, ['files', 'reactions']))
     else rmSync(join(this.dir, `threads/${key}.jsonl`), { force: true })
     const polls = this.db.prepare('SELECT * FROM polls WHERE screen_id = ? ORDER BY id').all(id) as Row[]
     if (polls.length) this.put(`polls/${key}.jsonl`, polls.map((p) => JSON.stringify({ ...p, options: JSON.parse(p.options), votes: this.core.pollVotes(p.id) }) + '\n').join(''))

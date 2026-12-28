@@ -159,6 +159,14 @@ async function shareLink(s, at, what) {
     document.body.append(d); openDialog(d); f.select()
   }
 }
+/** Копирует текст, а если браузер не дал, показывает его для копирования вручную. */
+async function copyText(t, done) {
+  try { await navigator.clipboard.writeText(t); toast(done) } catch {
+    const f = h('textarea', { readonly: true, rows: 8, 'aria-label': 'Просьба агенту' }); f.value = t
+    const d = h('dialog', { onclose: () => d.remove() }, h('h2', null, 'Скопируйте просьбу'), f, h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn pri', onclick: () => { f.select(); if (document.execCommand('copy')) { toast(done); d.close() } } }, 'Скопировать'), h('button', { cls: 'btn', onclick: () => d.close() }, 'Закрыть')))
+    document.body.append(d); openDialog(d); f.select()
+  }
+}
 const shareBtn = (s, at, what, label) => h('button', { type: 'button', cls: label ? 'btn' : 'icon share', 'aria-label': `Поделиться ссылкой: ${what || full(s)}`, 'data-tip': label ? null : 'Скопировать ссылку', onclick: (e) => { e.preventDefault(); shareLink(s, at, what) } }, ic('link'), label)
 /** Адреса в тексте становятся ссылками, остальное остаётся текстом. */
 const linkify = (t) => links(t).map((x) => (typeof x === 'string' ? atNames(x) : x))
@@ -452,6 +460,7 @@ async function screenPage(id) {
         !live && h('div', { cls: 'shotcol' }, choice,
           h('div', { cls: 'panel', id: 'at-shots' }, shots.length ? h('div', { cls: 'shots' }, shots) : h('p', { cls: 'mute' }, 'Снимков нет'))),
         h('div', null,
+          s.draft && h('a', { cls: 'panel aibar', href: `${url(id)}/edit` }, s.draft.status === 'waiting' ? h('span', { cls: 'spin' }) : h('span', { cls: 'media' }, ic('ai')), h('b', { cls: 'grow' }, s.draft.status === 'waiting' ? 'Ждём агента: он заполняет черновик' : 'Агент заполнил черновик, проверьте его'), ic('right')),
           h('section', { cls: 'panel', id: 'at-spec' }, editionHead(s, ed, tab), ed ? specView(ed.spec, before?.spec, fieldsOf(id), s) : null,
             tab === 'new' ? voteBox(s, proposal) : null,
             tab !== 'new' && S.me.canVote && h('p', null, h('a', { cls: 'btn', href: `${url(id)}/edit` }, ic('edit'), ed ? 'Предложить изменение' : 'Написать ТЗ'))),
@@ -475,9 +484,10 @@ function voteBox(s, p) {
     return h('div', null, avatar(u.id, v ? (v.vote === 'yes' ? 'ok' : 'bad') : ''), h('span', null, h('b', null, u.name), v ? `: ${v.vote === 'yes' ? 'согласие' : 'против'}, ${when(v.at)}` : ': ответа ещё нет', v?.reason && h('p', null, v.reason)))
   })),
   S.me.canVote && h('div', { cls: 'votebar' },
-    p.blocked && h('p', { cls: 'small mute' }, 'Согласовать нельзя, пока в ТЗ есть вопросы. Ответьте на них через «Изменить ТЗ».'),
+    p.blocked && h('p', { cls: 'small mute' }, p.spec.ask.length ? 'Согласовать нельзя, пока в ТЗ есть вопросы. Ответьте на них через «Изменить ТЗ».' : 'ТЗ пустое, согласовать пока нечего. Заполните его сами или попросите агента.'),
     mine?.vote !== 'yes' && h('button', { cls: 'btn pri', disabled: p.blocked, onclick: act(async () => { await send('yes'); await refresh() }) }, ic('check'), 'Прочитал и согласен'),
     mine?.vote !== 'no' && h('button', { cls: 'btn danger', onclick: act(async () => { const r = await ask('Что не так?', 'Причину увидят все участники.', { label: 'Отправить', reason: 'Что нужно изменить' }); if (r) { await send('no', r); await refresh() } }) }, ic('x'), 'Не согласен'),
+    mine && h('button', { cls: 'btn', onclick: act(async () => { await api('DELETE', `/editions/${p.id}/vote`); toast('Голос отозван'); await refresh() }) }, ic('undo'), 'Отозвать голос'),
     h('a', { cls: 'btn', href: `${url(s.id)}/edit` }, ic('edit'), s.id === KIT ? 'Изменить UI kit' : 'Изменить ТЗ'),
     h('button', { cls: 'link small', onclick: act(async () => { const r = await ask('Отклонить предложение?', s.actual ? 'Продолжит действовать прежняя редакция.' : 'Экран останется без ТЗ, пока не предложат новое.', { label: 'Отклонить', reason: 'Причина', danger: true }); if (r) { await api('POST', `/editions/${p.id}/reject`, { reason: r }); await refresh() } }) }, ic('ban'), 'Отклонить предложение'))]
 }
@@ -537,6 +547,16 @@ function attach(files, accept) {
   const pick = h('input', { type: 'file', multiple: true, hidden: true, accept, onchange: async () => { const p = [...pick.files]; pick.value = ''; await add(p) } })
   return { list, pick, get busy() { return busy > 0 } }
 }
+const REACT = [['yes', 'Согласен', 'thumbup'], ['no', 'Не согласен', 'thumbdown'], ['seen', 'Принято к сведению', 'eye']]
+/** Реакции: пустые видны при наведении, на своём сообщении их нет. */
+const reacts = (n) => {
+  const my = n.reactions?.[S.me.id]
+  return h('div', { cls: 'reacts', role: 'group', 'aria-label': 'Реакции' }, REACT.map(([k, label, icon]) => {
+    const who = Object.keys(n.reactions ?? {}).filter((u) => n.reactions[u] === k)
+    if (!who.length && n.author === S.me.id) return null
+    return h('button', { type: 'button', cls: `react r-${k} ${who.length ? 'has' : ''}`, 'aria-pressed': String(my === k), disabled: n.author === S.me.id, 'aria-label': who.length ? `${label}: ${who.map(name).join(', ')}` : label, 'data-tip': who.length ? null : label, onclick: act(async () => { await api('POST', `/notes/${n.id}/reaction`, { reaction: my === k ? null : k }); await refresh() }) }, ic(icon), who.length > 0 && h('span', null, who.map(name).join(', ')))
+  }))
+}
 const gone = (n) => !n.text && !n.files.length
 const who = (id, at, extra) => h('div', { cls: 'msghead' }, h('b', null, name(id)), h('span', { cls: 'role' }, role(id)), h('span', { cls: 'mute' }, when(at) + (extra ?? '')))
 function noteView(s, n) {
@@ -545,7 +565,7 @@ function noteView(s, n) {
   const del = act(async () => { if (await ask('Удалить комментарий?', s.notes.some((x) => x.parent_id === n.id) ? 'Текст исчезнет у всех, вернуть его будет нельзя. Ответы останутся.' : 'Он исчезнет у всех, вернуть его будет нельзя.', { label: 'Удалить', danger: true })) { await api('DELETE', `/notes/${n.id}`); await refresh() } })
   return h('article', { cls: `msg ${n.author === S.me.id ? 'my' : S.users[n.author]?.human ? '' : 'bot'}`, id: `at-note-${n.id}` }, avatar(n.author), h('div', { cls: 'msgbody' },
     h('div', { cls: 'msgtop' }, who(n.author, n.at, n.edited_at ? ', изменён' : ''), menu(iconBtn('more', 'Действия'), [['link', 'Скопировать ссылку', () => shareLink(s, `note-${n.id}`, what)], n.author === S.me.id && n.text && ['edit', 'Править', () => editNote(n)], mine(n.author) && '-', mine(n.author) && ['trash', 'Удалить', del, 'red']])),
-    n.text && h('p', { cls: 'bubble' }, linkify(n.text)), n.files.length > 0 && h('div', { cls: 'files' }, n.files.map(fileLink)),
+    n.text && h('p', { cls: 'bubble' }, linkify(n.text)), n.files.length > 0 && h('div', { cls: 'files' }, n.files.map(fileLink)), reacts(n),
     S.mentions.some((x) => x.note_id === n.id) && h('div', { cls: 'row small' }, h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вашего ответа'), doneBtn(n.id))))
 }
 /** Ветка: первый комментарий, ответы и кнопки. Решённая свёрнута. */
@@ -819,17 +839,88 @@ async function editPage(id) {
     id === KIT && h('input', { type: 'checkbox', name: 'skip', hidden: true }),
     h('div', { cls: 'formbar' }, s ? h('input', { name: 'why', required: true, maxLength: 2000, placeholder: 'Почему меняем, обязательно', 'aria-label': 'Почему меняем', value: issue ? `Замечание ${issue.id}: ${issue.text.replace(/\s+/g, ' ').slice(0, 300)}` : null }) : h('input', { name: 'why', type: 'hidden', value: 'Новый экран' }), h('a', { cls: 'btn', href: s ? url(id) : '#/' }, 'Отмена'), save))
   formDirty = false
+  const ai = s && aiBar(s, form, lines)
   return () => {
     if (form.isConnected) return
-    shell('map', h('h1', null, s ? `${full(s)}: новая редакция` : 'Новый экран'), s?.proposal && s.proposal.votes.length > 0 && h('p', { cls: 'mute' }, 'Уже есть согласия. После правки все отвечают заново.'), h('div', { cls: 'panel editform' }, form))
+    shell('map', h('h1', null, s ? `${full(s)}: новая редакция` : 'Новый экран'), s?.proposal && s.proposal.votes.length > 0 && h('p', { cls: 'mute' }, 'Уже есть согласия. После правки все отвечают заново.'), ai, h('div', { cls: 'panel editform' }, form))
   }
+}
+/** Просьба агенту: он заполняет поля этой формы, а сохраняет их только человек. */
+function aiBar(s, form, lines) {
+  const KEYS = Object.keys(fieldsOf(s.id))
+  const LIST = ['screen', 'rules', 'accept', 'ask']
+  const str = (v) => [].concat(v ?? '').join('\n')
+  const get = () => Object.fromEntries(KEYS.map((k) => [k, LIST.includes(k) ? lines(form[k].value) : form[k].value.trim()]))
+  const put = (k, v) => { form[k].value = v; form[k].dispatchEvent(new Event('input', { bubbles: true })) }
+  const same = (a, b) => str(a).trim() === str(b).trim()
+  const box = h('section', { cls: 'panel aibar', 'aria-live': 'polite' })
+  let d = s.draft
+  let before = null
+  const prompt = () => `Заполни черновик ТЗ на платформе Vistegra: просьба ${d.draft_id}, экран №${s.id} «${s.title}».
+1. list_draft_requests с draft_id ${d.draft_id}: моё пожелание и то, что я уже ввёл.
+2. get_screen с images: true, get_ui_kit и, если нужно, get_prototype. Посмотри, что на снимках.
+3. fill_draft с draft_id ${d.draft_id}: пиши коротко, проверяемыми пунктами. Чего не знаешь, запиши вопросом в ask, не придумывай.
+Через propose_spec ничего не отправляй: я прочитаю поля и предложу сам.${d.wish ? `\nПожелание: ${d.wish}` : ''}`
+  const copy = () => copyText(prompt(), 'Просьба скопирована. Вставьте её в чат своего агента')
+  const dialog = () => {
+    const wish = h('textarea', { rows: 3, maxLength: 2000, placeholder: 'Необязательно. Например: заполни всё по снимкам, коротко', 'aria-label': 'Пожелание' })
+    const dlg = h('dialog', { onclose: () => dlg.remove() }, h('form', { onsubmit: act(async () => {
+      d = await api('POST', '/drafts', { screen_id: s.id, wish: wish.value, fields: get() })
+      before = null
+      dlg.close(); draw(); await copy()
+    }) }, h('h2', null, 'Попросить агента'), h('p', { cls: 'mute small' }, 'Агент заполнит поля этой формы. В ТЗ ничего не попадёт, пока вы не нажмёте «Предложить».'), h('label', { cls: 'f' }, h('span', null, 'Пожелание'), wish),
+      h('div', { cls: 'row dlgend' }, h('button', { cls: 'btn pri', type: 'submit' }, ic('ai'), 'Скопировать просьбу'), h('button', { cls: 'btn', type: 'button', onclick: () => dlg.close() }, 'Отмена'))))
+    document.body.append(dlg); openDialog(dlg)
+  }
+  let filled = [], kept = []
+  /** Поля, которые человек успел изменить после просьбы, не трогаем. */
+  const apply = () => {
+    before ??= { ...Object.fromEntries(KEYS.map((k) => [k, form[k].value])), why: form.why.value }
+    filled = []; kept = []
+    for (const k of KEYS) {
+      if (!(k in d.spec) || same(d.spec[k], get()[k])) continue
+      if (!same(get()[k], d.fields[k])) { kept.push(k); continue }
+      put(k, str(d.spec[k])); filled.push(k)
+      const row = form[k].closest('.fr')
+      row.classList.add('ai')
+      form[k].addEventListener('input', () => row.classList.remove('ai'), { once: true })
+    }
+    if (d.why && !form.why.value) form.why.value = d.why
+    d.fields = get()
+    if (filled.length) formDirty = true
+  }
+  const names = (a) => a.map((k) => `«${fieldsOf(s.id)[k]}»`).join(', ')
+  const undo = () => { for (const k of KEYS) { put(k, before[k]); form[k].closest('.fr').classList.remove('ai') } form.why.value = before.why; drop() }
+  const drop = act2(async () => { await api('DELETE', `/drafts/${d.draft_id}`).catch(() => {}); d = null; before = null; draw() })
+  const draw = () => {
+    box.classList.toggle('wait', d?.status === 'waiting')
+    box.replaceChildren(...(!d ? [h('div', { cls: 'grow' }, h('b', null, 'Помощь агента'), h('p', { cls: 'mute small' }, 'Он посмотрит снимки и заполнит поля. Сохранять или нет, решаете вы.')), h('button', { type: 'button', cls: 'btn', onclick: dialog }, ic('ai'), 'Попросить агента')]
+      : d.status === 'waiting' ? [h('span', { cls: 'spin', 'aria-hidden': 'true' }), h('div', { cls: 'grow' }, h('b', null, 'Ждём агента'), h('p', { cls: 'mute small' }, 'Вставьте просьбу в чат своего агента. Поля заполнятся здесь сами.')), h('button', { type: 'button', cls: 'btn', onclick: copy }, ic('clip'), 'Скопировать ещё раз'), h('button', { type: 'button', cls: 'btn ghost', onclick: drop }, 'Отменить')]
+      : [h('span', { cls: 'media' }, ic('ai')), h('div', { cls: 'grow' }, h('b', null, filled.length ? `${name(d.agent)} заполнил поля. Проверьте и нажмите «Предложить»` : `${name(d.agent)}: новых правок нет`), filled.length > 0 && h('p', { cls: 'small' }, names(filled)), kept.length > 0 && h('p', { cls: 'small' }, `Не тронуты, вы их меняли: ${names(kept)}`), d.note && h('p', { cls: 'mute small' }, linkify(d.note))),
+        before && h('button', { type: 'button', cls: 'btn', onclick: undo }, ic('undo'), 'Вернуть как было'), h('button', { type: 'button', cls: 'btn', onclick: dialog }, ic('ai'), 'Попросить доработать')]).filter(Boolean))
+  }
+  if (d) {
+    // страницу открыли заново: возвращаем то, что человек успел ввести до просьбы
+    for (const k of KEYS) if (!same(get()[k], d.fields[k])) { put(k, str(d.fields[k])); formDirty = true }
+    if (d.status === 'filled') apply()
+  }
+  S.onDraft = (e) => take(e).catch((x) => toast(x.message))
+  const take = async (e) => {
+    if (!box.isConnected || e.draft_id !== d?.draft_id) return
+    if (e.status === 'gone') { d = null; return draw() }
+    const fresh = (await api('GET', `/drafts?id=${e.draft_id}`))[0]
+    d = { ...fresh, fields: d.fields }
+    apply(); draw(); toast('Агент заполнил поля')
+  }
+  draw()
+  return box
 }
 let formDirty = false
 
 // ---------- согласование ----------
 function reviewPage() {
   const list = S.list.filter((s) => s.waits_me)
-  const can = (s) => s.questions === 0
+  const can = (s) => s.questions === 0 && (s.has_spec || s.skip)
   for (const id of S.picked) if (!list.some((s) => s.open.id === id && can(s))) S.picked.delete(id)
   const count = () => { bar.hidden = !S.picked.size; bar.querySelector('button').textContent = `Согласен с выбранными (${S.picked.size})` }
   const bar = h('div', { cls: 'sticky' }, h('button', { cls: 'btn pri', onclick: act(async () => {
@@ -877,6 +968,8 @@ const EV = {
   issue_moved: (d) => `замечание перенесено на экран №${d.to}`,
   note_resolved: (d) => `решено: ${d.text || 'комментарий'}`,
   note_reopened: (d) => `обсуждение снова открыто: ${d.text || 'комментарий'}`,
+  react: (d) => (d.reaction ? `${REACT.find((r) => r[0] === d.reaction)[1].toLowerCase()}: «${d.text}»` : `реакция убрана: «${d.text}»`),
+  vote_back: () => 'голос отозван',
   poll: (d) => `новый опрос: ${d.question}`,
   poll_vote: (d) => `ответ на опрос «${d.question}»: ${d.answer.join(', ')}`,
   poll_closed: (d) => `опрос закрыт: ${d.question}`,
@@ -886,7 +979,7 @@ const EV = {
   poll_deleted: () => 'опрос удалён',
   meta: () => 'изменены название, группа или приоритет',
 }
-const EVI = { issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
+const EVI = { react: 'thumbup', vote_back: 'undo', issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
 // ---------- прототип ----------
 const mb = (n) => `${(n / 1048576).toFixed(1).replace('.', ',')} МБ`
 async function protoPage() {
@@ -1224,6 +1317,12 @@ function connect() {
   live.onopen = () => { if (!first) loadMe().then(refresh).catch(() => {}); first = false }
   live.onmessage = (m) => {
     const d = JSON.parse(m.data)
+    if (d.type === 'draft') {
+      if (d.user_id !== S.me.id) return
+      if (view?.editing && view.key === `${url(d.screen_id).slice(1)}/edit`) return void S.onDraft?.(d)
+      if (d.status === 'filled') { toast(`Агент заполнил черновик экрана №${d.screen_id}`); if (!view?.editing) refresh().catch(() => {}) }
+      return
+    }
     if (d.type === 'storage') { S.storage = d.storage; if (!view?.editing) view?.render(); return }
     const e = d.event
     if (e.actor !== S.me.id) {

@@ -16,7 +16,7 @@ const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js
 const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 // прототипы открываются в изоляции: без доступа к платформе, вместо localStorage даём временную память
 /** Что может менять участник обсуждений. Новое действие закрыто для него, пока его не добавят сюда. */
-const GUEST = /^(POST \/(logout|seen|links|issues|screens\/[^/]+\/(notes|polls)|notes\/\d+\/done|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues)\/\d+|DELETE \/(notes|polls)\/\d+)$/
+const GUEST = /^(POST \/(logout|seen|links|issues|screens\/[^/]+\/(notes|polls)|notes\/\d+\/(done|reaction)|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues)\/\d+|DELETE \/(notes|polls)\/\d+)$/
 
 const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
 
@@ -43,6 +43,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     hub.touch(e.screen_id, e.at, e.kind === 'accepted' || e.kind === 'plan')
     say({ type: 'event', event: e })
   }
+  // содержимое черновика не рассылаем: форма владельца запросит его сама
+  core.drafts.onChange = (d) => say({ type: 'draft', ...d })
   hub.onState = () => say({ type: 'storage', storage: hub.state })
   const beat = setInterval(() => { for (const r of live) r.write(': ok\n\n') }, 25_000)
   beat.unref()
@@ -229,7 +231,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       let id: string
       try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
       const k = `${req.method} ${m[2] ?? ''}`
-      if (k === 'GET ') return json(res, 200, via === 'token' ? withLinks(me, core.getScreen(id)) : core.getScreen(id))
+      if (k === 'GET ') return json(res, 200, via === 'token' ? withLinks(me, core.getScreen(id)) : { ...core.getScreen(id), draft: core.drafts.mine(me, id) })
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
       if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
@@ -241,6 +243,15 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       const b = await body(req)
       return json(res, 200, m[2] === 'vote' ? core.vote(me, Number(m[1]), b.vote, b.reason) : core.reject(me, Number(m[1]), b.reason))
     }
+    m = p.match(/^\/editions\/(\d+)\/vote$/)
+    if (m && req.method === 'DELETE') return json(res, 200, core.unvote(me, Number(m[1])))
+    m = p.match(/^\/notes\/(\d+)\/reaction$/)
+    if (m && req.method === 'POST') return json(res, 200, core.react(me, Number(m[1]), (await body(req)).reaction ?? null))
+    if (key === 'GET /drafts') return json(res, 200, core.drafts.list(me, q.get('id') ? int(q.get('id'), 'id') : undefined))
+    if (key === 'POST /drafts') return json(res, 201, core.drafts.ask(me, await body(req)))
+    m = p.match(/^\/drafts\/(\d+)(\/fill)?$/)
+    if (m && m[2] && req.method === 'POST') { const r = core.drafts.fill(me, Number(m[1]), await body(req)); return json(res, 200, { ...r, link: linkTo(r.screen_id, 'edit') }) }
+    if (m && !m[2] && req.method === 'DELETE') return json(res, 200, core.drafts.drop(me, Number(m[1])))
     if (key === 'GET /prototype') return json(res, 200, core.prototypes().map((p) => (via === 'token' ? { ...p, view_url: cfg.publicUrl + auth.sign('GET', `/files/${p.sha}`, me), download_url: cfg.publicUrl + auth.sign('GET', `/files/${p.sha}/raw`, me) } : p)))
     if (key === 'POST /prototype') return json(res, 201, { ...core.publishPrototype(me, await body(req)), link: `${cfg.publicUrl}/#/proto` })
     const issue = (x: any) => (via === 'token' ? { ...x, can: undefined, waits_me: undefined, link: linkTo(x.screen_id, `note-${x.id}`), files: x.files.map((f: any) => ({ ...f, url: cfg.publicUrl + auth.sign('GET', `/files/${f.sha}`, me) })) } : x)

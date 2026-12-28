@@ -2,6 +2,7 @@ import type { Db } from './db.ts'
 import { Plan } from './plan.ts'
 import { Tables } from './tables.ts'
 import { cleanSpec, diffSpec, emptySpec, hasSpec } from './spec.ts'
+import { Drafts } from './drafts.ts'
 import { Issues } from './issues.ts'
 import { AppError, DEV_LABELS, KIT, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote } from './types.ts'
 
@@ -26,6 +27,7 @@ export class Core {
   plan: Plan
   tables: Tables
   issues: Issues
+  drafts: Drafts
   onEvent: (e: Event) => void = () => {}
   now: () => string = () => new Date().toISOString()
 
@@ -34,6 +36,7 @@ export class Core {
     this.plan = new Plan(this)
     this.tables = new Tables(this)
     this.issues = new Issues(this)
+    this.drafts = new Drafts(this)
     this.users = new Map(users.map((u) => [u.id, u]))
     if (!this.voters().length) throw new Error('В списке участников нет никого с правом голоса')
     if (users.some((u) => u.canVote && !u.human)) throw new Error('Голосовать могут только люди: проверьте config/users.json')
@@ -96,7 +99,7 @@ export class Core {
       ...open,
       votes,
       waiting: this.voters().filter((u) => !votes.some((v) => v.user_id === u.id)).map((u) => u.id),
-      blocked: open.spec.ask.length > 0,
+      blocked: open.spec.ask.length > 0 || (!open.skip && !hasSpec(open.spec)),
       diff: actual ? diffSpec(actual.spec, open.spec) : null,
       shots_changed: actual ? { phone: actual.phone_sha !== open.phone_sha, tablet: actual.tablet_sha !== open.tablet_sha, page: actual.page_sha !== open.page_sha } : null,
       skip_changed: actual ? actual.skip !== open.skip : false,
@@ -196,7 +199,7 @@ export class Core {
   }
 
   notes(screen: string): Note[] {
-    return (this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((n) => ({ ...n, files: JSON.parse(n.files) }) as Note)
+    return (this.db.prepare('SELECT * FROM notes WHERE screen_id = ? ORDER BY id').all(screen) as Row[]).map((n) => ({ ...n, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions) }) as Note)
   }
 
   /** Все темы по всем экранам: ветки и опросы, новые ответы сверху. */
@@ -338,6 +341,7 @@ export class Core {
     if (open) this.db.prepare("UPDATE editions SET status = 'replaced' WHERE id = ?").run(open.id)
     const n = (last?.n ?? 0) + 1
     const r = this.db.prepare("INSERT INTO editions(screen_id, n, status, skip, phone_sha, tablet_sha, page_sha, spec, kit_n, why, author, at) VALUES (?,?,'proposed',?,?,?,?,?,?,?,?,?)").run(screen, n, next.skip ? 1 : 0, next.phone_sha, next.tablet_sha, next.page_sha, JSON.stringify(spec), kitN, why, me.id, this.now())
+    if (me.human) this.drafts.done(me, screen)
     this.log(me, 'proposed', screen, { n, why, votes_reset: open ? this.votes(open.id).length : 0 })
     if (p.issue_id !== undefined && p.issue_id !== null) this.issues.toSpec(me, p.issue_id, screen, n)
     return { edition_id: Number(r.lastInsertRowid), n, changes: from ? diffSpec(from.spec, spec) : null }
@@ -376,6 +380,7 @@ export class Core {
     if (!e) throw new AppError(404, 'Редакции нет')
     if (e.status !== 'proposed') throw new AppError(409, e.status === 'replaced' ? 'ТЗ изменилось, прочитайте новую редакцию' : 'Эта редакция уже закрыта')
     if (vote === 'yes' && e.spec.ask.length) throw new AppError(409, 'Сначала закройте вопросы в поле «Решить»')
+    if (vote === 'yes' && !e.skip && !hasSpec(e.spec)) throw new AppError(409, 'ТЗ пустое: согласовать пока нечего')
     const why = text(reason, 'Причина', 2000, vote === 'no')
     this.db.prepare('INSERT INTO votes VALUES (?,?,?,?,?) ON CONFLICT(edition_id, user_id) DO UPDATE SET vote = excluded.vote, reason = excluded.reason, at = excluded.at').run(id, me.id, vote, why || null, this.now())
     this.log(me, 'vote', e.screen_id, { n: e.n, vote, reason: why || undefined })
@@ -390,6 +395,38 @@ export class Core {
       this.log(me, 'accepted', e.screen_id, { n: e.n, skip: e.skip })
     }
     return { accepted, votes }
+  }
+
+  /** Нажали по ошибке: голос можно забрать, пока ТЗ не принято. */
+  unvote(me: User, id: number) {
+    this.mustVote(me)
+    return this.tx(() => {
+      const e = this.edition(this.db.prepare('SELECT * FROM editions WHERE id = ?').get(id) as Row)
+      if (!e) throw new AppError(404, 'Редакции нет')
+      if (e.status !== 'proposed') throw new AppError(409, 'Голосование уже закончено. Чтобы изменить ТЗ, предложите новую редакцию')
+      if (!this.db.prepare('DELETE FROM votes WHERE edition_id = ? AND user_id = ?').run(id, me.id).changes) return { unchanged: true }
+      this.log(me, 'vote_back', e.screen_id, { n: e.n })
+      return { ok: true }
+    })
+  }
+
+  /** Реакция на комментарий. Это мнение о сообщении: ТЗ она не согласует. */
+  react(me: User, id: number, kind: unknown) {
+    if (!me.human) throw new AppError(403, 'Реакции ставят люди')
+    if (kind !== null && !['yes', 'no', 'seen'].includes(kind as string)) throw new AppError(400, 'reaction: yes, no, seen или null')
+    return this.tx(() => {
+      const n = this.note(id)
+      if (!n.text && n.files === '[]') throw new AppError(404, 'Комментарий удалён')
+      const r = JSON.parse(n.reactions) as Record<string, string>
+      if ((r[me.id] ?? null) === kind) return { unchanged: true }
+      if (kind === null) delete r[me.id]
+      else r[me.id] = kind as string
+      this.db.prepare('UPDATE notes SET reactions = ? WHERE id = ?').run(JSON.stringify(r), id)
+      // ответили реакцией: обращение больше не ждёт
+      if (kind !== null) this.mentionDone(me, id)
+      this.log(me, 'react', n.screen_id, { note_id: id, reaction: kind, text: (n.text || 'файл').slice(0, 200) })
+      return { ok: true, reactions: r }
+    })
   }
 
   reject(me: User, id: number, reason: string) {
@@ -534,7 +571,7 @@ export class Core {
       const replies = (x: number) => (this.db.prepare('SELECT count(*) c FROM notes WHERE parent_id = ?').get(x) as Row).c as number
       if (replies(id)) {
         // чужие ответы остаются: от комментария сохраняем только место
-        this.db.prepare("UPDATE notes SET text = '', files = '[]', edited_at = NULL, issue = NULL, state = NULL WHERE id = ?").run(id)
+        this.db.prepare("UPDATE notes SET text = '', files = '[]', edited_at = NULL, issue = NULL, state = NULL, reactions = '{}' WHERE id = ?").run(id)
         this.db.prepare('DELETE FROM mentions WHERE note_id = ?').run(id)
       } else {
         this.db.prepare('DELETE FROM notes WHERE id = ?').run(id)

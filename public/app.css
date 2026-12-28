@@ -356,3 +356,14 @@ kbd{padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-
 .chipfile.wait{color:var(--mute);max-width:260px}.drop{width:100%;border-style:dashed}.f>.files{margin-top:8px}
 .nav+.mute+.chips{margin-top:12px}.f>.drop+.files:not(:empty){margin-bottom:4px}
 @media(max-width:699px){.topic.irow .grow{flex:1 1 0}.irow .last{flex:1 0 100%;margin-left:62px}}
+
+/* помощь агента */
+.aibar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;padding:14px 18px;color:var(--ink)}.aibar .grow{min-width:220px;flex:1}.aibar p{margin:2px 0 0}.aibar.wait{background:var(--bluebg)}
+.spin{width:20px;height:20px;flex:none;border:2.5px solid var(--line);border-top-color:var(--blue);border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(1turn)}}
+.fr.ai{box-shadow:inset 3px 0 var(--blue)}.fr.ai textarea{background:var(--bluebg)}
+div.aibar,section.aibar{max-width:1120px}
+/* реакции */
+.reacts{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.reacts:empty{display:none}
+.react{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:0 9px;border:1px solid transparent;border-radius:15px;background:none;color:var(--mute);font-size:12.5px;cursor:pointer;opacity:.55}.react:hover,.react:focus-visible{opacity:1;background:var(--soft)}.react:disabled{cursor:default}
+.react.has{opacity:1;border-color:var(--line);background:var(--side);color:var(--ink)}.react.has.r-yes{background:var(--greenbg);color:var(--green)}.react.has.r-no{background:var(--redbg);color:var(--red)}.react[aria-pressed=true]{border-color:currentColor;font-weight:600}
+@media(prefers-reduced-motion:reduce){.spin{animation-duration:4s}}@media(pointer:coarse){.react{min-height:36px;min-width:40px;justify-content:center}}

@@ -510,3 +510,61 @@ test('замечания: изменение уходит в ТЗ и возвр�
   core.deleteNote(u('vitaly'), id)
   assert.equal(core.issues.list(u('maxim')).length, 0)
 })
+
+test('черновик агента: поля приходят человеку, ТЗ и голоса не меняются', () => {
+  const { core, u, e } = make()
+  core.vote(u('andrey'), e, 'yes')
+  const seen: any[] = []
+  core.drafts.onChange = (d) => seen.push(d)
+  assert.throws(() => core.drafts.ask(u('agent-maxim'), { screen_id: '41' }), err(403, /Просить/))
+  assert.throws(() => core.drafts.ask(u('maxim'), { screen_id: '999' }), err(404, /нет/))
+  const d = core.drafts.ask(u('maxim'), { screen_id: '41', wish: 'Коротко', fields: { goal: 'Моё' } })
+  core.drafts.ask(u('vitaly'), { screen_id: '41' })
+  assert.deepEqual(core.drafts.list(u('agent-maxim')).map((x) => x.user_id), ['maxim', 'vitaly'])
+  assert.deepEqual([d.fields.goal, d.status], ['Моё', 'waiting'])
+  const log = () => (core.db.prepare('SELECT count(*) c FROM events').get() as any).c
+  const was = log()
+  assert.throws(() => core.drafts.fill(u('maxim'), d.draft_id, { spec: { goal: 'x' } }), err(403, /агент/))
+  assert.throws(() => core.drafts.fill(u('agent-maxim'), d.draft_id, { spec: {} }), err(400, /хотя бы одно/))
+  core.drafts.fill(u('agent-maxim'), d.draft_id, { spec: { goal: 'Моё, дополнено', rules: ['Раз'] }, why: 'Заполнил' })
+  const s = core.getScreen('41')
+  assert.deepEqual([s.latest_n, s.proposal!.spec.goal, s.proposal!.votes.length, log()], [1, 'Закрыть заказ', 1, was])
+  assert.deepEqual(seen, [{ draft_id: d.draft_id, screen_id: '41', user_id: 'maxim', status: 'filled' }])
+  assert.throws(() => core.drafts.drop(u('vitaly'), d.draft_id), err(403, /другого/))
+  core.propose(u('maxim'), '41', { base_n: 1, spec: { goal: 'Моё, дополнено' }, why: 'x' })
+  assert.equal(core.drafts.mine(u('maxim'), '41'), null)
+  assert.throws(() => core.drafts.fill(u('agent-maxim'), d.draft_id, { spec: { goal: 'x' } }), err(404, /нет/))
+  assert.ok(core.drafts.mine(u('vitaly'), '41'))
+})
+
+test('пустое ТЗ не согласовать, голос можно отозвать', () => {
+  const { core, u } = make()
+  const e = core.createScreen(u('andrey'), { id: '50', title: 'Пустой', group: 'Заказы' }).edition_id!
+  assert.throws(() => core.vote(u('maxim'), e, 'yes'), err(409, /пустое/))
+  assert.equal(core.getScreen('50').proposal!.blocked, true)
+  assert.equal(core.voteMany(u('maxim'), [e]).failed.length, 1)
+  const skip = core.propose(u('andrey'), '50', { base_n: 1, skip: true, why: 'Не нужен' }).edition_id!
+  core.vote(u('maxim'), skip, 'yes')
+  assert.throws(() => core.unvote(u('agent-maxim'), skip), err(403, /люди/))
+  core.unvote(u('maxim'), skip)
+  assert.equal(core.getScreen('50').proposal!.votes.length, 0)
+  assert.equal(core.unvote(u('maxim'), skip).unchanged, true)
+  acceptAll(core, skip)
+  assert.throws(() => core.unvote(u('maxim'), skip), err(409, /закончено/))
+})
+
+test('реакция на комментарий: одна от человека, ТЗ не согласует', () => {
+  const { core, u } = make()
+  const { note_id: id } = core.addNote(u('andrey'), '41', '@Максим согласен?', [])
+  const get = () => core.getScreen('41').notes[0].reactions
+  assert.throws(() => core.react(u('agent-maxim'), id, 'yes'), err(403, /люди/))
+  assert.throws(() => core.react(u('maxim'), id, 'ура'), err(400, /reaction/))
+  core.react(u('maxim'), id, 'seen')
+  core.react(u('maxim'), id, 'yes')
+  core.react(u('vitaly'), id, 'no')
+  assert.deepEqual(get(), { maxim: 'yes', vitaly: 'no' })
+  assert.equal(core.mentions(u('maxim')).length, 0)
+  assert.equal(core.getScreen('41').proposal!.votes.length, 0)
+  core.react(u('vitaly'), id, null)
+  assert.deepEqual(get(), { maxim: 'yes' })
+})

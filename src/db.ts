@@ -41,6 +41,10 @@ export function openDb(path: string): Db {
     CREATE TABLE IF NOT EXISTS poll_votes (
       poll_id INTEGER NOT NULL REFERENCES polls(id), user_id TEXT NOT NULL, choices TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (poll_id, user_id)
     );
+    CREATE TABLE IF NOT EXISTS drafts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, screen_id TEXT NOT NULL REFERENCES screens(id), user_id TEXT NOT NULL, at TEXT NOT NULL, wish TEXT NOT NULL, fields TEXT NOT NULL,
+      status TEXT NOT NULL, spec TEXT NOT NULL, why TEXT NOT NULL, note TEXT NOT NULL, agent TEXT, filled_at TEXT
+    );
     CREATE TABLE IF NOT EXISTS stages (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, title TEXT NOT NULL, due TEXT, note TEXT NOT NULL DEFAULT '', done_at TEXT);
     CREATE TABLE IF NOT EXISTS stage_screens (stage_id INTEGER NOT NULL REFERENCES stages(id), screen_id TEXT NOT NULL REFERENCES screens(id), PRIMARY KEY (stage_id, screen_id));
     CREATE TABLE IF NOT EXISTS tables (id TEXT PRIMARY KEY, title TEXT NOT NULL, sort INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
@@ -57,7 +61,7 @@ export function openDb(path: string): Db {
   `)
   // базы, созданные до появления веток и замечаний. issue: вид замечания, у обычных комментариев пусто
   const has = new Set((db.prepare('PRAGMA table_info(notes)').all() as { name: string }[]).map((c) => c.name))
-  for (const [c, type] of [['parent_id', 'INTEGER REFERENCES notes(id)'], ['resolved_at', 'TEXT'], ['resolved_by', 'TEXT'], ['issue', 'TEXT'], ['state', 'TEXT'], ['urgent', 'INTEGER'], ['doer', 'TEXT'], ['ed_n', 'INTEGER']]) if (!has.has(c)) db.exec(`ALTER TABLE notes ADD COLUMN ${c} ${type}`)
+  for (const [c, type] of [['parent_id', 'INTEGER REFERENCES notes(id)'], ['resolved_at', 'TEXT'], ['resolved_by', 'TEXT'], ['issue', 'TEXT'], ['state', 'TEXT'], ['urgent', 'INTEGER'], ['doer', 'TEXT'], ['ed_n', 'INTEGER'], ['reactions', "TEXT NOT NULL DEFAULT '{}'"]]) if (!has.has(c)) db.exec(`ALTER TABLE notes ADD COLUMN ${c} ${type}`)
   // и до появления страницы UI kit
   if (!(db.prepare('PRAGMA table_info(editions)').all() as { name: string }[]).some((c) => c.name === 'page_sha')) db.exec('ALTER TABLE editions ADD COLUMN page_sha TEXT')
   return db

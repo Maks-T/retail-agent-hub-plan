@@ -323,6 +323,10 @@ test('участник обсуждений пишет, но не решает, 
     ['POST', `/api/polls/${poll.body.poll_id}/vote`, { choices: [0] }], ['POST', `/api/polls/${poll.body.poll_id}/close`, {}], ['POST', `/api/notes/${n.body.note_id}/resolve`, { resolved: true }], ['PATCH', `/api/issues/${bug.body.issue_id}`, { type: 'bug' }],
   ]
   for (const who of ['anna', 'agent-anna']) for (const [m, p, b] of no) assert.equal((await call(who, m, p, b)).status, 403, `${who} ${m} ${p}`)
+  assert.equal((await call('anna', 'POST', '/api/drafts', { screen_id: '41' })).status, 403)
+  assert.equal((await call('anna', 'DELETE', `/api/editions/${e}/vote`)).status, 403)
+  assert.equal((await call('anna', 'POST', `/api/notes/${n.body.note_id}/reaction`, { reaction: 'yes' })).status, 200)
+  assert.equal((await call('agent-anna', 'POST', `/api/notes/${n.body.note_id}/reaction`, { reaction: 'yes' })).status, 403)
   const an = await call('agent-anna', 'POST', `${s}/notes`, { text: 'Макет готов' })
   assert.equal(an.status, 201)
   assert.equal((await call('agent-anna', 'POST', '/api/links', { kind: 'upload' })).status, 200)
