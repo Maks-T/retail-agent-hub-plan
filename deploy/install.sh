@@ -24,6 +24,9 @@ warn() { printf '\033[1;33m%s\033[0m\n' "$*"; }
 die()  { printf '\033[1;31mОшибка: %s\033[0m\n' "$*" >&2; exit 1; }
 trap 'printf "\033[1;31mОстановились на строке %s: %s\033[0m\nИсправьте причину и запустите снова: сделанное не потеряется.\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
 as_plan() { runuser -u plan -- env HOME=$DATA GIT_TERMINAL_PROMPT=0 "$@"; }
+retry() { # связь с GitHub может рваться
+  local n; for n in 1 2 3 4 5; do "$@" && return 0; ((n == 5)) || { warn "Связь прервалась, повтор $n из 4"; sleep $((n * 3)); }; done; return 1
+}
 hgit() { as_plan git -C "$HUB" -c user.name=plan -c user.email=plan@localhost "$@"; }
 
 [[ $EUID -eq 0 ]] || die 'запустите от root: sudo bash install.sh'
@@ -61,12 +64,12 @@ KEY=$DATA/.ssh/github
 ssh-keygen -y -P '' -f "$SSH_KEY" >/dev/null 2>&1 || die "ключ $SSH_KEY защищён паролем или повреждён, служба не сможет им пользоваться"
 # служба работает не от root, поэтому ей нужна своя копия ключа
 install -o plan -g plan -m 600 "$SSH_KEY" $KEY
-printf 'Host github.com\n  User git\n  IdentityFile %s\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 15\n  ServerAliveInterval 15\n' "$KEY" > $DATA/.ssh/config
+printf 'Host github.com\n  User git\n  IdentityFile %s\n  IdentitiesOnly yes\n  BatchMode yes\n  ConnectTimeout 15\n  ServerAliveInterval 15\n  ServerAliveCountMax 4\n  IPQoS none\n' "$KEY" > $DATA/.ssh/config
 grep -qs '^github.com ssh-ed25519' $DATA/.ssh/known_hosts || echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> $DATA/.ssh/known_hosts
 chown plan:plan $DATA/.ssh/*; chmod 600 $DATA/.ssh/*
 url() { echo "git@github.com:$OWNER/${REPO[$1]}.git"; }
 for k in hub plan mcp; do
-  as_plan git ls-remote --exit-code "$(url $k)" "refs/heads/$BRANCH" >/dev/null || die "ключ $SSH_KEY не открывает $OWNER/${REPO[$k]}, ветка $BRANCH"
+  retry as_plan git ls-remote --exit-code "$(url $k)" "refs/heads/$BRANCH" >/dev/null || die "ключ $SSH_KEY не открывает $OWNER/${REPO[$k]}, ветка $BRANCH"
 done
 # пробная отправка ничего не меняет, но показывает, есть ли право записи
 probe=$(as_plan mktemp -d $DATA/probe.XXXXXX); write=1
@@ -88,9 +91,9 @@ install -d -o plan -g plan -m 700 $SRC
 fetch() { # ключ, папка
   if [[ -d $SRC/$1/.git ]]; then
     as_plan git -C $SRC/$1 remote set-url origin "$(url "$1")"
-    as_plan git -C $SRC/$1 fetch -q --depth 1 origin "$BRANCH"
+    retry as_plan git -C $SRC/$1 fetch -q --depth 1 origin "$BRANCH"
     as_plan git -C $SRC/$1 checkout -q --detach --force FETCH_HEAD
-  else rm -rf ${SRC:?}/$1; as_plan git clone -q --depth 1 -b "$BRANCH" "$(url "$1")" $SRC/$1; fi
+  else rm -rf ${SRC:?}/$1; retry as_plan git clone -q --depth 1 -b "$BRANCH" "$(url "$1")" $SRC/$1; fi
   rm -rf "$2.new" && mkdir -p "$2.new"
   as_plan git -C $SRC/$1 archive HEAD | tar -x -C "$2.new" --no-same-owner
   [[ -f $2.new/package.json ]] || die "в ${REPO[$1]} нет package.json в корне"
@@ -107,9 +110,33 @@ env_file $DATA/app.env /tmp/plan-app.env.$$; rm -f /tmp/plan-app.env.$$
 env_file $DATA/mcp.env $MCP.new/.env.example
 env_file $DATA/users.json $APP.new/config/users.example.json
 
+# В хранилище десятки мегабайт снимков, а git не умеет продолжать прерванную загрузку.
+# Поэтому сначала берём список файлов, потом сами файлы небольшими частями: полученное не теряется.
+get_hub() {
+  local part=$HUB.part ref=refs/remotes/origin/$BRANCH list left size=12 fails=0
+  pgit() { as_plan git -C "$part" "$@"; }
+  [[ -d $part/.git ]] || { as_plan git init -q -b "$BRANCH" "$part"; pgit remote add origin "$(url hub)"; }
+  pgit remote set-url origin "$(url hub)"
+  pgit config remote.origin.promisor true; pgit config remote.origin.partialclonefilter blob:none
+  retry as_plan timeout 180 git -C "$part" fetch -q --no-tags --filter=blob:none origin "+refs/heads/$BRANCH:$ref" || return 1
+  while :; do
+    list=$(pgit rev-list --objects --missing=print "$ref" | sed -n 's/^?//p') || return 1
+    [[ -n $list ]] || break
+    left=$(wc -l <<<"$list"); echo "Загружаю данные, осталось файлов: $left"
+    if head -n $size <<<"$list" | as_plan timeout 180 git -C "$part" -c fetch.negotiationAlgorithm=noop fetch -q --no-tags --no-write-fetch-head --filter=blob:none --stdin origin; then
+      fails=0; ((size >= 48)) || size=$((size * 2))
+    else
+      fails=$((fails + 1)); ((fails < 8)) || return 1
+      size=$((size > 1 ? size / 2 : 1)); warn "Связь прервалась, продолжаю частями по $size"; sleep 3
+    fi
+  done
+  # всё получено: превращаем в обычное полное хранилище
+  pgit config --unset remote.origin.promisor; pgit config --unset remote.origin.partialclonefilter
+  pgit checkout -q -B "$BRANCH" --track "origin/$BRANCH" && mv "$part" $HUB
+}
 if [[ ! -d $HUB/.git ]]; then
   [[ ! -e $HUB ]] || die "$HUB уже есть, но это не хранилище. Проверьте папку и уберите её"
-  as_plan git clone -q -b "$BRANCH" "$(url hub)" $HUB
+  get_hub || die 'GitHub не отдаёт данные. Запустите снова: загрузка продолжится с этого места'
   if [[ ! -d $HUB/screens ]]; then rm -rf $HUB; die "в ${REPO[hub]} нет папки screens: данные должны лежать в корне репозитория"; fi
 fi
 hgit remote set-url origin "$(url hub)"
