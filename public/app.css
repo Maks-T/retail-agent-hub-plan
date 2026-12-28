@@ -139,7 +139,7 @@ main.wide{max-width:none}
 .sticky{left:var(--sb,244px)!important}
 .grip{position:absolute;top:0;right:-5px;bottom:0;width:10px;cursor:col-resize;touch-action:none;z-index:2}.grip::after{content:"";position:absolute;top:0;bottom:0;left:4px;width:2px;background:var(--blue);opacity:0;transition:opacity .15s}.grip:hover::after,.grip:focus-visible::after,.moving .grip::after{opacity:1}.grip:focus-visible{outline:0}
 .moving,.moving *{cursor:col-resize!important;user-select:none}
-.rail .side .word,.rail .tab>span:not(.num),.rail .userbtn .who,.rail .userbtn .ic{display:none}
+.rail .side .bname,.rail .tab>span:not(.num),.rail .userbtn .who,.rail .userbtn .ic{display:none}
 .rail .side .brand{padding:0;justify-content:center}.rail .side .mark{height:28px}.rail .tab{justify-content:center;padding:0;min-height:42px}.rail .tab .ic{width:20px;height:20px}
 .rail .side nav>small{height:1px;padding:0;margin:10px 6px;background:var(--line);overflow:hidden;color:transparent}.rail .side nav>small:first-child{display:none}
 .rail .tab .num{position:absolute;top:2px;left:auto;right:0;min-width:17px;height:17px;line-height:17px;font-size:10px;padding:0 4px}.rail .userbtn{justify-content:center;padding:4px}
@@ -344,3 +344,6 @@ kbd{padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-
 .cell i{position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:#f5a300;box-shadow:0 0 0 1.5px #fff}
 .steps{list-style:none;margin:10px 0 14px;padding:0;display:grid;gap:2px}.steps li{display:flex;align-items:center;gap:10px;min-height:32px;color:var(--mute);font-size:14px}.steps li>span{flex:1}.steps li>i{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--soft);font-style:normal;font-size:12px;font-weight:600}.steps .past>i{background:var(--green);color:#fff}.steps .now{color:var(--ink);font-weight:600}.steps .now>i{background:var(--blue);color:#fff}
 @media(pointer:coarse),(max-width:699px){.cell{min-width:48px;height:44px}}
+
+/* логотип целиком: знак, название и подпись под ним */
+.bname{display:grid;gap:5px;justify-items:start}.bname small{font-size:11.5px;line-height:1;font-weight:500;color:var(--mute);white-space:nowrap}.brand .mark{height:36px}.side .mark{height:40px}.login .brand .mark{height:46px}.login .bname small{font-size:13px}

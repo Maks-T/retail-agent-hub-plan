@@ -240,7 +240,7 @@ function login() {
     err.textContent = ''
     try { await api('POST', '/login', { login: f.login.value, password: f.password.value }); await start() } catch (x) { err.textContent = x.message } finally { b.disabled = false }
   } },
-    h('div', { cls: 'brand big' }, h('img', { cls: 'mark', src: '/mark.png', alt: '' }), h('img', { cls: 'word', src: '/wordmark.png', alt: 'Vistegra' })),
+    h('div', { cls: 'brand big' }, h('img', { cls: 'mark', src: '/mark.png', alt: '' }), h('span', { cls: 'bname' }, h('img', { cls: 'word', src: '/wordmark.png', alt: 'Vistegra' }), h('small', null, 'Discussion Platform'))),
     h('h1', null, 'Вход'), h('p', { cls: 'mute' }, 'Логин и пароль вам отправил Максим'),
     h('label', { cls: 'f' }, h('span', null, 'Логин'), h('input', { name: 'login', autocomplete: 'username', autocapitalize: 'none', required: true })),
     h('label', { cls: 'f' }, h('span', null, 'Пароль'), h('input', { name: 'password', type: 'password', autocomplete: 'current-password', required: true })),
@@ -287,7 +287,7 @@ function shell(tab, ...content) {
   const focus = document.activeElement?.dataset?.draft
   const sel = focus && [document.activeElement.selectionStart, document.activeElement.selectionEnd]
   const next = [
-    h('header', { cls: 'side' }, h('a', { cls: 'brand', href: '#/', 'aria-label': 'Vistegra, на карту экранов' }, h('img', { cls: 'mark', src: '/mark.png', alt: '' }), h('img', { cls: 'word', src: '/wordmark.png', alt: '' })),
+    h('header', { cls: 'side' }, h('a', { cls: 'brand', href: '#/', 'aria-label': 'Vistegra Discussion Platform, на карту экранов' }, h('img', { cls: 'mark', src: '/mark.png', alt: '' }), h('span', { cls: 'bname' }, h('img', { cls: 'word', src: '/wordmark.png', alt: '' }), h('small', null, 'Discussion Platform'))),
       h('nav', { 'aria-label': 'Разделы' }, h('small', null, 'Работа'), t('map', '#/', 'Карта'), t('talk', '#/talk', 'Обсуждения', S.mentions.length, true), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('news', '#/news', 'Новое', S.unread), h('small', null, 'Материалы'), t('proto', '#/proto', 'Прототип'), t('plan', '#/plan', 'План'), t('progress', '#/progress', 'Ход работ'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit')),
       h('div', { cls: 'user' }, menu(h('button', { type: 'button', cls: 'userbtn', 'aria-label': `Меню, ${S.me.name}` }, avatar(S.me.id), h('span', { cls: 'who' }, h('b', null, S.me.name), h('small', null, S.me.role)), ic('updown')), [
         ['proto', 'Прототип', '#/proto', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], ['plus', 'Добавить экран', '#/new', 'only-s'],
