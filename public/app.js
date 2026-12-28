@@ -466,7 +466,7 @@ function editionHead(s, ed, tab) {
 function voteBox(s, p) {
   const mine = p.votes.find((v) => v.user_id === S.me.id)
   const send = (vote, reason) => api('POST', `/editions/${p.id}/vote`, { vote, reason }).then((r) => toast(r.accepted ? 'Согласовали все: ТЗ действует' : vote === 'yes' ? 'Ваше согласие записано' : 'Возражение записано'))
-  return [h('h3', null, ic('users'), 'Согласование'), h('div', { cls: 'votes' }, Object.values(S.users).filter((u) => u.canVote).map((u) => {
+  return [h('h3', { cls: 'votes-h' }, ic('users'), 'Согласование'), h('div', { cls: 'votes' }, Object.values(S.users).filter((u) => u.canVote).map((u) => {
     const v = p.votes.find((x) => x.user_id === u.id)
     return h('div', null, avatar(u.id, v ? (v.vote === 'yes' ? 'ok' : 'bad') : ''), h('span', null, h('b', null, u.name), v ? `: ${v.vote === 'yes' ? 'согласие' : 'против'}, ${when(v.at)}` : ': ответа ещё нет', v?.reason && h('p', null, v.reason)))
   })),

@@ -201,6 +201,13 @@ h2>.ic{width:18px;height:18px;margin-right:8px;vertical-align:-3px;color:var(--b
 .shots figure{margin:0;flex:none;scroll-snap-align:start}.side-l,.shots figcaption{display:flex;align-items:center;gap:6px}.shots figcaption{font-size:13px;color:var(--mute);margin-bottom:6px}
 .shots img{display:block;height:min(62vh,560px);width:auto;max-width:86vw;object-fit:contain;object-position:top left;border:1px solid var(--line);border-radius:12px;background:#fff}
 .plain{display:block;padding:0;border:0;background:none;border-radius:12px;cursor:zoom-in}
+/* заголовки ТЗ: голубая плитка со значком и синий текст, вопросы остаются жёлтыми */
+.spec h3,.votes-h{display:flex;align-items:center;gap:9px;margin:20px 0 6px;color:#0a4fc4;font-size:14px}
+.spec h3>.ic,.votes-h>.ic{width:26px;height:26px;margin:0;border-radius:8px;background:none;position:relative;mask:none;-webkit-mask:none}
+.spec h3>.ic::before,.votes-h>.ic::before{content:"";position:absolute;inset:0;border-radius:8px;background:#e3efff}
+.spec h3>.ic::after,.votes-h>.ic::after{content:"";position:absolute;inset:5px;background:#1a73e8;mask:var(--i) center/contain no-repeat;-webkit-mask:var(--i) center/contain no-repeat}
+.spec .questions h3{margin-top:12px;color:var(--amber)}.spec .questions h3>.ic::before{background:#ffe9b8}.spec .questions h3>.ic::after{background:var(--amber)}
+.spec h3 .share{margin-block:-10px}
 .spec ul{padding-left:20px}.spec li{margin:4px 0}.spec p,.spec li{overflow-wrap:anywhere}
 .add{background:var(--greenbg);color:var(--green);border-radius:4px;box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:1px 4px}
 .del{background:var(--redbg);color:var(--red);text-decoration:line-through;border-radius:4px;padding:1px 4px}
