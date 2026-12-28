@@ -56,6 +56,7 @@ export function openDb(path: string): Db {
     CREATE TABLE IF NOT EXISTS flow_groups (
       id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, parent_id INTEGER REFERENCES flow_groups(id), sort INTEGER NOT NULL, x INTEGER, y INTEGER, author TEXT NOT NULL, at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS flow_undo (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, at TEXT NOT NULL, label TEXT NOT NULL, rows TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS flow_places (screen_id TEXT PRIMARY KEY REFERENCES screens(id), group_id INTEGER NOT NULL REFERENCES flow_groups(id), x INTEGER, y INTEGER);
     CREATE TABLE IF NOT EXISTS tables (id TEXT PRIMARY KEY, title TEXT NOT NULL, sort INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS table_versions (
@@ -77,5 +78,7 @@ export function openDb(path: string): Db {
   for (const [c, type] of [['parent_id', 'INTEGER REFERENCES notes(id)'], ['resolved_at', 'TEXT'], ['resolved_by', 'TEXT'], ['issue', 'TEXT'], ['state', 'TEXT'], ['urgent', 'INTEGER'], ['doer', 'TEXT'], ['ed_n', 'INTEGER'], ['reactions', "TEXT NOT NULL DEFAULT '{}'"], ['ref', 'TEXT'], ['decision', 'TEXT'], ['spot', 'TEXT'], ['shots', 'TEXT']]) if (!has.has(c)) db.exec(`ALTER TABLE notes ADD COLUMN ${c} ${type}`)
   // и до появления страницы UI kit
   if (!(db.prepare('PRAGMA table_info(editions)').all() as { name: string }[]).some((c) => c.name === 'page_sha')) db.exec('ALTER TABLE editions ADD COLUMN page_sha TEXT')
+  // и до пометки «экран не нужен» у связей
+  if (!(db.prepare('PRAGMA table_info(links)').all() as { name: string }[]).some((c) => c.name === 'no_screen')) db.exec('ALTER TABLE links ADD COLUMN no_screen INTEGER NOT NULL DEFAULT 0')
   return db
 }

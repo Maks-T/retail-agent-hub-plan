@@ -869,6 +869,19 @@ test('схема: группы, перенос, вложенность, мест
   assert.match(g.text({ group: 'чеки' }), /Сюда ведут из других групп:\n№5/)
   assert.throws(() => g.text({ group: 'нет' }), err(404, /Есть: Продажа/))
   assert.match(g.text({ all: true }), /### Чеки[^]*## Без группы\n№45/)
+  // действие без экрана: пустой экран встаёт на место, соединён и лежит в той же группе
+  const gap = core.links.list().find((l) => l.action === 'Касса')!
+  g.update(m, [{ op: 'move', screens: ['45'], group_id: orders }])
+  core.links.update(m, [{ op: 'set', link_id: gap.link_id, no_screen: true }])
+  assert.equal(core.getScreen('45').links.to[0].no_screen, true)
+  assert.throws(() => core.links.update(m, [{ op: 'set', link_id: gap.link_id, to: '3', no_screen: true }]), err(400, /Экран указан/))
+  assert.throws(() => g.stub(m, gap.link_id, ''), err(400, /Название/))
+  assert.throws(() => g.stub({ ...m, id: 'g', canVote: false }, gap.link_id, 'x'), err(403, /Экраны/))
+  const made = g.stub(m, gap.link_id, 'Оплата курьером').id
+  assert.deepEqual([core.getScreen('45').links.to[0].screen!.id, core.getScreen('45').links.to[0].no_screen, by()['Заказы'].includes(made), core.getScreen(made).proposal!.spec.ask.length], [made, false, true, 1])
+  assert.throws(() => g.stub(m, gap.link_id, 'Ещё'), err(409, /уже указан/))
+  clean(core, m, made, true)
+  g.update(m, [{ op: 'move', screens: ['45'], group_id: null }])
   // удалили группы: экраны не пропадают
   g.update(m, [{ op: 'delete', group_id: sub }])
   assert.deepEqual(by()['Продажа'], ['3', '5'])
@@ -876,4 +889,43 @@ test('схема: группы, перенос, вложенность, мест
   g.update(m, [{ op: 'delete', group_id: sale }])
   assert.deepEqual(by(), { 'Заказы': ['41'] })
   assert.deepEqual([core.getScreen('41').latest_n, core.getScreen('41').proposal!.votes.length], [1, 1])
+})
+
+test('схема: отмена и повтор своих правок, чужие не затираются', () => {
+  const { core, u } = make()
+  for (const id of ['3', '5']) core.createScreen(u('andrey'), { id, title: `Экран ${id}`, group: 'Продажи' })
+  const m = u('maxim'), v = u('vitaly'), g = core.groups, h = core.history
+  const all = () => JSON.stringify([g.dump(), core.links.dump()])
+  const edit = (who: any, ops: any[]) => h.track(who, (r: any) => r.changes[0], () => g.update(who, ops))
+  assert.throws(() => h.step(m, false), err(404, /нечего/))
+  const states = [all()]
+  const id = edit(m, [{ op: 'add', title: 'Одна', screens: ['3', '5'] }]).group_ids![0]!; states.push(all())
+  h.track(m, () => 'места', () => g.place(m, id, { 3: [1, 2], 5: [3, 4] })); states.push(all())
+  edit(m, [{ op: 'add', title: 'Вложенная', parent_id: id, screens: ['5'] }]); states.push(all())
+  h.track(m, () => 'связь', () => core.links.update(m, [{ op: 'add', from: '3', action: 'Дальше', to: '5' }])); states.push(all())
+  edit(m, [{ op: 'delete', group_id: id }]); states.push(all())
+  const feed = core.events(0).length
+  for (let i = states.length - 2; i >= 0; i--) { assert.equal(h.step(m, false).done, true); assert.equal(all(), states[i]) }
+  assert.equal(h.view(m).undo, null)
+  assert.equal(core.events(0).length, feed + 4) // перемещение карточек в ленту не пишем
+  for (let i = 1; i < states.length; i++) { assert.equal(h.step(m, true).done, true); assert.equal(all(), states[i]) }
+  assert.equal(h.view(m).redo, null)
+  h.step(m, false)
+  // у другого человека отмена своя, а его правка поверх моей остаётся
+  assert.deepEqual(h.view(v), { undo: null, redo: null })
+  edit(v, [{ op: 'set', group_id: id, title: 'Иначе' }])
+  assert.equal(h.step(m, true).done, false)
+  assert.equal(g.view().groups.find((x) => x.id === id)!.title, 'Иначе')
+  // новая правка убирает возврат, неудачная ничего не запоминает
+  edit(m, [{ op: 'add', title: 'Две' }]); h.step(m, false); edit(m, [{ op: 'add', title: 'Три' }])
+  assert.equal(h.view(m).redo, null)
+  assert.throws(() => edit(m, [{ op: 'add', title: 'Четыре' }, { op: 'add', title: 'три' }]), err(409, /уже есть/))
+  assert.match(h.view(m).undo!, /Три/)
+  // в мою новую группу положили экран: отмена её не удалит
+  const three = g.view().groups.find((x) => x.title === 'Три')!.id
+  edit(v, [{ op: 'move', screens: ['3'], group_id: three }])
+  assert.equal(h.step(m, false).done, false)
+  assert.ok(g.view().groups.some((x) => x.id === three))
+  edit(u('agent-maxim'), [{ op: 'add', title: 'Агент' }])
+  assert.doesNotMatch(h.view(m).undo ?? '', /Агент/)
 })

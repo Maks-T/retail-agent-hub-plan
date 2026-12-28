@@ -46,7 +46,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   core.adoptPrototype()
   core.onEvent = (e) => {
     // правка плана меняет приоритеты сразу у многих экранов
-    if (e.kind === 'plan' || e.kind === 'links') hub.markAll()
+    if (e.kind === 'plan' || e.kind === 'links' || e.kind === 'groups') hub.markAll()
     // текст удалённого уходит и из прошлых месяцев журнала
     if (e.kind.endsWith('_deleted')) hub.markAll()
     hub.touch(e.screen_id, e.at, e.kind === 'accepted' || e.kind === 'plan')
@@ -157,6 +157,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
     const p = url.pathname.slice(4)
     const q = url.searchParams
+    const said = (list: string[], pre = '') => `${pre}${list[0] ?? ''}${list.length > 1 ? `, всего правок ${list.length}` : ''}`
     const key = `${req.method} ${p}`
     if (key === 'POST /login') {
       sameOrigin(req)
@@ -271,11 +272,13 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     m = p.match(/^\/notes\/(\d+)\/shots$/)
     if (m && req.method === 'POST') return json(res, 200, core.decideShots(me, Number(m[1]), await body(req)))
     if (key === 'GET /flow') return json(res, 200, core.links.list())
-    if (key === 'POST /flow') { const b = await body(req); return json(res, 200, core.links.update(me, b.ops, b.dry_run === true)) }
-    if (key === 'GET /map') return json(res, 200, core.groups.view())
+    if (key === 'POST /flow') { const b = await body(req); const run = () => core.links.update(me, b.ops, b.dry_run === true); return json(res, 200, b.dry_run === true ? run() : core.history.track(me, (r) => said(r.changes, 'связь '), run)) }
+    if (key === 'GET /map') return json(res, 200, { ...core.groups.view(), ...(via === 'token' ? {} : { history: core.history.view(me) }) })
+    if (key === 'POST /map/undo') { const b = await body(req); return json(res, 200, core.history.step(me, b.redo === true)) }
     if (key === 'GET /map/text') return json(res, 200, { text: core.groups.text({ group: q.get('group') || undefined, around: q.get('around') || undefined, depth: q.get('depth') ? int(q.get('depth'), 'depth') : undefined, from: q.get('from') || undefined, to: q.get('to') || undefined, all: q.get('all') === '1' }) })
-    if (key === 'POST /map') { const b = await body(req); return json(res, 200, core.groups.update(me, b.ops, b.dry_run === true)) }
-    if (key === 'POST /map/places') { const b = await body(req); return json(res, 200, core.groups.place(me, b.group_id ?? null, b.at)) }
+    if (key === 'POST /map') { const b = await body(req); const run = () => core.groups.update(me, b.ops, b.dry_run === true); return json(res, 200, b.dry_run === true ? run() : core.history.track(me, (r) => said(r.changes), run)) }
+    if (key === 'POST /map/stub') { const b = await body(req); return json(res, 201, core.history.track(me, (r) => `экран №${r.id} на схеме (сам экран остаётся)`, () => core.groups.stub(me, b.link_id, b.title))) }
+    if (key === 'POST /map/places') { const b = await body(req); core.history.track(me, () => (b.at === null ? 'расстановка заново' : 'перемещение карточек'), () => core.groups.place(me, b.group_id ?? null, b.at)); return json(res, 200, core.history.view(me)) }
     if (key === 'GET /board') return json(res, 200, board(core, me))
     if (key === 'GET /push') return json(res, 200, push.view(me))
     if (key === 'PUT /push') return json(res, 200, push.set(me, (await body(req)).types))

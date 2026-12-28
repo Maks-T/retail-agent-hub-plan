@@ -6,6 +6,7 @@ import { Drafts } from './drafts.ts'
 import { Issues } from './issues.ts'
 import { Links } from './links.ts'
 import { Groups } from './groups.ts'
+import { History } from './history.ts'
 import { AppError, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Spot, type Decision, type ShotsOffer } from './types.ts'
 
 type Row = Record<string, any>
@@ -35,6 +36,7 @@ export class Core {
   drafts: Drafts
   links: Links
   groups: Groups
+  history: History
   onEvent: (e: Event) => void = () => {}
   now: () => string = () => new Date().toISOString()
 
@@ -46,6 +48,7 @@ export class Core {
     this.drafts = new Drafts(this)
     this.links = new Links(this)
     this.groups = new Groups(this)
+    this.history = new History(this)
     this.users = new Map(users.map((u) => [u.id, u]))
     if (!this.voters().length) throw new Error('В списке участников нет никого с правом голоса')
     if (users.some((u) => u.canVote && !u.human)) throw new Error('Голосовать могут только люди: проверьте config/users.json')
@@ -66,6 +69,8 @@ export class Core {
   }
 
   tx<T>(fn: () => T): T {
+    // правка внутри другой правки: сохраняются или отменяются вместе
+    if (this.pending) return fn()
     this.db.exec('BEGIN IMMEDIATE')
     const pending: Event[] = []
     const prev = this.pending

@@ -690,7 +690,7 @@ function linksBox(s) {
   const thumb = (src) => h('span', { cls: 'lpic' }, src ? h('img', { src, alt: '', loading: 'lazy' }) : h('span', { cls: 'no' }, ic('image')))
   const card = (l, back) => {
     const x = l.screen
-    if (!x) return h('span', { cls: 'lcard none' }, h('span', { cls: 'lpic' }, h('span', { cls: 'no' }, ic('help'))), h('span', { cls: 'grow' }, h('b', null, l.action), h('small', null, `Экран не указан${l.note ? `: ${l.note}` : ''}`)))
+    if (!x) return h('span', { cls: 'lcard none' }, h('span', { cls: 'lpic' }, h('span', { cls: 'no' }, ic('help'))), h('span', { cls: 'grow' }, h('b', null, l.action), h('small', null, `${l.no_screen ? 'Экран не нужен' : 'Экран не указан'}${l.note ? `: ${l.note}` : ''}`)))
     const [t, c] = x.do_not_build ? ['Не делаем', 'no'] : LSTATE[x.state], src = shot(x.id)
     const near = l.near.length > 0 && `${back ? 'До этого' : 'Дальше'}: ${l.near.slice(0, 3).map((n) => full(n)).join(', ')}${l.near.length > 3 ? ` и ещё ${l.near.length - 3}` : ''}`
     // действие пишем, только когда оно не повторяет название экрана
@@ -698,7 +698,7 @@ function linksBox(s) {
     return peek(h('a', { cls: 'lcard', href: url(x.id) }, thumb(src), h('span', { cls: 'grow' }, h('b', null, full(x)), !same && h('small', { cls: 'lact' }, ic('right'), act)), h('i', { cls: `dot ${c}`, role: 'img', 'aria-label': t, title: t })), src, [full(x), `«${l.action}»${l.note ? `: ${l.note}` : ''}`, t, near])
   }
   const row = (back) => (l, i, all) => h('li', { cls: 'lrow', id: `at-link-${back ? 'in' : 'out'}-${l.link_id}` }, card(l, back),
-    can && menu(iconBtn('more', 'Действия', null, { 'aria-label': `Действия со связью «${l.action}»` }), [['edit', 'Изменить', () => linkDialog(s, l, back)], !back && i > 0 && ['up', 'Выше', act2(() => saveLinks([{ op: 'set', link_id: l.link_id, position: i }], 'Порядок изменён'))], !back && i < all.length - 1 && ['dn', 'Ниже', act2(() => saveLinks([{ op: 'set', link_id: l.link_id, position: i + 2 }], 'Порядок изменён'))],
+    can && menu(iconBtn('more', 'Действия', null, { 'aria-label': `Действия со связью «${l.action}»` }), [['edit', 'Изменить', () => linkDialog(s, l, back)], !back && !l.screen && [l.no_screen ? 'undo' : 'ban', l.no_screen ? 'Экран нужен' : 'Экран не нужен', act2(() => saveLinks([{ op: 'set', link_id: l.link_id, no_screen: !l.no_screen }], 'Сохранено'))], !back && i > 0 && ['up', 'Выше', act2(() => saveLinks([{ op: 'set', link_id: l.link_id, position: i }], 'Порядок изменён'))], !back && i < all.length - 1 && ['dn', 'Ниже', act2(() => saveLinks([{ op: 'set', link_id: l.link_id, position: i + 2 }], 'Порядок изменён'))],
       '-', ['trash', 'Удалить', act2(async () => { if (await ask('Удалить связь?', `«${l.action}». ТЗ и голоса не изменятся.`, { label: 'Удалить', danger: true })) await saveLinks([{ op: 'delete', link_id: l.link_id }], 'Связь удалена') }), 'red']]))
   const side = (title, list, back) => h('div', { cls: back ? 'lin' : 'lout' }, h('h3', null, title), list.length ? h('ul', null, list.map(row(back))) : h('p', { cls: 'mute' }, back ? 'Переходы сюда не указаны' : 'Переходы отсюда не указаны'))
   const some = from.length + to.length > 0

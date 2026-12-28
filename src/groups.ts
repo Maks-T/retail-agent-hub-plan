@@ -158,6 +158,22 @@ export class Groups {
     return { saved: !dry && changes.length > 0, changes, ...(dry ? {} : { group_ids: ids }) }
   }
 
+  /** Пустой экран для действия, которому некуда вести: создаёт его, соединяет и кладёт в ту же группу. */
+  stub(me: User, link: unknown, title: unknown) {
+    if (isGuest(me)) throw new AppError(403, 'Экраны добавляют Виталий, Андрей, Максим и их агенты')
+    return this.core.tx(() => {
+      const l = this.db.prepare('SELECT l.*, s.grp, s.title FROM links l JOIN screens s ON s.id = l.from_id WHERE l.id = ?').get(Number(link)) as Row | undefined
+      if (!l) throw new AppError(404, 'Этой связи уже нет, обновите схему')
+      if (l.to_id) throw new AppError(409, `Экран уже указан: №${l.to_id}`)
+      const from = `№${l.from_id} «${l.title}», действие «${l.action}»`
+      const { id } = this.core.createScreen(me, { title: title as string, group: l.grp, spec: { ask: [`Что должно быть на экране? Он открывается с ${from}`] }, why: `Пустой экран создан со схемы: ${from}` })
+      this.core.links.update(me, [{ op: 'set', link_id: l.id, to: id, no_screen: false }])
+      const g = this.db.prepare('SELECT group_id FROM flow_places WHERE screen_id = ?').get(l.from_id) as Row | undefined
+      if (g) this.put([id], g.group_id)
+      return { id }
+    })
+  }
+
   /** Места карточек: at[ключ] = [x, y], ключ «g12» для группы и номер для экрана. at = null: расставить заново. */
   place(me: User, scope: unknown, at: unknown) {
     if (isGuest(me)) throw new AppError(403, 'Схему меняют Виталий, Андрей, Максим и их агенты')
@@ -195,8 +211,8 @@ export class Groups {
     const top = (id: string) => { const g = gOf.get(id); return g ? (g.parent_id ? v.groups.find((x) => x.id === g.parent_id)! : g) : null }
     const out = Map.groupBy(v.links, (l) => l.from), into = Map.groupBy(v.links.filter((l) => l.to), (l) => l.to!)
     const mark = (id: string) => { const s = info.get(id)!; return s.skip ? 'не делаем' : STATE[s.state === 'proposed' && !s.has_spec ? 'empty' : s.state] }
-    const row = (id: string) => `№${id} ${info.get(id)!.title} [${mark(id)}]${(out.get(id) ?? []).map((l) => ` → ${l.to ? `№${l.to}` : '?'} «${l.action}»`).join(';')}`
-    const legend = 'Строка: №экран название [состояние] → №куда «действие». «?»: экрана для действия нет.'
+    const row = (id: string) => `№${id} ${info.get(id)!.title} [${mark(id)}]${(out.get(id) ?? []).map((l) => ` → ${l.to ? `№${l.to}` : l.no_screen ? '-' : '?'} «${l.action}»`).join(';')}`
+    const legend = 'Строка: №экран название [состояние] → №куда «действие». «?»: экран для действия не указан. «-»: экран не нужен.'
     if (q.from || q.to) {
       if (!q.from || !q.to) throw new AppError(400, 'Для пути нужны оба экрана: from и to')
       const a = idOf(q.from), b = idOf(q.to)

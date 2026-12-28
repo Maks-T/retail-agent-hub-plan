@@ -6,7 +6,7 @@ export type LinkSource = 'prototype' | 'spec' | 'both'
 type Place = { id: string; title: string; state: 'accepted' | 'changing' | 'proposed' | 'empty'; do_not_build: boolean }
 type Near = { id: string; title: string }
 /** screen: экран на другом конце, null если его ещё нет. near: ещё один шаг пути в ту же сторону. */
-export type LinkView = { link_id: number; action: string; note: string; source: LinkSource | null; author: string; at: string; screen: Place | null; near: Near[] }
+export type LinkView = { link_id: number; action: string; note: string; source: LinkSource | null; author: string; at: string; screen: Place | null; no_screen: boolean; near: Near[] }
 
 const SOURCES = ['prototype', 'spec', 'both']
 class DryRun extends Error {}
@@ -50,7 +50,7 @@ export class Links {
     const near = (sql: string, at: string) => (this.db.prepare(sql).all(at, id, at) as Row[]).map((r) => ({ id: r.id as string, title: r.title as string }))
     const view = (r: Row, other: string | null, sql: string): LinkView => ({
       link_id: r.id, action: r.action, note: r.note, source: r.source, author: r.author, at: r.at,
-      screen: other === null ? null : this.place(other), near: other === null ? [] : near(sql, other),
+      screen: other === null ? null : this.place(other), no_screen: !!r.no_screen, near: other === null ? [] : near(sql, other),
     })
     const back = 'SELECT DISTINCT s.id, s.title, s.sort FROM links l JOIN screens s ON s.id = l.from_id WHERE l.to_id = ? AND s.id NOT IN (?, ?) ORDER BY s.sort, s.id'
     const next = 'SELECT DISTINCT s.id, s.title, s.sort FROM links l JOIN screens s ON s.id = l.to_id WHERE l.from_id = ? AND s.id NOT IN (?, ?) ORDER BY s.sort, s.id'
@@ -64,7 +64,7 @@ export class Links {
   }
   /** Все связи по порядку экранов. */
   list() {
-    return (this.db.prepare('SELECT l.id link_id, l.from_id "from", l.action, l.to_id "to", l.note, l.source FROM links l JOIN screens s ON s.id = l.from_id ORDER BY s.sort, s.id, l.sort, l.id').all() as Row[]).map((r) => ({ ...r })) as { link_id: number; from: string; action: string; to: string | null; note: string; source: LinkSource | null }[]
+    return (this.db.prepare('SELECT l.id link_id, l.from_id "from", l.action, l.to_id "to", l.note, l.source, l.no_screen FROM links l JOIN screens s ON s.id = l.from_id ORDER BY s.sort, s.id, l.sort, l.id').all() as Row[]).map((r) => ({ ...r, no_screen: !!r.no_screen })) as { link_id: number; from: string; action: string; to: string | null; note: string; source: LinkSource | null; no_screen: boolean }[]
   }
   dump() {
     return this.db.prepare('SELECT * FROM links ORDER BY id').all() as Row[]
@@ -72,9 +72,12 @@ export class Links {
 
   private values(o: Row, old?: Row) {
     if (o.source !== undefined && o.source !== null && !SOURCES.includes(o.source)) throw new AppError(400, `source: ${SOURCES.join(', ')}`)
+    if (o.no_screen !== undefined && typeof o.no_screen !== 'boolean') throw new AppError(400, 'no_screen: true или false')
+    const to = o.to === undefined ? ((old?.to_id ?? null) as string | null) : o.to === null || o.to === '' ? null : this.screen(o.to).id
+    if (to && o.no_screen) throw new AppError(400, 'Экран указан, поэтому «Экран не нужен» отметить нельзя')
     return {
+      to, no_screen: !to && (o.no_screen === undefined ? !!old?.no_screen : o.no_screen),
       action: o.action === undefined && old ? (old.action as string) : line(o.action, 'Действие', 200),
-      to: o.to === undefined ? ((old?.to_id ?? null) as string | null) : o.to === null || o.to === '' ? null : this.screen(o.to).id,
       note: o.note === undefined ? ((old?.note ?? '') as string) : line(o.note ?? '', 'Пояснение', 200, false),
       source: (o.source === undefined ? (old?.source ?? null) : o.source) as LinkSource | null,
     }
@@ -105,7 +108,7 @@ export class Links {
         const v = this.values(o)
         this.unique(from, v)
         const last = this.rows(from).at(-1)?.sort ?? 0
-        const id = Number(this.db.prepare('INSERT INTO links(from_id, action, to_id, note, source, sort, author, at) VALUES (?,?,?,?,?,?,?,?)').run(from, v.action, v.to, v.note, v.source, last + 1, me.id, this.core.now()).lastInsertRowid)
+        const id = Number(this.db.prepare('INSERT INTO links(from_id, action, to_id, note, source, sort, author, at, no_screen) VALUES (?,?,?,?,?,?,?,?,?)').run(from, v.action, v.to, v.note, v.source, last + 1, me.id, this.core.now(), Number(v.no_screen)).lastInsertRowid)
         if (o.position !== undefined) this.move(from, id, o.position)
         changes.push({ screen_id: from, text: `добавлена: №${from}, «${v.action}» → ${to(v.to)}` })
         return id
@@ -126,7 +129,8 @@ export class Links {
       if (v.to !== r.to_id) parts.push(`ведёт на ${to(v.to)}`)
       if (v.note !== r.note) parts.push(v.note ? `пояснение «${v.note}»` : 'пояснение убрано')
       if (v.source !== r.source) parts.push('источник')
-      if (parts.length) this.db.prepare('UPDATE links SET action = ?, to_id = ?, note = ?, source = ?, author = ?, at = ? WHERE id = ?').run(v.action, v.to, v.note, v.source, me.id, this.core.now(), r.id)
+      if (v.no_screen !== !!r.no_screen && !v.to) parts.push(v.no_screen ? 'экран не нужен' : 'экран нужен')
+      if (parts.length) this.db.prepare('UPDATE links SET action = ?, to_id = ?, note = ?, source = ?, no_screen = ?, author = ?, at = ? WHERE id = ?').run(v.action, v.to, v.note, v.source, Number(v.no_screen), me.id, this.core.now(), r.id)
       if (o.position !== undefined) {
         const order = () => this.rows(r.from_id).map((x) => x.id).join()
         const before = order()
