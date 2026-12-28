@@ -403,6 +403,11 @@ const card = (s) => h('a', { cls: 'card', href: url(s.id) },
 /** Рядом с кодом цвета показываем сам цвет. */
 const swatch = (t) => t.split(/(#[0-9a-f]{6}\b)/i).map((x, i) => { if (!(i % 2)) return x; const c = h('span', { cls: 'sw', 'aria-hidden': 'true' }); c.style.background = x; return [c, x] })
 /** Текст ТЗ, при before отмечает добавленное и убранное. */
+/** Подпись «кто изменил» у пункта. Нажатие открывает ту редакцию. */
+function by(s, ed, field, text) {
+  const o = origin(s, ed, field, text)
+  return o && h('button', { type: 'button', cls: 'itemby', 'data-tip': `Изменено ${when(o.at)}`, onclick: () => jump(`ed-${o.n}`) }, `${name(o.author)}, ред. ${o.n}`)
+}
 const flat = (t) => t.replace(/\s+/g, ' ').trim()
 const aboutItem = (s, field, text) => s.notes.filter((n) => n.ref?.field === field && n.ref.text === flat(text) && !n.issue)
 /** Значок у пункта ТЗ: открывает его ветку, а если её нет, начинает новую. */
@@ -448,14 +453,14 @@ function decisionsBox(s) {
   return list.length > 0 && h('section', { cls: 'panel decisions', id: 'at-decisions' }, h('h2', null, ic('review'), `Решения (${list.length})`), h('ul', null, list.map((n) => h('li', null, h('small', { cls: 'mute' }, n.ref.field === 'ask' ? n.ref.text : `Было: ${n.ref.text}`), h('b', null, n.decision.text),
     h('div', { cls: 'row small mute' }, decidedTag(n.decision), h('span', { cls: 'grow' }, `${name(n.decision.by)}, ${when(n.decision.at)}`), h('button', { cls: 'link small', onclick: () => { S.open.add(n.id); jump(`note-${n.id}`) } }, 'Обсуждение'))))))
 }
-function specView(spec, before, fields = FIELDS, s = null) {
+function specView(spec, before, fields = FIELDS, s = null, ed = null) {
   const out = []
   for (const [k, label] of Object.entries(fields)) {
     const now = [].concat(spec[k]).filter(Boolean)
     const was = before ? [].concat(before[k]).filter(Boolean) : null
     const gone = was ? was.filter((x) => !now.includes(x)) : []
     if (!now.length && !gone.length) continue
-    const mark = (x) => [was && !was.includes(x) ? h('span', { cls: 'add' }, swatch(x)) : swatch(x), s && talkBtn(s, k, x)]
+    const mark = (x) => [was && !was.includes(x) ? h('span', { cls: 'add' }, swatch(x)) : swatch(x), s && talkBtn(s, k, x), s && ed && by(s, ed, k, x)]
     const items = [...now.map(mark), ...gone.map((x) => h('span', { cls: 'del' }, x))]
     const body = Array.isArray(spec[k]) ? h('ul', null, items.map((x, i) => h('li', { 'data-item': now[i] && `${k}:${flat(now[i])}` }, x))) : items.map((x, i) => h('p', { 'data-item': now[i] && `${k}:${flat(now[i])}` }, x))
     out.push(k === 'ask' && now.length ? h('div', { cls: 'questions', id: s && `at-spec-${k}` }, h('h3', null, ic('help'), 'Решить до согласования', s && shareBtn(s, `spec-${k}`, 'Решить')), body) : h('div', { id: s && `at-spec-${k}` }, h('h3', null, ic(SPEC[k] ?? 'file'), label, s && shareBtn(s, `spec-${k}`, label)), body))
@@ -503,10 +508,11 @@ async function screenPage(id) {
       live && [choice, live],
       h('div', { cls: `screen ${live ? 'kit' : ''}` },
         !live && h('div', { cls: 'shotcol' }, choice,
-          h('div', { cls: 'panel', id: 'at-shots' }, shots.length ? h('div', { cls: 'shots' }, shots) : h('p', { cls: 'mute' }, 'Снимков нет'))),
+          h('div', { cls: 'panel', id: 'at-shots' }, shots.length ? h('div', { cls: 'shots' }, shots) : h('p', { cls: 'mute' }, 'Снимков нет'),
+            id !== KIT && S.me.canVote && h('button', { cls: 'btn ghost sm', onclick: () => metaDialog(s, true) }, ic('image'), shots.length ? 'Заменить снимки' : 'Добавить снимки'))),
         h('div', null,
           s.draft && h('a', { cls: `panel aibar ${s.draft.status === 'waiting' ? 'wait' : 'ready'}`, href: `${url(id)}/edit` }, s.draft.status === 'waiting' ? h('span', { cls: 'spin' }) : h('span', { cls: 'media' }, ic('ai')), h('span', { cls: 'grow' }, h('b', null, s.draft.status === 'waiting' ? 'Ждём агента' : 'Агент заполнил черновик'), h('p', { cls: 'mute small' }, s.draft.status === 'waiting' ? 'Он заполняет поля ТЗ' : 'Прочитайте поля и предложите ТЗ. Черновик видите только вы')), s.draft.status === 'waiting' ? ic('right') : h('span', { cls: 'btn pri' }, 'Проверить', ic('right'))),
-          h('section', { cls: 'panel', id: 'at-spec' }, editionHead(s, ed, tab), ed ? specView(ed.spec, before?.spec, fieldsOf(id), s) : null,
+          h('section', { cls: 'panel', id: 'at-spec' }, editionHead(s, ed, tab), ed ? specView(ed.spec, before?.spec, fieldsOf(id), s, ed) : null,
             tab === 'new' ? voteBox(s, proposal) : null,
             tab !== 'new' && S.me.canVote && h('p', null, h('a', { cls: 'btn', href: `${url(id)}/edit` }, ic('edit'), ed ? 'Предложить изменение' : 'Написать ТЗ'))),
           actual && !actual.skip && id !== KIT && devBox(s),
@@ -818,26 +824,94 @@ function editNote(n) {
   document.body.append(d)
   openDialog(d)
 }
-function metaDialog(s) {
-  const f = h('form', { onsubmit: act(async () => { await api('PATCH', `/screens/${encodeURIComponent(s.id)}`, { title: f.t.value, group: f.g.value }); d.close(); await refresh() }) },
+/** Название, группа и быстрая замена снимков. Снимки меняют ТЗ, поэтому это новая редакция. */
+function metaDialog(s, focus) {
+  const cur = s.proposal ?? s.actual
+  const shots = {}
+  const had = sidesOf(s.id).some(([k]) => cur?.[`${k}_sha`])
+  const votes = s.proposal?.votes.length
+  let busy = 0
+  const why = h('input', { name: 'why', maxLength: 2000 })
+  why.value = had ? 'Заменили снимки' : 'Добавили снимки'
+  const note = h('div', { hidden: true }, h('label', { cls: 'f' }, h('span', null, 'Почему меняем снимки'), why), h('p', { cls: 'mute small' }, `Со снимками получится новая редакция ТЗ, её согласуют все.${votes ? ` Прежние голоса сбросятся: ${votes}.` : ''}`))
+  const save = h('button', { cls: 'btn pri', type: 'submit' }, 'Сохранить')
+  const side = ([k, label]) => {
+    const key = `${k}_sha`, old = cur?.[key] ?? null
+    const pic = h('div'), undo = h('button', { type: 'button', cls: 'link', onclick: () => { delete shots[key]; show() } }, 'Вернуть')
+    const pick = h('button', { type: 'button', cls: 'link', onclick: () => input.click() })
+    const show = () => {
+      const sha = shots[key] ?? old
+      pic.replaceChildren(sha ? h('img', { src: `/files/${sha}`, alt: label }) : h('span', { cls: 'mute' }, 'Нет снимка'))
+      pick.textContent = sha ? 'Заменить' : 'Выбрать'
+      undo.hidden = !shots[key]
+      note.hidden = !Object.keys(shots).length
+      why.required = !note.hidden
+    }
+    const input = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+      if (!input.files[0]) return
+      busy++; save.disabled = true; pick.textContent = 'Загружается'
+      try {
+        const f = await upload(input.files[0])
+        if (!f.mime.startsWith('image/')) throw new Error('Нужна картинка JPG, PNG, WebP или GIF')
+        if (f.sha === old) delete shots[key]; else shots[key] = f.sha
+      } catch (e) { toast(e.message) } finally { busy--; save.disabled = busy > 0; input.value = ''; show() }
+    } })
+    show()
+    return h('div', { cls: 'drop' }, pic, h('div', null, h('b', { cls: 'side-l' }, ic(SIDE[label]), label), h('div', null, pick, undo), input))
+  }
+  const f = h('form', { onsubmit: act(async () => {
+    const title = f.t.value.trim(), group = f.g.value.trim()
+    if (Object.keys(shots).length) { await api('POST', `/screens/${encodeURIComponent(s.id)}/editions`, { base_n: s.latest_n, spec: {}, ...shots, why: why.value }); S.tab[s.id] = 'new' }
+    if (title !== s.title || group !== s.group) await api('PATCH', `/screens/${encodeURIComponent(s.id)}`, { title, group })
+    d.close(); toast(Object.keys(shots).length ? 'Снимки отправлены на согласование' : 'Сохранено'); await refresh()
+  }) },
     h('h2', null, `Экран №${s.id}`),
     h('label', { cls: 'f' }, h('span', null, 'Название'), h('input', { name: 't', required: true, maxLength: 200, value: s.title })),
     h('label', { cls: 'f' }, h('span', null, 'Группа'), groupInput('g', s.group)),
+    h('div', { cls: 'f' }, h('span', null, 'Снимки'), h('div', { cls: 'uploads' }, sidesOf(s.id).map(side))), note,
     h('p', { cls: 'mute small' }, 'Приоритет и срок меняются на странице «План».'),
-    h('p', { cls: 'row' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Сохранить'), h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена')))
-  const d = h('dialog', { onclose: () => d.remove() }, f)
+    h('div', { cls: 'row dlgend' }, save, h('button', { cls: 'btn', type: 'button', onclick: () => d.close() }, 'Отмена')))
+  const d = h('dialog', { cls: 'metadlg', onclose: () => d.remove() }, f)
   document.body.append(d)
   openDialog(d)
+  if (focus) f.querySelector('.uploads .link').focus()
 }
-const groupInput = (n, v = '') => [h('input', { name: n, list: 'groups', required: true, maxLength: 200, value: v }), h('datalist', { id: 'groups' }, [...new Set(S.list.map((s) => s.group))].map((g) => h('option', { value: g })))]
+/** Все группы списком, последней строкой новая. */
+const groupInput = (n, v = '') => {
+  const box = h('div')
+  const typed = () => {
+    const el = h('input', { name: n, required: true, maxLength: 200, placeholder: 'Название новой группы', 'aria-label': 'Новая группа' })
+    box.replaceChildren(el, h('button', { type: 'button', cls: 'link small', onclick: () => { listed(); box.querySelector('select').focus() } }, 'Выбрать из списка'))
+    el.focus()
+  }
+  const listed = () => {
+    const all = [...new Set([...S.list.map((s) => s.group), v].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }))
+    const el = h('select', { name: n, id: n === 'group' ? 'f-group' : null, required: true, 'aria-label': 'Группа', onchange: () => { if (el.value === '+') typed() } }, !v && h('option', { value: '' }, 'Выберите группу'), all.map((g) => h('option', { value: g }, g)), h('option', { value: '+' }, 'Новая группа…'))
+    el.value = v
+    box.replaceChildren(el)
+  }
+  listed()
+  return box
+}
 
-const historyBox = (s) => s.history.length > 1 && h('section', { cls: 'panel' }, h('h2', null, ic('history'), 'История редакций'), s.history.map((e, i) => {
+const madeFrom = (s, e) => { const b = s.history.filter((x) => x.n < e.n); return b[0]?.status === 'rejected' ? b.find((x) => x.accepted_at) : b[0] }
+/** Кто внёс пункт: идём назад по редакциям, пока он там был. У пунктов первой редакции подписи нет. */
+function origin(s, ed, field, text) {
+  let at = ed
+  for (let p = madeFrom(s, at); p; p = madeFrom(s, at)) { if (![].concat(p.spec[field]).some((x) => flat(x) === flat(text))) return at; at = p }
+  return null
+}
+const historyBox = (s) => s.history.length > 1 && h('section', { cls: 'panel' }, h('h2', null, ic('history'), 'История редакций'), s.history.map((e) => {
   const d = h('details', { cls: 'note', id: `at-ed-${e.n}` }, h('summary', null, `Редакция ${e.n}: ${STATUS[e.status].toLowerCase()}, ${name(e.author)}, ${when(e.at)}`))
+  const key = `ed:${s.id}:${e.n}`
   d.addEventListener('toggle', () => {
+    if (d.open) S.open.add(key); else S.open.delete(key)
     if (!d.open || d.children.length > 1) return
-    d.append(h('div', null, shareBtn(s, `ed-${e.n}`, `редакция ${e.n}`, 'Поделиться'), e.why && h('p', null, 'Почему: ', e.why), e.reason && h('p', null, 'Отклонено: ', e.reason), e.votes.map((v) => h('p', { cls: 'small' }, `${name(v.user_id)}: ${v.vote === 'yes' ? 'за' : `против. ${v.reason}`}`)), specView(e.spec, s.history[i + 1]?.spec, fieldsOf(s.id)), e.page_sha && h('a', { cls: 'btn', href: `/files/${e.page_sha}`, target: '_blank', rel: 'noopener' }, ic('open'), 'Открыть страницу'),
+    d.append(h('div', null, shareBtn(s, `ed-${e.n}`, `редакция ${e.n}`, 'Поделиться'), e.why && h('p', null, 'Почему: ', e.why), e.reason && h('p', null, 'Отклонено: ', e.reason), e.votes.map((v) => h('p', { cls: 'small' }, `${name(v.user_id)}: ${v.vote === 'yes' ? 'за' : `против. ${v.reason}`}`)), specView(e.spec, madeFrom(s, e)?.spec, fieldsOf(s.id)), e.page_sha && h('a', { cls: 'btn', href: `/files/${e.page_sha}`, target: '_blank', rel: 'noopener' }, ic('open'), 'Открыть страницу'),
       h('div', { cls: 'shots' }, sidesOf(s.id).filter(([k]) => e[`${k}_sha`]).map(([k, l]) => h('figure', null, h('figcaption', null, ic(SIDE[l]), l), shot(e[`${k}_sha`], l))))))
   })
+  // живое обновление не сворачивает раскрытую редакцию
+  d.open = S.open.has(key)
   return d
 }))
 
@@ -1039,7 +1113,7 @@ const EV = {
   table: (d) => `таблица, версия ${d.n}: ${d.summary}${d.why ? `. Почему: ${d.why}` : ''}`,
   plan: (d) => `план: ${d.changes.join('; ')}${d.why ? `. Почему: ${d.why}` : ''}`,
   proposed: (d) => `предложение, редакция ${d.n}${d.why ? `: ${d.why}` : ''}${d.votes_reset ? '. Согласия сброшены' : ''}`,
-  vote: (d) => (d.vote === 'yes' ? `согласие с редакцией ${d.n}` : `против редакции ${d.n}: ${d.reason}`),
+  vote: (d) => (d.vote === 'yes' ? `согласие с ТЗ, редакция ${d.n}` : `против редакции ${d.n}: ${d.reason}`),
   accepted: (d) => (d.skip ? 'Все согласились: экран не делаем' : `Все согласились: действует редакция ${d.n}`),
   rejected: (d) => `отклонена редакция ${d.n}: ${d.reason}`,
   prototype: (d) => `прототип, версия ${d.proto_n}: ${d.why}`,
@@ -1051,7 +1125,7 @@ const EV = {
   note_resolved: (d) => `обсуждение закрыто: ${d.text || 'комментарий'}`,
   note_reopened: (d) => `обсуждение снова открыто: ${d.text || 'комментарий'}`,
   react: (d) => (d.reaction ? `${REACT.find((r) => r[0] === d.reaction)[1].toLowerCase()}: «${d.text}»` : `реакция убрана: «${d.text}»`),
-  vote_back: () => 'голос отозван',
+  vote_back: (d) => `голос отозван, редакция ${d.n}`,
   poll: (d) => `новый опрос: ${d.question}`,
   poll_vote: (d) => `ответ на опрос «${d.question}»: ${d.answer.join(', ')}`,
   poll_closed: (d) => `опрос закрыт: ${d.question}`,
@@ -1128,19 +1202,39 @@ function topicDialog() {
   area.focus()
 }
 
+/** Подробности события: о каком пункте, что изменилось, и куда перейти. */
+function newsMore(e) {
+  const a = e.about
+  if (!a) return null
+  const f = fieldsOf(e.screen_id)
+  const line = (cls, sign, t) => h('li', { cls }, h('span', { 'aria-label': sign === '+' ? 'добавлено' : 'убрано' }, sign), h('span', null, t))
+  const link = (at, t) => h('a', { cls: 'small', href: `${url(e.screen_id)}/${at}` }, t)
+  if ('topic' in a) return [
+    a.ref ? h('div', { cls: 'evq' }, h('small', null, ic(SPEC[a.ref.field]), f[a.ref.field]), a.ref.text) : a.topic && h('div', { cls: 'evq' }, h('small', null, ic('reply'), 'В теме'), a.topic),
+    e.kind === 'note_resolved' && a.ref && h('p', { cls: 'small' }, a.decision ? ['Решили: ', h('b', null, a.decision)] : 'Пункт оставили как есть'),
+    link(`note-${e.data.note_id}`, 'Открыть обсуждение')]
+  const rows = (a.diff ?? []).flatMap((d) => [...d.removed.map((t) => [d.field, 'del', '−', t]), ...d.added.map((t) => [d.field, 'add', '+', t]), ...(d.moved ? [[d.field, '', '', 'изменён порядок']] : [])])
+  const show = rows.slice(0, 6)
+  return [
+    a.empty ? h('p', { cls: 'mute small' }, 'ТЗ в этой редакции ещё не написано') : a.first && a.goal && h('div', { cls: 'evq' }, h('small', null, ic('target'), f.goal), a.goal),
+    show.length > 0 && h('div', { cls: 'evd' }, [...new Set(show.map((r) => r[0]))].map((k) => [h('small', null, ic(SPEC[k]), f[k]), h('ul', null, show.filter((r) => r[0] === k).map(([, cls, sign, t]) => line(cls, sign, t)))])),
+    rows.length > show.length && h('p', { cls: 'mute small' }, `и ещё ${rows.length - show.length}`),
+    a.shots && h('p', { cls: 'small' }, 'Изменены снимки'),
+    link(a.many ? `ed-${e.data.n}` : 'spec', `Открыть редакцию ${e.data.n}`)]
+}
 async function newsPage() {
-  const list = (await api('GET', '/events?after=0')).reverse()
+  const list = (await api('GET', '/events?after=0&view=1')).reverse()
   const from = S.seen
   if (list[0] && list[0].id > S.seen) { await api('POST', '/seen', { event_id: list[0].id }); S.seen = list[0].id }
   S.unread = 0
   const titles = Object.fromEntries(S.list.map((s) => [s.id, s.title]))
   return () => shell('news', h('h1', null, 'Что нового'),
-    h('div', { cls: 'panel' }, list.length ? list.map((e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, h('span', { cls: 'evava' }, avatar(e.actor), h('span', null, ic(EVI[e.kind] ?? 'edit'))), h('div', { cls: 'grow' },
+    h('div', { cls: 'panel' }, list.length ? list.map((e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, h('span', { cls: 'evava' }, avatar(e.actor), h('span', null, ic(EVI[e.kind] ?? 'edit'))), h('div', { cls: 'grow evbody' },
     e.kind === 'prototype' && h('a', { href: '#/proto' }, h('b', null, 'Прототип')),
     e.kind === 'plan' && h('a', { href: '#/plan' }, h('b', null, 'План')),
     e.kind === 'table' && h('a', { href: `#/tables/${e.data.table_id}` }, h('b', null, e.data.title)),
     e.screen_id && h('a', { href: url(e.screen_id) + (e.kind.endsWith('_deleted') ? '' : e.data.note_id ? `/note-${e.data.note_id}` : e.data.poll_id ? `/poll-${e.data.poll_id}` : '') }, h('b', null, full({ id: e.screen_id, title: titles[e.screen_id] ?? '' }))),
-    h('p', null, e.kind === 'accepted' ? '' : h('b', null, `${name(e.actor)}: `), (EV[e.kind] ?? (() => e.kind))(e.data)), h('span', { cls: 'mute small' }, when(e.at))))) : h('div', { cls: 'empty' }, ic('news'), 'Пока ничего не происходило')))
+    h('p', null, e.kind === 'accepted' ? '' : h('b', null, `${name(e.actor)}: `), (EV[e.kind] ?? (() => e.kind))(e.data)), newsMore(e), h('span', { cls: 'mute small' }, when(e.at))))) : h('div', { cls: 'empty' }, ic('news'), 'Пока ничего не происходило')))
 }
 
 // ---------- план ----------

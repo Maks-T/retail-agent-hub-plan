@@ -197,7 +197,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       return json(res, 200, list)
     }
     if (key === 'POST /screens') { const r = core.createScreen(me, await body(req)); return json(res, 201, { ...r, link: linkTo(r.id) }) }
-    if (key === 'GET /events') return json(res, 200, q.get('since') ? core.eventsSince(q.get('since')!) : core.events(int(q.get('after') ?? 0, 'after')))
+    if (key === 'GET /events') return json(res, 200, q.get('since') ? core.eventsSince(q.get('since')!) : q.get('view') ? core.news(int(q.get('after') ?? 0, 'after')) : core.events(int(q.get('after') ?? 0, 'after')))
     if (key === 'POST /seen') { core.markSeen(me, (await body(req)).event_id); return json(res, 200, { ok: true }) }
     if (key === 'POST /votes') return json(res, 200, core.voteMany(me, (await body(req)).editions))
     if (key === 'PUT /files') {

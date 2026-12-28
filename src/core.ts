@@ -286,6 +286,34 @@ export class Core {
   events(since: number, limit = 200): Event[] {
     return (this.db.prepare('SELECT * FROM (SELECT * FROM events WHERE id > ? ORDER BY id DESC LIMIT ?) ORDER BY id').all(since, limit) as Row[]).map((e) => ({ ...e, data: JSON.parse(e.data) }) as Event)
   }
+  /** Лента с пояснениями: о каком пункте речь, с чем согласились, что изменила редакция. Считается при чтении, поэтому видно и у старых событий. */
+  news(since: number) {
+    const eds = new Map<string, Edition[]>()
+    const all = (id: string) => {
+      if (!eds.has(id)) eds.set(id, (this.db.prepare('SELECT * FROM editions WHERE screen_id = ? ORDER BY n').all(id) as Row[]).map((r) => this.edition(r)!))
+      return eds.get(id)!
+    }
+    return this.events(since).map((e) => {
+      if (!e.screen_id) return e
+      const d = e.data as Row
+      if (d.note_id && !e.kind.endsWith('_deleted')) {
+        const n = this.db.prepare('SELECT * FROM notes WHERE id = ?').get(d.note_id) as Row | undefined
+        const root = n?.parent_id ? (this.db.prepare('SELECT * FROM notes WHERE id = ?').get(n.parent_id) as Row) : n
+        if (!root) return e
+        const last = this.decision(root)
+        return { ...e, about: { ref: JSON.parse(root.ref ?? 'null') as SpecRef | null, topic: n!.parent_id ? (root.text as string).slice(0, 200) : null, decision: e.kind === 'note_resolved' && last ? last.text : null } }
+      }
+      const ed = Number.isInteger(d.n) ? all(e.screen_id).find((x) => x.n === d.n) : undefined
+      if (!ed) return e
+      const from = this.madeFrom(all(e.screen_id), ed)
+      return { ...e, about: { goal: ed.spec.goal, empty: !hasSpec(ed.spec), many: all(e.screen_id).length > 1, first: !from, diff: from ? diffSpec(from.spec, ed.spec) : null, shots: !!from && (from.phone_sha !== ed.phone_sha || from.tablet_sha !== ed.tablet_sha || from.page_sha !== ed.page_sha) } }
+    })
+  }
+  /** Из какой редакции сделали эту: предыдущая, а если её отклонили, действовавшая тогда. */
+  private madeFrom(list: Edition[], e: Edition) {
+    const before = list.filter((x) => x.n < e.n).sort((a, b) => b.n - a.n)
+    return before[0]?.status === 'rejected' ? before.find((x) => x.accepted_at) : before[0]
+  }
   eventsSince(date: string, limit = 500): Event[] {
     const d = new Date(date)
     if (Number.isNaN(+d)) throw new AppError(400, 'Дата не распознана, пример: 2026-12-28')

@@ -618,3 +618,18 @@ test('не согласен по разделам: голос против и в
   const n = r.note_ids.map((id) => s.notes.find((x) => x.id === id)!)
   assert.deepEqual(n.map((x) => [x.ref?.field ?? null, x.parent_id, x.text]), [['goal', null, 'Нет про депозит'], [null, old, 'Только наличными'], [null, null, 'Снимки: Старая кнопка']])
 })
+
+test('лента объясняет, о чём событие', () => {
+  const { core, u, e } = make()
+  core.vote(u('maxim'), e, 'yes')
+  const id = core.addNote(u('andrey'), '41', 'Спорно', [], null, { field: 'rules', text: 'Возврат уменьшает кассу' }).note_id
+  core.addNote(u('maxim'), '41', 'Согласен', [], id)
+  core.resolveNote(u('maxim'), id, true)
+  core.reject(u('andrey'), core.propose(u('andrey'), '41', { base_n: 1, spec: { goal: 'Плохая' }, why: 'x' }).edition_id!, 'нет')
+  const last = (kind: string) => (core.news(0) as any[]).filter((x) => x.kind === kind).at(-1)
+  assert.deepEqual([last('vote').about.goal, last('vote').about.first], ['Закрыть заказ', true])
+  assert.deepEqual([last('note_resolved').about.ref.text, last('note_resolved').about.decision, last('note').about.topic], ['Возврат уменьшает кассу', null, 'Спорно'])
+  assert.deepEqual(last('proposed').about.diff.map((d: any) => [d.field, d.added, d.removed]), [['goal', ['Плохая'], ['Закрыть заказ']]])
+  core.deleteNote(u('andrey'), id)
+  assert.ok(core.news(0).length)
+})
