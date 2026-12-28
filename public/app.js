@@ -1862,13 +1862,19 @@ async function refresh() {
   if (view?.editing) return
   await route(true)
 }
-let live, liveTimer
-function connect() {
+// вернулись на вкладку спустя время: телефон мог усыпить связь
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me && Date.now() - checked > 60000) { if (live?.readyState === EventSource.CLOSED) connect(true); else catchUp() } })
+let live, liveTimer, retryTimer, checked = Date.now()
+const catchUp = () => { checked = Date.now(); return loadMe().then(refresh).catch(() => {}) }
+function connect(again) {
   live?.close()
+  clearTimeout(retryTimer)
   live = new EventSource('/api/live')
-  let first = true
+  let first = !again
   // после обрыва связи догоняем пропущенное
-  live.onopen = () => { if (!first) loadMe().then(refresh).catch(() => {}); first = false }
+  live.onopen = () => { if (!first) catchUp(); first = false }
+  // пока сервер перезапускается, приходит 502, и браузер сам больше не пробует
+  live.onerror = () => { if (live.readyState === EventSource.CLOSED && S.me) { clearTimeout(retryTimer); retryTimer = setTimeout(() => S.me && connect(true), 4000) } }
   live.onmessage = (m) => {
     const d = JSON.parse(m.data)
     if (d.type === 'draft') {
