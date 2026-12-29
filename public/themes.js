@@ -26,7 +26,7 @@ export default function themes(K) {
   function start(ids = [], { note, text = '', title = '' } = {}) {
     ids = ids.filter((id) => id !== KIT)
     const head = h('input', { maxLength: 200, value: title || null, placeholder: 'Коротко, например «Как передать резерв курьеру»' })
-    const area = !note && h('textarea', { required: true, rows: 4, maxLength: 10000, placeholder: 'Опишите вопрос. Напишите @, чтобы позвать участника', 'aria-label': 'Сообщение' })
+    const area = !note && h('textarea', { required: true, rows: 4, maxLength: 10000, placeholder: 'Опишите вопрос. @ позвать участника, # сослаться на экран', 'aria-label': 'Сообщение' })
     if (area) area.value = text
     const headBox = h('label', { cls: 'f' }, h('span', null, 'Что обсуждаем'), head)
     const hint = h('p', { cls: 'mute small' }), go = h('button', { cls: 'btn pri', type: 'submit' })

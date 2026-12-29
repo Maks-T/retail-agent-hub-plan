@@ -147,6 +147,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   }
 
   const linkTo = (id: string, at = '') => `${cfg.publicUrl}/#/s/${encodeURIComponent(id)}${at && `/${at}`}`
+  /** Где упомянули экран. Агенту хватит последних двадцати. */
+  const citedLinks = (id: string) => core.cited(core.getScreen(id).id).slice(0, 20).map((c) => ({ ...c, link: c.theme_id ? `${cfg.publicUrl}/#/t/${c.theme_id}` : linkTo(c.screen_id, `${c.kind}-${c.id}`) }))
   /** Агенту добавляем временные ссылки на картинки и файлы. */
   const withLinks = (user: User, screen: any) => {
     const link = (sha: string | null) => (sha ? cfg.publicUrl + auth.sign('GET', `/files/${sha}`, user) : null)
@@ -249,7 +251,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       let id: string
       try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
       const k = `${req.method} ${m[2] ?? ''}`
-      if (k === 'GET ') return json(res, 200, via === 'token' ? withLinks(me, core.getScreen(id)) : { ...core.getScreen(id), draft: core.drafts.mine(me, id), walk: walkTo(id) })
+      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), walk: walkTo(id) })
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
       if (k === 'POST /answer') { const r = core.answer(me, id, await body(req)); return json(res, 200, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
@@ -322,7 +324,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       const spec = q.get('spec') === '1' && (!kind || kind === 'ask') ? core.listScreens().filter((s) => s.questions > 0 && (!screen || s.id === screen)).map((s) => ({ screen_id: s.id, title: s.title, questions: core.baseOf(s.id)!.spec.ask })) : undefined
       return json(res, 200, { marks: list, spec_questions: spec })
     }
-    if (key === 'GET /topics') return json(res, 200, core.topics())
+    if (key === 'GET /topics') return json(res, 200, core.topics(q.get('q') ?? ''))
     if (key === 'GET /mentions') return json(res, 200, core.mentions(me).map((x) => (via === 'token' ? { ...x, link: linkTo(x.screen_id, `note-${x.note_id}`) } : x)))
     m = p.match(/^\/notes\/(\d+)\/resolve$/)
     if (m && req.method === 'POST') return json(res, 200, core.resolveNote(me, Number(m[1]), (await body(req)).resolved))

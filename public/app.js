@@ -1,4 +1,5 @@
 // Интерфейс без сборки. Текст всегда выводится как текст: innerHTML не используется.
+import { screenNo, splitRefs } from './refs.js'
 const FIELDS = { goal: 'Цель', screen: 'Что на экране', rules: 'Правила', access: 'Права и журнал действий', accept: 'Приёмка', ask: 'Решить' }
 const KIT = 'ui-kit'
 const KIT_FIELDS = { goal: 'Назначение', screen: 'Значения и компоненты', rules: 'Правила', access: 'Исключения и изменения', accept: 'Проверка экрана', ask: 'Решить' }
@@ -195,7 +196,9 @@ const shareBtn = (s, at, what, label) => {
   return label ? sharePop(s, at, what, b) : b
 }
 /** Адреса в тексте становятся ссылками, остальное остаётся текстом. */
-const linkify = (t) => links(t).map((x) => (typeof x === 'string' ? atNames(x) : x))
+const linkify = (t) => links(t).map((x) => (typeof x === 'string' ? splitRefs(x, (id) => S.list.some((s) => s.id === id)).map((y) => (typeof y === 'string' ? atNames(y) : refLink(y))) : x))
+/** Номер экрана в тексте: ссылка, при наведении видно название. */
+const refLink = ({ id }) => { const s = S.list.find((x) => x.id === id); return h('a', { cls: 'sref', href: url(id), title: full(s) }, `№${id}`) }
 /** Имена после @ выделяем, если такой участник есть. */
 const atNames = (t) => {
   const all = Object.values(S.users).flatMap((u) => [u.name, u.id]).sort((a, b) => b.length - a.length)
@@ -207,16 +210,29 @@ const atNames = (t) => {
     return h('span', { cls: `at ${u?.id === S.me?.id ? 'me' : ''}` }, `@${u?.name ?? x}`)
   })
 }
-/** Поле, где после @ появляется список участников. */
+/** Поле, где после @ появляется список участников, а после #, / или № список экранов. */
 function withNames(area) {
-  let list = [], at = 0, cur = 0
-  const bar = h('div', { cls: 'names', role: 'listbox', 'aria-label': 'Кого позвать' })
+  let list = [], at = 0, cur = 0, screens = false
+  const bar = h('div', { cls: 'names', role: 'listbox' })
   bar.hidden = true
-  const pick = (u) => { area.setRangeText(`@${u.name} `, at, area.selectionStart, 'end'); bar.hidden = true; area.focus(); area.dispatchEvent(new Event('input')) }
-  const draw = () => bar.replaceChildren(...list.map((u, i) => h('button', { type: 'button', role: 'option', 'aria-selected': String(i === cur), onmousedown: (e) => e.preventDefault(), onclick: () => pick(u) }, avatar(u.id), u.name)), h('span', null, h('kbd', null, '↑'), ' ', h('kbd', null, '↓'), ' выбрать, ', h('kbd', null, 'Enter'), ' вставить'))
+  const pick = (u) => { area.setRangeText(screens ? `№${u.id} ` : `@${u.name} `, at, area.selectionStart, 'end'); bar.hidden = true; area.focus(); area.dispatchEvent(new Event('input')) }
+  const draw = () => bar.replaceChildren(...list.map((u, i) => h('button', { type: 'button', role: 'option', 'aria-selected': String(i === cur), onmousedown: (e) => e.preventDefault(), onclick: () => pick(u) }, screens ? [h('b', null, `№${u.id}`), h('span', { cls: 'cut' }, u.title)] : [avatar(u.id), u.name])), h('span', null, h('kbd', null, '↑'), ' ', h('kbd', null, '↓'), ' выбрать, ', h('kbd', null, 'Enter'), ' вставить'))
   const look = () => {
     const m = area.selectionStart === area.selectionEnd && area.value.slice(0, area.selectionStart).match(/(?:^|[\s(«])@([^@\n]{0,20})$/)
     const q = m && m[1].toLowerCase()
+    const r = !m && area.selectionStart === area.selectionEnd && area.value.slice(0, area.selectionStart).match(/(?:^|[\s(«,])([#№/])([^\s#№/@][^#№/@\n]{0,30})?$/)
+    screens = !!r
+    bar.classList.toggle('scr', screens)
+    bar.setAttribute('aria-label', screens ? 'На какой экран сослаться' : 'Кого позвать')
+    if (r) {
+      const w = (r[2] ?? '').toLowerCase(), no = screenNo(w), rank = (s) => (s.id === no ? 0 : s.id.startsWith(no) ? 1 : s.title.toLowerCase().startsWith(w) ? 2 : 3)
+      list = S.list.filter((s) => /^\d/.test(s.id) && (s.id.startsWith(no) || (!/^\d/.test(w) && s.title.toLowerCase().includes(w)))).sort((a, b) => rank(a) - rank(b)).slice(0, 6)
+      // номер уже набран целиком: Enter остаётся переносом строки
+      cur = S.list.some((s) => s.id === no) ? -1 : 0
+      at = area.selectionStart - (r[2] ?? '').length - 1
+      bar.hidden = !list.length
+      return draw()
+    }
     list = m ? Object.values(S.users).filter((u) => u.id !== S.me.id && u.name.toLowerCase() !== q && (u.name.toLowerCase().startsWith(q) || u.id.startsWith(q))) : []
     cur = 0
     at = m ? area.selectionStart - m[1].length - 1 : 0
@@ -227,8 +243,8 @@ function withNames(area) {
   area.addEventListener('click', look)
   area.addEventListener('blur', () => (bar.hidden = true))
   area.addEventListener('keydown', (e) => {
-    if (bar.hidden) return
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { cur = (cur + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length; draw() }
+    if (bar.hidden || (cur < 0 && (e.key === 'Enter' || e.key === 'Tab'))) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { cur = e.key === 'ArrowDown' ? (cur + 1) % list.length : (cur <= 0 ? list.length : cur) - 1; draw() }
     else if ((e.key === 'Enter' && !e.ctrlKey && !e.metaKey) || e.key === 'Tab') pick(list[cur])
     else if (e.key === 'Escape') bar.hidden = true
     else return
@@ -1142,7 +1158,7 @@ function noteForm(s, parent = null) {
   const { list, pick } = up
   const label = T ? 'Сообщение' : parent ? 'Ответ' : 'Новая тема'
   const mark = !parent && (S.drafts[`${key}:mark`] ??= { kind: '', action: '' })
-  const area = draft(key, h('textarea', { placeholder: `${label}. Напишите @, чтобы позвать участника`, 'aria-label': label, rows: parent ? 2 : 3, maxLength: 10000 }))
+  const area = draft(key, h('textarea', { placeholder: `${label}. @ позвать участника, # сослаться на экран`, 'aria-label': label, rows: parent ? 2 : 3, maxLength: 10000 }))
   const ref = !parent && S.drafts[`${key}:ref`]
   const spot = !parent && S.drafts[`${key}:spot`]
   const btn = mark && h('input', { cls: 'kindact', maxLength: 200, value: mark.action, placeholder: 'После какой кнопки? Например «Фильтры»', 'aria-label': 'Название кнопки', oninput: () => (mark.action = btn.value) }), hint = mark && h('p', { cls: 'mute small kindhint' })
@@ -1151,7 +1167,7 @@ function noteForm(s, parent = null) {
     for (const b of picker.children) b.setAttribute('aria-pressed', String(b.dataset.kind === mark.kind))
     btn.hidden = mark.kind !== 'gap'; hint.hidden = !mark.kind
     hint.textContent = { ask: 'Попадёт в список вопросов: его видят все участники и их агенты.', fix: 'Что поменять на снимке или в ТЗ. Об ошибке в работающем приложении: «Сообщить о проблеме».', gap: 'Кнопка станет жёлтой на схеме, пока экран не создадут или не укажут. Текст можно не писать.' }[mark.kind] ?? ''
-    area.placeholder = { ask: 'Что непонятно или не решено', fix: 'Что и как исправить', gap: 'Что должно открыться, необязательно' }[mark.kind] ?? `${label}. Напишите @, чтобы позвать участника`
+    area.placeholder = { ask: 'Что непонятно или не решено', fix: 'Что и как исправить', gap: 'Что должно открыться, необязательно' }[mark.kind] ?? `${label}. @ позвать участника, # сослаться на экран`
   }
   const picker = mark && h('div', { cls: 'kinds', role: 'group', 'aria-label': 'Что это' }, kinds.map(([k, t, i]) => h('button', { type: 'button', 'data-kind': k, 'aria-pressed': 'false', onclick: () => { mark.kind = k; showMark(); (k === 'gap' && !btn.value ? btn : area).focus() } }, ic(i), t)))
   if (mark) showMark()
@@ -1164,7 +1180,7 @@ function noteForm(s, parent = null) {
     await api('POST', `/screens/${encodeURIComponent(s.id)}/notes`, { mark: mark?.kind ? { kind: mark.kind, action: gap ? btn.value : undefined } : undefined, text: area.value, files: files.map((f) => f.sha), reply_to: parent, about: ref || undefined, spot: spot || undefined })
     clear()
     await refresh()
-  }) }, spot && spotQuote(s, spot, null, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать место', onclick: () => { delete S.drafts[`${key}:spot`]; view.render() } }, ic('x'))), ref && quote(s, ref, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать ссылку на пункт', onclick: () => { delete S.drafts[`${key}:ref`]; view.render() } }, ic('x'))), picker, btn, withNames(area), hint, list, h('div', { cls: 'composebar' }, iconBtn('clip', 'Приложить файл', () => pick.click()), iconBtn('at', 'Позвать участника', () => { area.focus(); area.setRangeText(/(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '@' : ' @', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')) }), (!parent || (T && T.state !== 'closed')) && iconBtn('poll', 'Создать опрос', () => pollDialog(s)), !parent && s.id !== KIT && iconBtn('layers', 'Обсудить вместе с другими экранами', () => startTheme([s.id], { text: area.value })),
+  }) }, spot && spotQuote(s, spot, null, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать место', onclick: () => { delete S.drafts[`${key}:spot`]; view.render() } }, ic('x'))), ref && quote(s, ref, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать ссылку на пункт', onclick: () => { delete S.drafts[`${key}:ref`]; view.render() } }, ic('x'))), picker, btn, withNames(area), hint, list, h('div', { cls: 'composebar' }, iconBtn('clip', 'Приложить файл', () => pick.click()), iconBtn('at', 'Позвать участника', () => { area.focus(); area.setRangeText(/(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '@' : ' @', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')) }), iconBtn('hash', 'Сослаться на экран', () => { area.focus(); area.setRangeText(/(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '#' : ' #', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')) }), (!parent || (T && T.state !== 'closed')) && iconBtn('poll', 'Создать опрос', () => pollDialog(s)), !parent && s.id !== KIT && iconBtn('layers', 'Обсудить вместе с другими экранами', () => startTheme([s.id], { text: area.value })),
     h('span', { cls: 'grow' }), parent && !T && h('button', { cls: 'btn ghost sm', type: 'button', onclick: act(async () => { clear(); await refresh() }) }, 'Отмена'), h('button', { cls: 'btn pri sm', type: 'submit' }, ic('send'), parent && !T ? 'Ответить' : 'Отправить'), pick))
 }
 const NAMES = (xs) => { const n = xs.map((x) => (/^\d/.test(x.id) ? `№${x.id}` : `«${x.title}»`)); return n.length > 1 ? `${n.slice(0, -1).join(', ')} и ${n.at(-1)}` : n[0] }
@@ -1183,12 +1199,14 @@ const themeLinks = (s) => s.themes.length > 0 && h('div', { cls: 'thlinks' }, h(
 let themesKit
 const themeKit = async () => (themesKit ??= (await import('/themes.js')).default({ S, h, ic, api, act, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, name, when, avatar, noteView, noteForm, pollView, specView, fieldsOf, copyText, withNames, draft, spotCrop, SPEC, KIT, mine }))
 const startTheme = (ids, o) => themeKit().then((k) => k.start(ids, o)).catch((e) => toast(e.message))
+/** Другие обсуждения, где на этот экран сослались номером. */
+const citedBox = (s) => s.cited?.length > 0 && h('details', { cls: 'thlinks cited', open: s.cited.length <= 3 }, h('summary', null, h('h3', null, `На этот экран сослались: ${s.cited.length}`)), s.cited.map((c) => h('a', { href: c.theme_id ? `#/t/${c.theme_id}${c.kind === 'note' ? `/note-${c.id}` : ''}` : `${url(c.screen_id)}/${c.kind}-${c.id}` }, avatar(c.author, 's'), h('span', { cls: 'grow' }, h('span', { cls: 'cut2' }, c.text), h('small', { cls: 'mute' }, `${name(c.author)}, ${when(c.at)}. ${c.theme ? `Общая тема «${c.theme}»` : full(S.list.find((x) => x.id === c.screen_id) ?? { id: c.screen_id, title: '' })}`)), c.closed && h('span', { cls: 'tag ok' }, 'Закрыто'))))
 function notesBox(s) {
   const all = [...s.notes.filter((n) => !n.parent_id).map((n) => [n.at, () => threadView(s, n)]), ...s.polls.map((p) => [p.at, () => pollView(s, p)])].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
   const label = (iso) => { const d = new Date(iso), n = new Date(); return d.toDateString() === n.toDateString() ? 'Сегодня' : d.toDateString() === new Date(n - 864e5).toDateString() ? 'Вчера' : d.toLocaleDateString('ru', { day: 'numeric', month: 'long', year: d.getFullYear() === n.getFullYear() ? undefined : 'numeric' }) }
   let last = ''
   return h('section', { cls: 'panel talk', id: 'at-talk' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, ic('talk'), 'Обсуждение'), h('button', { cls: 'btn ghost sm', onclick: () => issueDialog(s.id) }, ic('bug'), 'Сообщить о проблеме'), shareBtn(s, 'talk', 'обсуждение')),
-    themeLinks(s), !all.length && !s.themes.length && h('p', { cls: 'mute' }, 'Пока никто не писал. Начните первую тему.'),
+    themeLinks(s), citedBox(s), !all.length && !s.themes.length && h('p', { cls: 'mute' }, 'Пока никто не писал. Начните первую тему.'),
     all.map(([at, view]) => { const d = label(at), sep = d !== last && h('p', { cls: 'marker' }, h('span', null, d)); last = d; return [sep, view()] }), noteForm(s))
 }
 function pollView(s, p) {
@@ -1617,16 +1635,17 @@ const TOPICS = [
   ['all', 'Все', (t) => !t.issue],
 ]
 async function talkPage() {
-  const list = await api('GET', '/topics')
+  let list = await api('GET', `/topics?q=${encodeURIComponent(S.topicQ ?? '')}`), timer, turn = 0
   return () => {
+    const search = h('input', { type: 'search', placeholder: 'Номер экрана или слова', 'aria-label': 'Поиск по обсуждениям', 'data-draft': 'topics', value: S.topicQ ?? '', oninput: () => { S.topicQ = search.value; clearTimeout(timer); timer = setTimeout(async () => { const my = ++turn; try { const got = await api('GET', `/topics?q=${encodeURIComponent(S.topicQ)}`); if (my === turn) { list = got; draw() } } catch (e) { toast(e.message) } }, 250) } })
     const chips = h('div', { cls: 'chips', role: 'group', 'aria-label': 'Фильтры' }), box = h('div')
     const draw = () => {
       chips.replaceChildren(...TOPICS.map(([id, label, fn]) => h('button', { cls: 'chip', 'aria-pressed': String(S.topics === id), onclick: () => { S.topics = id; draw() } }, ic(id === 'all' ? 'list' : FICON[id]), label, h('b', null, String(list.filter(fn).length)))))
       const show = list.filter(TOPICS.find((x) => x[0] === S.topics)[2])
-      box.replaceChildren(show.length ? h('div', { cls: 'panel topics' }, show.map(topicRow)) : h('div', { cls: 'empty' }, ic('talk'), S.topics === 'me' ? 'Вашего ответа никто не ждёт' : 'Здесь пока нет тем'))
+      box.replaceChildren(show.length ? h('div', { cls: 'panel topics' }, show.map(topicRow)) : h('div', { cls: 'empty' }, ic(S.topicQ ? 'search' : 'talk'), S.topicQ ? 'Здесь ничего не нашлось. Посмотрите на вкладке «Все»' : S.topics === 'me' ? 'Вашего ответа никто не ждёт' : 'Здесь пока нет тем'))
     }
     draw()
-    shell('talk', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Обсуждения'), h('button', { cls: 'btn pri', onclick: () => startTheme([]) }, ic('plus'), 'Новая тема')), chips, box)
+    shell('talk', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Обсуждения'), h('button', { cls: 'btn pri', onclick: () => startTheme([]) }, ic('plus'), 'Новая тема')), search, chips, box)
   }
 }
 const topicRow = (t) => {
@@ -1634,7 +1653,7 @@ const topicRow = (t) => {
   const word = t.kind === 'poll' ? ['голос', 'голоса', 'голосов'] : ['ответ', 'ответа', 'ответов']
   return h('a', { cls: 'topic', href: t.theme ? `#/t/${t.id}` : `${url(t.screen_id)}/${t.kind}-${t.id}` }, avatar(t.author),
     h('div', { cls: 'grow' }, h('b', { cls: 'subj' }, t.theme?.title || t.text || (t.files ? plural(t.files, 'файл', 'файла', 'файлов') : 'Комментарий удалён')),
-      h('div', { cls: 'row small mute' }, t.theme ? h('span', { cls: 'where' }, ic('layers'), `Общая тема: ${t.theme.screens.map((x) => (/^\d/.test(x) ? `№${x}` : S.list.find((y) => y.id === x)?.title ?? x)).join(', ')}`) : h('span', { cls: 'where' }, full({ id: t.screen_id, title: t.title })), t.theme && !t.closed && h('span', { cls: `tag ${TSTATE[t.theme.state][1]}` }, TSTATE[t.theme.state][0]), t.mark && markTag(t.mark), t.ref && !t.theme && h('span', { cls: 'where cut about' }, `${fieldsOf(t.screen_id)[t.ref.field]}: ${t.ref.text}`), t.spot && h('span', { cls: 'where about' }, `Место на снимке: ${SHOT[t.spot.side].toLowerCase()}`), t.kind === 'poll' && h('span', { cls: 'tag new' }, ic('poll'), 'Опрос'), t.shots && h('span', { cls: 'tag new' }, ic('image'), 'Новый снимок'), wait && h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вас'), t.closed && h('span', { cls: 'tag ok' }, ic('check'), t.kind === 'poll' ? 'Закрыт' : ended(t)))),
+      h('div', { cls: 'row small mute' }, t.theme ? h('span', { cls: 'where' }, ic('layers'), `Общая тема: ${t.theme.screens.map((x) => (/^\d/.test(x) ? `№${x}` : S.list.find((y) => y.id === x)?.title ?? x)).join(', ')}`) : h('span', { cls: 'where' }, full({ id: t.screen_id, title: t.title })), t.theme && !t.closed && h('span', { cls: `tag ${TSTATE[t.theme.state][1]}` }, TSTATE[t.theme.state][0]), t.mark && markTag(t.mark), t.ref && !t.theme && h('span', { cls: 'where cut about' }, `${fieldsOf(t.screen_id)[t.ref.field]}: ${t.ref.text}`), t.spot && h('span', { cls: 'where about' }, `Место на снимке: ${SHOT[t.spot.side].toLowerCase()}`), t.refs?.length > 0 && h('span', { cls: 'where' }, ic('hash'), `Упомянуты: ${t.refs.slice(0, 5).map((x) => `№${x}`).join(', ')}${t.refs.length > 5 ? ` и ещё ${t.refs.length - 5}` : ''}`), t.kind === 'poll' && h('span', { cls: 'tag new' }, ic('poll'), 'Опрос'), t.shots && h('span', { cls: 'tag new' }, ic('image'), 'Новый снимок'), wait && h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вас'), t.closed && h('span', { cls: 'tag ok' }, ic('check'), t.kind === 'poll' ? 'Закрыт' : ended(t)))),
     h('div', { cls: 'faces', 'aria-hidden': 'true' }, t.people.slice(0, 4).map((id) => avatar(id, 's'))),
     h('div', { cls: 'last small' }, h('b', null, plural(t.replies, ...word)), h('span', { cls: 'mute' }, t.replies ? `${name(t.last_by)}, ${when(t.last_at)}` : when(t.at))))
 }

@@ -616,3 +616,9 @@ dialog.look{width:min(860px,calc(100vw - 32px));padding:0;overflow:hidden}.looki
 @media(min-width:560px){dialog.look{width:min(1240px,calc(100vw - 48px))}.lookin{height:min(960px,calc(100dvh - 40px));grid-template-columns:minmax(0,min(420px,42%)) minmax(0,1fr)}dialog.look.wideshot .lookin{grid-template-columns:minmax(0,min(700px,58%)) minmax(0,1fr)}}
 .lookpic>div{display:grid;justify-items:center;gap:12px;width:100%}.lookpic:has(.nop)>div{align-self:center}
 @media(max-width:559px){.lookpic{max-height:none}.lookpic img{width:auto;max-width:100%;max-height:40dvh}}
+.sref{color:var(--blue2);font-weight:600;white-space:nowrap}
+.names.scr button{max-width:100%;padding:0 12px}.names.scr button b{flex:none;color:var(--blue2)}.names.scr .cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400}
+.cited summary{cursor:pointer}.cited summary h3{display:inline}.cut2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+input[type=search]+.chips{margin-top:12px}
+@media(max-width:699px){.composebar{gap:0}.composebar .icon{width:38px;min-width:0}.composebar .btn.pri{padding:0 12px}#at-talk>.row{flex-wrap:wrap}#at-talk>.row h2{flex:1 0 auto;white-space:nowrap}}
+@media(max-width:359px){.composebar .btn.pri .ic{display:none}.composebar .icon{width:34px}}

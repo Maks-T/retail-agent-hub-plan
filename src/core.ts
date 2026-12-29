@@ -1,3 +1,4 @@
+import { refsIn, screenNo } from '../public/refs.js'
 import type { Db } from './db.ts'
 import { Plan } from './plan.ts'
 import { Tables } from './tables.ts'
@@ -393,21 +394,60 @@ export class Core {
     return { ok: true, n: r.n }
   }
 
-  /** Все темы по всем экранам: ветки и опросы, новые ответы сверху. */
-  topics() {
+  private screenIds() {
+    return new Set((this.db.prepare('SELECT id FROM screens').all() as Row[]).map((s) => s.id as string))
+  }
+  /** Где на экран сослались номером: сообщения из других обсуждений и опросы, новые сверху. */
+  cited(id: string) {
+    const has = (x: string) => x === id
+    const about = (n: Row) => n.screen_id === id || (!!n.theme && this.themes.home(n, id))
+    const all = this.db.prepare('SELECT * FROM notes ORDER BY id').all() as Row[]
+    const byId = new Map(all.map((n) => [n.id, n]))
+    const row = (kind: 'note' | 'poll', r: Row, text: string, theme: Row | undefined, closed: boolean) => ({ kind, id: r.id as number, screen_id: r.screen_id as string, theme_id: (theme?.id ?? null) as number | null, theme: theme ? (this.themes.short(theme).title as string) : null, author: r.author as string, at: r.at as string, text: text.slice(0, 200), closed })
+    const notes = all.filter((n) => refsIn(n.text, has).length).flatMap((n) => {
+      const root = n.parent_id ? byId.get(n.parent_id)! : n
+      return about(root) ? [] : [row('note', n, n.text, root.theme ? root : undefined, !!root.resolved_at)]
+    })
+    const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).flatMap((p) => {
+      const text = [p.question, ...JSON.parse(p.options)].join(' ')
+      const theme = p.theme_id ? byId.get(p.theme_id) : undefined
+      return !refsIn(text, has).length || about(theme ?? p) ? [] : [row('poll', p, p.question, theme, !!p.closed_at)]
+    })
+    return [...notes, ...polls].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.id - a.id))
+  }
+
+  /** Все темы по всем экранам: ветки и опросы, новые ответы сверху. q: номер экрана или слова из любого сообщения темы. */
+  topics(q = '') {
+    const ids = this.screenIds()
+    const has = (x: string) => ids.has(x)
+    const no = q.trim().match(/^[№#/]?\s?(\d{1,4}[а-яa]?)$/iu)
+    const words = q.toLocaleLowerCase('ru').split(/\s+/).filter(Boolean)
+    /** Подходит ли тема под поиск: own её экраны, refs упомянутые. */
+    const fits = (own: string[], refs: string[], said: string) => {
+      if (!words.length) return true
+      if (no && has(screenNo(no[1]))) return own.includes(screenNo(no[1])) || refs.includes(screenNo(no[1]))
+      const t = said.toLocaleLowerCase('ru')
+      return words.every((w) => t.includes(w))
+    }
     const titles = new Map((this.db.prepare('SELECT id, title FROM screens').all() as Row[]).map((s) => [s.id, s.title as string]))
     const all = this.db.prepare('SELECT * FROM notes ORDER BY id').all() as Row[]
     const kids = Map.groupBy(all.filter((n) => n.parent_id), (n) => n.parent_id)
-    const notes = all.filter((n) => !n.parent_id).map((n) => {
+    const notes = all.filter((n) => !n.parent_id).flatMap((n) => {
       const list = [n, ...(kids.get(n.id) ?? [])]
       const last = list.at(-1)!
       const theme = n.theme ? this.themes.short(n) : null
-      return { kind: theme ? 'theme' : 'note', theme, id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, mark: n.issue || n.theme ? null : this.markOf(n), shots: n.shots ? (JSON.parse(n.shots) as ShotsOffer).state : null, voted: [] as string[] }
+      const own = theme ? theme.screens : [n.screen_id as string]
+      const refs = refsIn(list.map((x) => x.text).join('\n'), has).filter((x) => !own.includes(x))
+      if (!fits(own, refs, [theme?.title ?? '', titles.get(n.screen_id), ...list.map((x) => x.text)].join(' '))) return []
+      return { refs, kind: theme ? 'theme' : 'note', theme, id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, mark: n.issue || n.theme ? null : this.markOf(n), shots: n.shots ? (JSON.parse(n.shots) as ShotsOffer).state : null, voted: [] as string[] }
     })
-    const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).map((p) => {
+    const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).flatMap((p) => {
       const votes = this.pollVotes(p.id)
       const last = [...votes].sort((a, b) => (a.at < b.at ? -1 : 1)).at(-1)
-      return { kind: 'poll', id: p.id, screen_id: p.screen_id, title: titles.get(p.screen_id)!, text: p.question as string, files: 0, author: p.author, at: p.at, replies: votes.length, last_at: last?.at ?? p.at, last_by: last?.user_id ?? p.author, people: [...new Set([p.author as string, ...votes.map((v) => v.user_id)])], note_ids: [] as number[], closed: !!p.closed_at, issue: false, voted: votes.map((v) => v.user_id) }
+      const text = [p.question, ...JSON.parse(p.options)].join(' ')
+      const refs = refsIn(text, has).filter((x) => x !== p.screen_id)
+      if (!fits([p.screen_id], refs, `${titles.get(p.screen_id)} ${text}`)) return []
+      return { refs, kind: 'poll', id: p.id, screen_id: p.screen_id, title: titles.get(p.screen_id)!, text: p.question as string, files: 0, author: p.author, at: p.at, replies: votes.length, last_at: last?.at ?? p.at, last_by: last?.user_id ?? p.author, people: [...new Set([p.author as string, ...votes.map((v) => v.user_id)])], note_ids: [] as number[], closed: !!p.closed_at, issue: false, voted: votes.map((v) => v.user_id) }
     })
     return [...notes, ...polls].sort((a, b) => (a.last_at < b.last_at ? 1 : a.last_at > b.last_at ? -1 : b.id - a.id))
   }
