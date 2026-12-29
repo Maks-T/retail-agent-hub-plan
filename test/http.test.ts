@@ -361,12 +361,12 @@ test('участник обсуждений пишет, но не решает, 
 test('ссылки на экраны: номер в тексте, список на экране и поиск по обсуждениям', async () => {
   const [a, b, c] = ['701', '702', '703']
   for (const id of [a, b, c, '4а']) if (!app.core.listScreens().some((s) => s.id === id)) assert.equal((await call('vitaly', 'POST', '/api/screens', { id, title: `Экран ${id}`, group: 'Тест' })).status, 201)
-  const n = (await call('maxim', 'POST', `/api/screens/${a}/notes`, { text: `Похоже на #${b} и №4a, см. http://x.test/#${c}. Приоритет №${c}, №99999` })).body.note_id
-  const r = (await call('andrey', 'POST', `/api/screens/${a}/notes`, { text: `Да, и №${a}`, reply_to: n })).body.note_id
+  const n = (await call('maxim', 'POST', `/api/screens/${a}/notes`, { text: `Похоже на #${b} и #4a, см. http://x.test/#${c}. Приоритет №${c}, №${c}, #9999` })).body.note_id
+  const r = (await call('andrey', 'POST', `/api/screens/${a}/notes`, { text: `Да, и #${a}`, reply_to: n })).body.note_id
   const cited = async (id: string, who = 'vitaly') => (await call(who, 'GET', `/api/screens/${encodeURIComponent(id)}`)).body.cited.filter((x: any) => [n, r].includes(x.id))
   assert.deepEqual((await cited(b)).map((x: any) => [x.id, x.screen_id]), [[n, a]])
   assert.equal((await cited('4а')).length, 1)
-  assert.equal((await cited(c)).length, 0, 'адрес и «Приоритет №» не ссылка на экран')
+  assert.equal((await cited(c)).length, 0, 'адрес и «№» не ссылка на экран')
   assert.equal((await cited(a)).length, 0, 'в своём обсуждении экран не упоминаем')
   assert.match((await cited(b, 'agent-vitaly'))[0].link, new RegExp(`/note-${n}$`))
   const find = async (q: string) => (await call('vitaly', 'GET', `/api/topics?q=${encodeURIComponent(q)}`)).body.find((t: any) => t.id === n && t.kind === 'note')

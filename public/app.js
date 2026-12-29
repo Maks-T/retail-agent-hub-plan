@@ -198,7 +198,7 @@ const shareBtn = (s, at, what, label) => {
 /** Адреса в тексте становятся ссылками, остальное остаётся текстом. */
 const linkify = (t) => links(t).map((x) => (typeof x === 'string' ? splitRefs(x, (id) => S.list.some((s) => s.id === id)).map((y) => (typeof y === 'string' ? atNames(y) : refLink(y))) : x))
 /** Номер экрана в тексте: ссылка, при наведении видно название. */
-const refLink = ({ id }) => { const s = S.list.find((x) => x.id === id); return h('a', { cls: 'sref', href: url(id), title: full(s) }, `№${id}`) }
+const refLink = ({ id }) => { const s = S.list.find((x) => x.id === id); return h('a', { cls: 'sref', href: url(id), title: full(s) }, `#${id}`) }
 /** Имена после @ выделяем, если такой участник есть. */
 const atNames = (t) => {
   const all = Object.values(S.users).flatMap((u) => [u.name, u.id]).sort((a, b) => b.length - a.length)
@@ -210,17 +210,17 @@ const atNames = (t) => {
     return h('span', { cls: `at ${u?.id === S.me?.id ? 'me' : ''}` }, `@${u?.name ?? x}`)
   })
 }
-/** Поле, где после @ появляется список участников, а после #, / или № список экранов. */
+/** Поле, где после @ появляется список участников, а после # или / список экранов. */
 function withNames(area) {
   let list = [], at = 0, cur = 0, screens = false
   const bar = h('div', { cls: 'names', role: 'listbox' })
   bar.hidden = true
-  const pick = (u) => { area.setRangeText(screens ? `№${u.id} ` : `@${u.name} `, at, area.selectionStart, 'end'); bar.hidden = true; area.focus(); area.dispatchEvent(new Event('input')) }
-  const draw = () => bar.replaceChildren(...list.map((u, i) => h('button', { type: 'button', role: 'option', 'aria-selected': String(i === cur), onmousedown: (e) => e.preventDefault(), onclick: () => pick(u) }, screens ? [h('b', null, `№${u.id}`), h('span', { cls: 'cut' }, u.title)] : [avatar(u.id), u.name])), h('span', null, h('kbd', null, '↑'), ' ', h('kbd', null, '↓'), ' выбрать, ', h('kbd', null, 'Enter'), ' вставить'))
+  const pick = (u) => { area.setRangeText(screens ? `#${u.id} ` : `@${u.name} `, at, area.selectionStart, 'end'); bar.hidden = true; area.focus(); area.dispatchEvent(new Event('input')) }
+  const draw = () => bar.replaceChildren(...list.map((u, i) => h('button', { type: 'button', role: 'option', 'aria-selected': String(i === cur), onmousedown: (e) => e.preventDefault(), onclick: () => pick(u) }, screens ? [h('b', null, `#${u.id}`), h('span', { cls: 'cut' }, u.title)] : [avatar(u.id), u.name])), h('span', null, h('kbd', null, '↑'), ' ', h('kbd', null, '↓'), ' выбрать, ', h('kbd', null, 'Enter'), ' вставить'))
   const look = () => {
     const m = area.selectionStart === area.selectionEnd && area.value.slice(0, area.selectionStart).match(/(?:^|[\s(«])@([^@\n]{0,20})$/)
     const q = m && m[1].toLowerCase()
-    const r = !m && area.selectionStart === area.selectionEnd && area.value.slice(0, area.selectionStart).match(/(?:^|[\s(«,])([#№/])([^\s#№/@][^#№/@\n]{0,30})?$/)
+    const r = !m && area.selectionStart === area.selectionEnd && area.value.slice(0, area.selectionStart).match(/(?:^|[\s(«,])([#/])([^\s#/@][^#/@\n]{0,30})?$/)
     screens = !!r
     bar.classList.toggle('scr', screens)
     bar.setAttribute('aria-label', screens ? 'На какой экран сослаться' : 'Кого позвать')
@@ -1653,7 +1653,7 @@ const topicRow = (t) => {
   const word = t.kind === 'poll' ? ['голос', 'голоса', 'голосов'] : ['ответ', 'ответа', 'ответов']
   return h('a', { cls: 'topic', href: t.theme ? `#/t/${t.id}` : `${url(t.screen_id)}/${t.kind}-${t.id}` }, avatar(t.author),
     h('div', { cls: 'grow' }, h('b', { cls: 'subj' }, t.theme?.title || t.text || (t.files ? plural(t.files, 'файл', 'файла', 'файлов') : 'Комментарий удалён')),
-      h('div', { cls: 'row small mute' }, t.theme ? h('span', { cls: 'where' }, ic('layers'), `Общая тема: ${t.theme.screens.map((x) => (/^\d/.test(x) ? `№${x}` : S.list.find((y) => y.id === x)?.title ?? x)).join(', ')}`) : h('span', { cls: 'where' }, full({ id: t.screen_id, title: t.title })), t.theme && !t.closed && h('span', { cls: `tag ${TSTATE[t.theme.state][1]}` }, TSTATE[t.theme.state][0]), t.mark && markTag(t.mark), t.ref && !t.theme && h('span', { cls: 'where cut about' }, `${fieldsOf(t.screen_id)[t.ref.field]}: ${t.ref.text}`), t.spot && h('span', { cls: 'where about' }, `Место на снимке: ${SHOT[t.spot.side].toLowerCase()}`), t.refs?.length > 0 && h('span', { cls: 'where' }, ic('hash'), `Упомянуты: ${t.refs.slice(0, 5).map((x) => `№${x}`).join(', ')}${t.refs.length > 5 ? ` и ещё ${t.refs.length - 5}` : ''}`), t.kind === 'poll' && h('span', { cls: 'tag new' }, ic('poll'), 'Опрос'), t.shots && h('span', { cls: 'tag new' }, ic('image'), 'Новый снимок'), wait && h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вас'), t.closed && h('span', { cls: 'tag ok' }, ic('check'), t.kind === 'poll' ? 'Закрыт' : ended(t)))),
+      h('div', { cls: 'row small mute' }, t.theme ? h('span', { cls: 'where' }, ic('layers'), `Общая тема: ${t.theme.screens.map((x) => (/^\d/.test(x) ? `№${x}` : S.list.find((y) => y.id === x)?.title ?? x)).join(', ')}`) : h('span', { cls: 'where' }, full({ id: t.screen_id, title: t.title })), t.theme && !t.closed && h('span', { cls: `tag ${TSTATE[t.theme.state][1]}` }, TSTATE[t.theme.state][0]), t.mark && markTag(t.mark), t.ref && !t.theme && h('span', { cls: 'where cut about' }, `${fieldsOf(t.screen_id)[t.ref.field]}: ${t.ref.text}`), t.spot && h('span', { cls: 'where about' }, `Место на снимке: ${SHOT[t.spot.side].toLowerCase()}`), t.refs?.length > 0 && h('span', { cls: 'where' }, ic('hash'), `Упомянуты: ${t.refs.slice(0, 5).map((x) => `#${x}`).join(', ')}${t.refs.length > 5 ? ` и ещё ${t.refs.length - 5}` : ''}`), t.kind === 'poll' && h('span', { cls: 'tag new' }, ic('poll'), 'Опрос'), t.shots && h('span', { cls: 'tag new' }, ic('image'), 'Новый снимок'), wait && h('span', { cls: 'tag no' }, ic('at'), 'Ждёт вас'), t.closed && h('span', { cls: 'tag ok' }, ic('check'), t.kind === 'poll' ? 'Закрыт' : ended(t)))),
     h('div', { cls: 'faces', 'aria-hidden': 'true' }, t.people.slice(0, 4).map((id) => avatar(id, 's'))),
     h('div', { cls: 'last small' }, h('b', null, plural(t.replies, ...word)), h('span', { cls: 'mute' }, t.replies ? `${name(t.last_by)}, ${when(t.last_at)}` : when(t.at))))
 }
