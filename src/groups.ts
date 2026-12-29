@@ -227,7 +227,7 @@ export class Groups {
     const gOf = new Map(v.groups.flatMap((g) => g.screens.map((s) => [s, g] as const)))
     const top = (id: string) => { const g = gOf.get(id); return g ? (g.parent_id ? v.groups.find((x) => x.id === g.parent_id)! : g) : null }
     const out = Map.groupBy(v.links, (l) => l.from), into = Map.groupBy(v.links.filter((l) => l.to), (l) => l.to!)
-    const mark = (id: string) => { const s = info.get(id)!; return s.skip ? 'не делаем' : STATE[s.state === 'proposed' && !s.has_spec ? 'empty' : s.state] }
+    const mark = (id: string) => { const s = info.get(id)!; return s.skip ? 'не делаем' : s.backlog ? 'в бэклоге' : STATE[s.state === 'proposed' && !s.has_spec ? 'empty' : s.state] }
     const row = (id: string) => `№${id} ${info.get(id)!.title} [${mark(id)}]${(out.get(id) ?? []).map((l) => ` → ${l.to ? `№${l.to}` : l.no_screen ? '-' : '?'} «${l.action}»`).join(';')}`
     const legend = 'Строка: №экран название [состояние] → №куда «действие». «?»: экран для действия не указан. «-»: экран не нужен.'
     if (q.from || q.to) {

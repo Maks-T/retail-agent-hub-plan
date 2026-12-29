@@ -190,6 +190,20 @@ test('опрос по сети', async () => {
   assert.equal((await call('maxim', 'POST', `/api/polls/${p}/close`, {})).status, 200)
 })
 
+test('ответ на конкретное сообщение, в том числе на своё', async () => {
+  const say = async (who: string, body: unknown) => (await call(who, 'POST', '/api/screens/900/notes', body)).body.note_id
+  const root = await say('maxim', { text: 'Начало' })
+  const r1 = await say('vitaly', { text: 'Ответ', reply_to: root })
+  const own = await say('maxim', { text: 'Дополняю своё', reply_to: root, quote: true })
+  const inner = await say('agent-vitaly', { text: 'На ответ', reply_to: r1 })
+  const get = async () => new Map<number, any>((await call('maxim', 'GET', '/api/screens/900')).body.notes.map((n: any) => [n.id, n]))
+  let m = await get()
+  assert.deepEqual([r1, own, inner].map((x) => [m.get(x).parent_id, m.get(x).quote]), [[root, null], [root, root], [root, r1]])
+  assert.equal((await call('vitaly', 'DELETE', `/api/notes/${r1}`)).status, 200)
+  m = await get()
+  assert.equal(m.has(r1), false); assert.equal(m.get(inner).text, 'На ответ')
+})
+
 test('план по сети', async () => {
   const add = [{ op: 'add', title: 'Запуск', due: '2027-01-15', screens: ['4а'] }]
   assert.equal((await call('agent-vitaly', 'POST', '/api/plan', { ops: add })).status, 403)
@@ -239,6 +253,38 @@ test('GitHub: удалённое исчезает из файлов, обращ�
   assert.throws(() => execFileSync('git', ['--git-dir', bare, 'grep', '-l', 'лишн', 'main'], { stdio: 'pipe' }))
 })
 
+test('бэклог: отложить, вернуть, приоритет целиком', async () => {
+  const plan = async () => (await call('vitaly', 'GET', '/api/plan')).body
+  const op = (who: string, ops: unknown[]) => call(who, 'POST', '/api/plan', { ops })
+  const total = (await plan()).progress.total
+  assert.equal((await op('agent-vitaly', [{ op: 'backlog', screens: ['77'], why: 'x' }])).status, 403)
+  assert.equal((await call('anna', 'POST', '/api/plan', { ops: [{ op: 'backlog', screens: ['77'], why: 'x' }] })).status, 403)
+  assert.equal((await op('maxim', [{ op: 'backlog', screens: ['77'], why: ' ' }])).status, 400, 'без причины нельзя')
+  assert.equal((await op('maxim', [{ op: 'backlog', screens: ['404'], why: 'x' }])).status, 404)
+  assert.equal((await op('maxim', [{ op: 'backlog', screens: ['ui-kit'], why: 'x' }])).status, 404)
+  assert.equal((await op('maxim', [{ op: 'add', title: 'Первый', screens: ['4а', '77'] }, { op: 'add', title: 'Второй', screens: ['4а'] }])).status, 200)
+  const [one, two] = ['Первый', 'Второй'].map((x) => (p: any) => p.stages.find((s: any) => s.title === x))
+  let p = await plan()
+  assert.equal((await op('maxim', [{ op: 'backlog', stage_id: two(p).stage_id, why: 'x' }])).status, 409, 'экран есть и в другом приоритете')
+  const r = await op('maxim', [{ op: 'backlog', stage_id: one(p).stage_id, why: 'Настраиваем сами', back: 'магазинов больше 10' }])
+  assert.match(r.body.changes.join('|'), /В бэклог: №77\. Настраиваем сами.*остались экраны №4а/)
+  p = await plan()
+  assert.deepEqual(p.backlog.map((b: any) => [b.screen_id, b.why, b.back, b.by]), [['77', 'Настраиваем сами', 'магазинов больше 10', 'maxim']])
+  assert.match(p.backlog[0].was, /Первый/)
+  assert.deepEqual(one(p).screens.map((x: any) => x.id), ['4а'])
+  assert.equal(p.progress.total, total - 1)
+  assert.ok(!p.without_priority.includes('77'))
+  const s = (await call('vitaly', 'GET', '/api/screens')).body.find((x: any) => x.id === '77')
+  assert.deepEqual([s.waits_me, s.priority, s.backlog.why], [false, null, 'Настраиваем сами'])
+  assert.equal((await call('agent-vitaly', 'GET', '/api/screens/77')).body.backlog.why, 'Настраиваем сами')
+  assert.match((await call('vitaly', 'GET', '/api/export?format=md&all=1')).body.toString(), /В бэклоге, сейчас не разрабатывать/)
+  assert.equal((await op('andrey', [{ op: 'restore', screens: ['4а'] }])).status, 409)
+  assert.equal((await op('andrey', [{ op: 'restore', screens: ['77'], stage_id: two(p).stage_id }])).status, 200)
+  p = await plan()
+  assert.deepEqual([p.backlog.length, p.progress.total, two(p).screens.length], [0, total, 2])
+  assert.equal((await op('vitaly', [{ op: 'remove', stage_id: one(p).stage_id }, { op: 'remove', stage_id: two(p).stage_id }, { op: 'backlog', screens: ['№77'], why: 'Позже' }])).status, 200)
+})
+
 test('GitHub: данные дошли, база восстановилась точь-в-точь', async () => {
   const other = app.core.listScreens().find((s) => /^\d/.test(s.id) && s.id !== '4а')!.id
   assert.equal((await call('vitaly', 'POST', '/api/flow', { ops: [{ op: 'add', from: '4а', action: 'Дальше', to: other, note: 'через окно' }, { op: 'add', from: '4а', action: 'На кассу' }] })).status, 200)
@@ -264,6 +310,7 @@ test('GitHub: данные дошли, база восстановилась т�
   assert.deepEqual([app2.core.links.dump(), app2.core.links.dump().length], [app.core.links.dump(), 2])
   assert.deepEqual(app2.core.prototypes(), app.core.prototypes())
   assert.deepEqual(app2.core.plan.view(), app.core.plan.view())
+  assert.equal(app2.core.plan.backlog().length, 1)
   assert.deepEqual(app2.core.tables.get('sprints'), app.core.tables.get('sprints'))
   assert.equal(readFileSync(join(copy, 'tables/sprints.tsv'), 'utf8'), 'Спринт\tЧасы\nС1\t5\n')
   assert.throws(() => restore(db2, copy), /не пустая/)

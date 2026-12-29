@@ -31,7 +31,7 @@ export function board(core: Core, me: User) {
   const push = (c: Card) => { if (c.column === 'done' && c.since < old) hidden++; else cards.push(c) }
   const all = core.listScreens(me)
   for (const s of all) {
-    if (!/^\d/.test(s.id) || s.skip) continue
+    if (!/^\d/.test(s.id) || s.skip || s.backlog) continue
     if (!agreed.has(s.id)) { waiting++; continue }
     const column = SCREEN[s.dev]
     const d = dev.get(s.id)

@@ -276,7 +276,7 @@ export async function flowPage(kit, path) {
     const between = links.filter((l) => l.to && screens.includes(l.from) && screens.includes(l.to))
     const state = { accepted: 'согласован', changing: 'согласован, есть новое предложение', proposed: 'ждёт согласования', empty: 'нет ТЗ' }
     const wish = h('textarea', { maxLength: 2000, rows: 3, placeholder: 'Например: как передать резерв курьеру' }), out = h('pre', { cls: 'prompt', tabIndex: 0 })
-    const line = (id) => { const s = by.get(id), n = [s.skip ? 'решили не делать' : state[s.state === 'proposed' && !s.has_spec ? 'empty' : s.state], s.questions + s.marks.ask > 0 && `вопросов: ${s.questions + s.marks.ask}`, s.marks.fix > 0 && `правок: ${s.marks.fix}`, s.talks > s.talks_done && `открытых веток: ${s.talks - s.talks_done}`].filter(Boolean); return `- ${full(s)} (${n.join(', ')})` }
+    const line = (id) => { const s = by.get(id), n = [s.skip ? 'решили не делать' : s.backlog ? 'в бэклоге' : state[s.state === 'proposed' && !s.has_spec ? 'empty' : s.state], s.questions + s.marks.ask > 0 && `вопросов: ${s.questions + s.marks.ask}`, s.marks.fix > 0 && `правок: ${s.marks.fix}`, s.talks > s.talks_done && `открытых веток: ${s.talks - s.talks_done}`].filter(Boolean); return `- ${full(s)} (${n.join(', ')})` }
     const text = () => [
       screens.length > 1 ? 'Обсудим вместе связанные экраны. ТЗ лежат на платформе Vistegra, она подключена к тебе как MCP.' : 'Обсудим экран. ТЗ лежит на платформе Vistegra, она подключена к тебе как MCP.',
       '', `Что обсудить: ${wish.value.trim() || (screens.length > 1 ? 'сходятся ли ТЗ этих экранов между собой и чего в них не хватает.' : 'чего не хватает в ТЗ и сходится ли оно с соседними экранами.')}`,
@@ -345,7 +345,7 @@ export async function flowPage(kit, path) {
       const list = (title, xs) => xs?.length > 0 && [h('h3', null, title), h('ul', { cls: 'plain' }, xs.map((x) => h('li', null, x)))]
       const move = (x) => { trail.push(id); id = x; show() }
       const side = (title, ls) => ls.length > 0 && [h('h3', null, title), h('div', { cls: 'hops' }, ls.map((l) => (l.screen ? h('button', { type: 'button', onclick: () => move(l.screen.id) }, h('b', null, full(l.screen)), h('small', null, l.action)) : h('span', { cls: 'nohop' }, h('b', null, l.action), h('small', null, l.no_screen ? 'Экран не нужен' : 'Экран не указан')))))]
-      const state = ed?.skip ? 'Решено не делать' : !info.has_spec ? 'Нет ТЗ' : { accepted: 'Согласован', changing: 'Согласован, есть новое предложение', proposed: 'Ждёт согласования', empty: 'Нет ТЗ' }[info.state]
+      const state = ed?.skip ? 'Решено не делать' : info.backlog ? 'В бэклоге' : !info.has_spec ? 'Нет ТЗ' : { accepted: 'Согласован', changing: 'Согласован, есть новое предложение', proposed: 'Ждёт согласования', empty: 'Нет ТЗ' }[info.state]
       box.replaceChildren(pic,
         h('div', { cls: 'looktx' }, h('h2', null, full(s)), h('p', { cls: 'mute small' }, [state, home.get(id)?.title].filter(Boolean).join(' · ')),
           h('div', { cls: 'row lookact' }, h('a', { cls: 'btn sm pri', href: url(id), onclick: () => d.close() }, 'Открыть экран'), s.walk && h('a', { cls: 'btn sm', href: s.walk, target: '_blank', rel: 'noopener' }, ic('proto'), 'В прототипе'), trail.length > 0 && h('button', { type: 'button', cls: 'btn sm', onclick: () => { id = trail.pop(); show() } }, ic('left'), 'Назад')),
@@ -470,7 +470,7 @@ export async function flowPage(kit, path) {
     return h('form', { cls: 'finl', onsubmit: act(async () => { const v = input.value.trim(); if (!v) return input.focus(); input.blur(); await send(v); await refresh() }) }, input, iconBtn('plus', label, null, { type: 'submit', 'data-tip': null, title: label }))
   }
   function screenPanel(id) {
-    const s = by.get(id), gaps = missing([id]), outs = links.filter((l) => l.from === id && l.to), talk = h('div', { cls: 'talkbox' }), state = s.skip ? 'решили не делать' : !s.has_spec ? 'нет ТЗ' : { accepted: 'согласован', changing: 'согласован, есть новое предложение', proposed: 'ждёт согласования', empty: 'нет ТЗ' }[s.state]
+    const s = by.get(id), gaps = missing([id]), outs = links.filter((l) => l.from === id && l.to), talk = h('div', { cls: 'talkbox' }), state = s.skip ? 'решили не делать' : s.backlog ? 'в бэклоге' : !s.has_spec ? 'нет ТЗ' : { accepted: 'согласован', changing: 'согласован, есть новое предложение', proposed: 'ждёт согласования', empty: 'нет ТЗ' }[s.state]
     const act1 = h('a', { cls: 'btn sm', href: url(id) }, 'Открыть экран')
     load(id).then((x) => { const t = talkOf(x); act1.href = t.href; act1.textContent = t.go; talk.replaceChildren(h('div', null, t.kids())) }).catch((e) => talk.replaceChildren(h('p', { cls: 'mute small' }, e.message)))
     return [h('div', { cls: 'row sidehead' }, h('h2', { cls: 'grow' }, full(s)), h('button', { type: 'button', cls: 'icon', 'aria-label': 'Снять выделение', onclick: () => canvas.clear() }, ic('x'))), h('p', { cls: 'mute small' }, [home.get(id)?.title, state].filter(Boolean).join(', ')),

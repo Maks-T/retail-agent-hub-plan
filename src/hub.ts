@@ -74,6 +74,8 @@ export class Hub {
     this.put('plan.md', this.core.plan.markdown())
     for (const t of this.core.tables.files()) this.put(`tables/${t.id}.tsv`, toTsv(t.grid))
     for (const t of this.core.tables.dump()) this.put(`tables/${t.id}.json`, JSON.stringify(t) + '\n')
+    const later = this.core.plan.backlog()
+    if (later.length || existsSync(join(this.dir, 'backlog.jsonl'))) this.put('backlog.jsonl', this.lines(later))
     const links = this.core.links.dump()
     if (links.length || existsSync(join(this.dir, 'links.jsonl'))) this.put('links.jsonl', this.lines(links))
     const map = this.core.groups.dump()
@@ -125,7 +127,7 @@ export class Hub {
       const f = ed[`${side}_sha`] && this.core.file(ed[`${side}_sha`]!)
       return f ? `![${side === 'phone' ? 'Телефон' : 'Планшет'}](../files/${f.sha.slice(0, 2)}/${f.sha}.${f.mime.split('/')[1].replace('jpeg', 'jpg')})\n` : ''
     }
-    this.put(`spec/${key}.md`, `${screenMarkdown({ ...full, accepted: !!full.actual, edition: ed.n, accepted_at: ed.accepted_at, do_not_build: ed.skip, spec: ed.spec }).replace(/^## /, '# ')}\n${pic('phone')}${pic('tablet')}`)
+    this.put(`spec/${key}.md`, `${screenMarkdown({ ...full, backlog: null, accepted: !!full.actual, edition: ed.n, accepted_at: ed.accepted_at, do_not_build: ed.skip, spec: ed.spec }).replace(/^## /, '# ')}\n${pic('phone')}${pic('tablet')}`)
   }
 
   private git(...args: string[]) {
@@ -218,6 +220,8 @@ export function restore(db: Db, dir: string) {
     for (const t of read('tables', '.json')) core.tables.load(JSON.parse(t)), count.tables++
     const plan = join(dir, 'plan.json')
     if (existsSync(plan)) core.plan.load(JSON.parse(readFileSync(plan, 'utf8')))
+    const later = join(dir, 'backlog.jsonl')
+    if (existsSync(later)) for (const b of jsonl(readFileSync(later, 'utf8'))) ins('backlog', b)
     const links = join(dir, 'links.jsonl')
     if (existsSync(links)) for (const l of jsonl(readFileSync(links, 'utf8'))) ins('links', l), count.links++
     const map = join(dir, 'groups.json')

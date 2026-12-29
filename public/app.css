@@ -622,3 +622,9 @@ dialog.look{width:min(860px,calc(100vw - 32px));padding:0;overflow:hidden}.looki
 input[type=search]+.chips{margin-top:12px}
 @media(max-width:699px){.composebar{gap:0}.composebar .icon{width:38px;min-width:0}.composebar .btn.pri{padding:0 12px}#at-talk>.row{flex-wrap:wrap}#at-talk>.row h2{flex:1 0 auto;white-space:nowrap}}
 @media(max-width:359px){.composebar .btn.pri .ic{display:none}.composebar .icon{width:34px}}
+.laterbar{display:flex;align-items:flex-start;gap:12px;background:var(--side)}.laterbar p{margin:2px 0}.laterbar>.ic{margin-top:3px;color:var(--mute)}
+.laterrow{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.laterrow p{margin:2px 0}.laterrow .grow,.laterbar .grow{min-width:0}
+@media(max-width:699px){.laterbar{flex-wrap:wrap}.laterbar .btn{width:100%}}
+.msgacts{display:flex;flex-wrap:wrap;align-items:center;gap:4px}.react.replybtn{gap:6px;width:auto;padding:0 8px;color:var(--mute);font-size:13px}.react.replybtn:hover{color:var(--ink)}
+.quote.reply{width:fit-content;max-width:100%;margin:6px 0 2px;border-color:#b9c3d6;background:var(--side)}.quote.reply>button:first-child{padding:6px 12px}.quote.reply>button:disabled{cursor:default}.composer .quote.reply{width:auto}
+.react.replybtn{opacity:.85}

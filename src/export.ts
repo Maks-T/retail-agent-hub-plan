@@ -17,7 +17,7 @@ export function collect(core: Core, f: ExportFilter = {}) {
   const pending: any[] = []
   const view = (s: (typeof all)[number], full: ReturnType<Core['getScreen']>, ed: any) => ({
     id: s.id, title: s.title, group: s.group, priority: s.priority, accepted: !!full.actual, edition: ed.n, accepted_at: ed.accepted_at,
-    do_not_build: ed.skip, dev: full.actual ? s.dev : 'none', spec_changed: s.spec_changed, new_proposal: s.state === 'changing', kit_n: ed.kit_n, spec: ed.spec, phone_sha: ed.phone_sha, tablet_sha: ed.tablet_sha, links: full.links,
+    do_not_build: ed.skip, backlog: s.backlog ? { why: s.backlog.why, back: s.backlog.back } : null, dev: full.actual ? s.dev : 'none', spec_changed: s.spec_changed, new_proposal: s.state === 'changing', kit_n: ed.kit_n, spec: ed.spec, phone_sha: ed.phone_sha, tablet_sha: ed.tablet_sha, links: full.links,
   })
   const k = all.find((s) => s.id === KIT)
   const kFull = k && core.getScreen(KIT)
@@ -25,7 +25,7 @@ export function collect(core: Core, f: ExportFilter = {}) {
   for (const s of list) {
     const full = core.getScreen(s.id)
     const ed = full.actual ?? (f.all ? full.proposal : null)
-    if (!full.actual) pending.push({ id: s.id, title: s.title, priority: s.priority, state: STATE[s.state], has_spec: s.has_spec, questions: s.questions })
+    if (!full.actual) pending.push({ id: s.id, title: s.title, priority: s.priority, backlog: !!s.backlog, state: STATE[s.state], has_spec: s.has_spec, questions: s.questions })
     if (!ed) continue
     screens.push(view(s, full, ed))
   }
@@ -36,13 +36,13 @@ export function screenMarkdown(s: any) {
   const meta = [`Группа: ${s.group}`, s.priority ? `Приоритет: ${s.priority}` : 'Без приоритета', s.accepted ? `Редакция ${s.edition}, согласована ${s.accepted_at.slice(0, 10)}` : `**НЕ СОГЛАСОВАНО**, редакция ${s.edition}`, s.accepted && s.id !== KIT ? `Разработка: ${DEV_LABELS[s.dev as 'none']}${s.spec_changed ? ', ТЗ изменилось' : ''}` : '']
   const end = (l: any) => (l.screen ? `№${l.screen.id} ${l.screen.title}` : 'экран не указан') + (l.note ? ` (${l.note})` : '')
   const links = s.links?.from.length || s.links?.to.length ? `\n### Связанные экраны\n\n${[...s.links.from.map((l: any) => `- Откуда: ${end(l)}, «${l.action}»`), ...s.links.to.map((l: any) => `- Куда: «${l.action}» → ${end(l)}`)].join('\n')}\n` : ''
-  return `## ${s.id === KIT ? '' : `№${s.id}. `}${s.title}\n\n${meta.filter(Boolean).join(' · ')}\n${s.do_not_build ? '\n**Решено не делать.**\n' : ''}\n${specToMarkdown(s.spec, 3, labelsFor(s.id)) || 'ТЗ ещё не написано, есть только снимки.\n'}${links}`
+  return `## ${s.id === KIT ? '' : `№${s.id}. `}${s.title}\n\n${meta.filter(Boolean).join(' · ')}\n${s.do_not_build ? '\n**Решено не делать.**\n' : ''}${s.backlog ? `\n**В бэклоге, сейчас не разрабатывать.** ${s.backlog.why}\n` : ''}\n${specToMarkdown(s.spec, 3, labelsFor(s.id)) || 'ТЗ ещё не написано, есть только снимки.\n'}${links}`
 }
 
 export function toMarkdown(core: Core, f: ExportFilter = {}) {
   const d = collect(core, f)
   const head = `# ТЗ по экранам\n\nСформировано ${d.generated_at.slice(0, 16).replace('T', ' ')} UTC. ${d.only_accepted ? 'Только согласованное.' : 'Включая несогласованное, оно помечено.'}${d.only_accepted && d.ui_kit && !d.ui_kit.accepted ? ' UI kit ещё не согласован: приложен для справки и помечен.' : ''} Экранов: ${d.screens.length}.\n`
-  const wait = d.not_accepted.length ? `\n# Не согласовано: ${d.not_accepted.length}\n\n${d.not_accepted.map((x) => `- №${x.id} ${x.title}: ${x.state}${x.has_spec ? '' : ', без ТЗ'}`).join('\n')}\n` : ''
+  const wait = d.not_accepted.length ? `\n# Не согласовано: ${d.not_accepted.length}\n\n${d.not_accepted.map((x) => `- №${x.id} ${x.title}: ${x.state}${x.has_spec ? '' : ', без ТЗ'}${x.backlog ? ', в бэклоге' : ''}`).join('\n')}\n` : ''
   return `${head}\n${d.plan ? core.plan.markdown() + '\n' : ''}${d.ui_kit ? screenMarkdown(d.ui_kit) + '\n' : ''}${d.screens.map(screenMarkdown).join('\n')}${wait}`
 }
 

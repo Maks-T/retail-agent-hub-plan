@@ -47,6 +47,8 @@ export function openDb(path: string): Db {
     );
     CREATE TABLE IF NOT EXISTS stages (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, title TEXT NOT NULL, due TEXT, note TEXT NOT NULL DEFAULT '', done_at TEXT);
     CREATE TABLE IF NOT EXISTS stage_screens (stage_id INTEGER NOT NULL REFERENCES stages(id), screen_id TEXT NOT NULL REFERENCES screens(id), PRIMARY KEY (stage_id, screen_id));
+    -- отложенные экраны: в плане их нет, ТЗ и обсуждение остаются. back: когда вернуться, was: где стоял
+    CREATE TABLE IF NOT EXISTS backlog (screen_id TEXT PRIMARY KEY REFERENCES screens(id), why TEXT NOT NULL, back TEXT NOT NULL DEFAULT '', was TEXT NOT NULL DEFAULT '', by TEXT NOT NULL, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS links (
       id INTEGER PRIMARY KEY AUTOINCREMENT, from_id TEXT NOT NULL REFERENCES screens(id), action TEXT NOT NULL, to_id TEXT REFERENCES screens(id),
       note TEXT NOT NULL DEFAULT '', source TEXT, sort INTEGER NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL
@@ -77,7 +79,7 @@ export function openDb(path: string): Db {
   `)
   // базы, созданные до появления веток и замечаний. issue: вид замечания, у обычных комментариев пусто
   const has = new Set((db.prepare('PRAGMA table_info(notes)').all() as { name: string }[]).map((c) => c.name))
-  for (const [c, type] of [['parent_id', 'INTEGER REFERENCES notes(id)'], ['resolved_at', 'TEXT'], ['resolved_by', 'TEXT'], ['issue', 'TEXT'], ['state', 'TEXT'], ['urgent', 'INTEGER'], ['doer', 'TEXT'], ['ed_n', 'INTEGER'], ['reactions', "TEXT NOT NULL DEFAULT '{}'"], ['ref', 'TEXT'], ['decision', 'TEXT'], ['spot', 'TEXT'], ['shots', 'TEXT'], ['theme', 'TEXT'], ['mark', 'TEXT']]) if (!has.has(c)) db.exec(`ALTER TABLE notes ADD COLUMN ${c} ${type}`)
+  for (const [c, type] of [['parent_id', 'INTEGER REFERENCES notes(id)'], ['resolved_at', 'TEXT'], ['resolved_by', 'TEXT'], ['issue', 'TEXT'], ['state', 'TEXT'], ['urgent', 'INTEGER'], ['doer', 'TEXT'], ['ed_n', 'INTEGER'], ['reactions', "TEXT NOT NULL DEFAULT '{}'"], ['ref', 'TEXT'], ['decision', 'TEXT'], ['spot', 'TEXT'], ['shots', 'TEXT'], ['theme', 'TEXT'], ['mark', 'TEXT'], ['quote', 'INTEGER']]) if (!has.has(c)) db.exec(`ALTER TABLE notes ADD COLUMN ${c} ${type}`)
   // и до общих тем: опрос может стоять в теме
   if (!(db.prepare('PRAGMA table_info(polls)').all() as { name: string }[]).some((c) => c.name === 'theme_id')) db.exec('ALTER TABLE polls ADD COLUMN theme_id INTEGER')
   // и до появления страницы UI kit

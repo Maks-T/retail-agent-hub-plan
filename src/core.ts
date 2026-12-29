@@ -135,6 +135,7 @@ export class Core {
   }
 
   listScreens(me?: User) {
+    const later = new Map(this.plan.backlog().map(({ screen_id, ...b }) => [screen_id, b]))
     const eds = new Map<string, { actual: Edition | null; open: Edition | null; last: number }>()
     for (const r of this.db.prepare("SELECT * FROM editions WHERE status IN ('accepted','proposed')").all() as Row[]) {
       const e = this.edition(r)!
@@ -180,14 +181,15 @@ export class Core {
         marks: kinds(s.id),
         actual_n: actual?.n ?? null,
         open: open ? { id: open.id, n: open.n, author: open.author, at: open.at, votes: v.map((x) => ({ user_id: x.user_id, vote: x.vote })) } : null,
-        waits_me: !!(me?.canVote && open && !v.some((x) => x.user_id === me.id)),
+        backlog: later.get(s.id) ?? null,
+        waits_me: !!(me?.canVote && !later.has(s.id) && open && !v.some((x) => x.user_id === me.id)),
         themes: themes.get(s.id) ?? [],
         theme_polls: asked.filter((p) => p.screen_id === s.id).map((p) => ({ id: p.id as number, poll_id: p.poll_id as number, title: p.title as string })),
         phone_sha: cur?.phone_sha ?? null,
         tablet_sha: cur?.tablet_sha ?? null,
         notes: (notes.get(s.id) ?? 0) as number,
         polls: (polls.get(s.id)?.c ?? 0) as number,
-        polls_wait_me: (me?.canVote ? (polls.get(s.id)?.w ?? 0) : 0) as number,
+        polls_wait_me: (me?.canVote && !later.has(s.id) ? (polls.get(s.id)?.w ?? 0) : 0) as number,
       }
     })
   }
@@ -224,6 +226,7 @@ export class Core {
       notes: this.notes(s.id),
       polls: this.polls(s.id),
       themes: this.themes.of(s.id),
+      backlog: this.plan.backlog().find((b) => b.screen_id === s.id) ?? null,
       plan: (this.db.prepare('SELECT p.id stage_id, p.n, p.title, p.due, p.done_at FROM stages p JOIN stage_screens x ON x.stage_id = p.id WHERE x.screen_id = ? ORDER BY p.n').all(s.id) as Row[]).map((r) => ({ ...r })),
       history,
     }
@@ -838,6 +841,7 @@ export class Core {
       const actual = this.byStatus(s.id, 'accepted')
       if (!actual) throw new AppError(409, 'Сначала согласуйте ТЗ: разрабатывать по непринятому нельзя')
       if (actual.skip) throw new AppError(409, 'Решено не делать этот экран')
+      if (this.db.prepare('SELECT 1 FROM backlog WHERE screen_id = ?').get(s.id)) throw new AppError(409, 'Экран в бэклоге: сначала верните его в план')
       if (s.dev === dev && !s.spec_changed) return { unchanged: true }
       this.db.prepare('UPDATE screens SET dev = ?, spec_changed = 0 WHERE id = ?').run(dev, s.id)
       this.log(me, 'dev', s.id, { from: s.dev, to: dev, n: actual.n })
@@ -852,7 +856,7 @@ export class Core {
   }
 
   /** Ответы лежат одним уровнем: ответ на ответ попадает в ту же ветку. */
-  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown, spot?: unknown, mark?: unknown) {
+  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown, spot?: unknown, mark?: unknown, quote?: unknown) {
     return this.tx(() => {
       const m = mark === undefined || mark === null ? null : (mark as Mark)
       if (m && reply_to) throw new AppError(400, 'Метку ставят у новой темы, а не у ответа')
@@ -864,6 +868,7 @@ export class Core {
       if (place) this.db.prepare('UPDATE notes SET spot = ? WHERE id = ?').run(JSON.stringify(place), r.note_id)
       if (ref) this.db.prepare('UPDATE notes SET ref = ? WHERE id = ?').run(JSON.stringify(ref), r.note_id)
       if (m) this.setMark(me, r.note_id, m)
+      if (quote === true && reply_to) this.db.prepare('UPDATE notes SET quote = ? WHERE id = ?').run(reply_to, r.note_id)
       return r
     })
   }
@@ -905,6 +910,8 @@ export class Core {
       const t = text(body, 'Комментарий', 10000, !refs.length)
       const id = this.nextId('notes', 'note_id')
       this.db.prepare('INSERT INTO notes(id, screen_id, text, author, at, files, parent_id) VALUES (?,?,?,?,?,?,?)').run(id, s.id, t, me.id, this.now(), JSON.stringify(refs), root?.id ?? null)
+      // ответили не на всю ветку, а на сообщение внутри неё: запоминаем, на какое
+      if (up && up.id !== root!.id) this.db.prepare('UPDATE notes SET quote = ? WHERE id = ?').run(up.id, id)
       if (root) {
         // ответил в ветке: обращения к нему здесь закрыты, а сама ветка снова открыта
         this.db.prepare('UPDATE mentions SET done_at = ? WHERE user_id = ? AND done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), me.id, root.id, root.id)
