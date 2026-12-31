@@ -85,6 +85,10 @@ export class Hub {
     if (pieces.length || existsSync(join(this.dir, 'pieces.jsonl'))) this.put('pieces.jsonl', this.lines(pieces))
     const builds = this.db.prepare('SELECT * FROM builds ORDER BY n').all() as Row[]
     if (builds.length) this.put('builds.jsonl', this.lines(builds, ['parts', 'versions', 'broken']))
+    for (const [file, sql] of [['places.jsonl', 'SELECT p.* FROM note_places p JOIN notes n ON n.id = p.note_id ORDER BY p.note_id'], ['views.jsonl', 'SELECT * FROM views ORDER BY screen_id, piece, state, side, theme']]) {
+      const rows = this.db.prepare(sql).all() as Row[]
+      if (rows.length || existsSync(join(this.dir, file))) this.put(file, this.lines(rows))
+    }
     const protos = this.db.prepare('SELECT * FROM prototypes ORDER BY n').all() as Row[]
     if (protos.length) this.put('prototypes.jsonl', this.lines(protos))
     this.put('files/index.jsonl', this.lines(this.db.prepare('SELECT * FROM files ORDER BY at, sha').all() as Row[]))
@@ -243,6 +247,7 @@ export function restore(db: Db, dir: string) {
     if (existsSync(pieces)) for (const p of jsonl(readFileSync(pieces, 'utf8'))) if (db.prepare('SELECT 1 FROM editions WHERE id = ? AND screen_id = ? AND n = ?').get(p.edition_id, p.screen_id, p.n)) ins('pieces', p)
     const builds = join(dir, 'builds.jsonl')
     if (existsSync(builds)) for (const b of jsonl(readFileSync(builds, 'utf8'))) ins('builds', b)
+    for (const [file, table] of [['places.jsonl', 'note_places'], ['views.jsonl', 'views']]) if (existsSync(join(dir, file))) for (const r of jsonl(readFileSync(join(dir, file), 'utf8'))) ins(table, r)
     const index = join(dir, 'files/index.jsonl')
     if (existsSync(index)) for (const f of jsonl(readFileSync(index, 'utf8'))) ins('files', f), count.files++
     db.exec('COMMIT')

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { Core } from './core.ts'
 import { MAX_FILE } from './files.ts'
 import type { Contract, Pieces } from './pieces.ts'
-import { AppError, isGuest, isScreen, SHARED, type User } from './types.ts'
+import { AppError, isGuest, isScreen, type Place, SHARED, type User } from './types.ts'
 import { unzip, zip } from './zip.ts'
 
 type Row = Record<string, any>
@@ -107,6 +107,16 @@ export class Builds {
       this.running.set(id, run)
     }
     return { build: await run, fresh }
+  }
+  /** Место комментария: сборка, состояние и точка на экране. */
+  place(v: any, id: string): Place | null {
+    if (v === undefined || v === null) return null
+    const num = (x: unknown) => typeof x === 'number' && x >= 0 && x <= 1
+    if (typeof v !== 'object' || !Number.isInteger(v.build) || !num(v.x) || !num(v.y)) throw new AppError(400, 'place: build, номер сборки, state, x и y долями от 0 до 1')
+    const part = this.get(v.build).parts.find((p) => p.id === id)
+    const state = String(v.state ?? '')
+    if (part ? !Object.hasOwn(this.contract(part.sha)?.states ?? {}, state) : state) throw new AppError(400, `Состояния «${state.slice(0, 40)}» у экрана нет`)
+    return { build: v.build, state, x: Math.round(v.x * 1e4) / 1e4, y: Math.round(v.y * 1e4) / 1e4 }
   }
   /** Проверка без сохранения: запреты рядом с нынешними общими кусочками и пробная сборка. */
   async check(me: User, id: string) {

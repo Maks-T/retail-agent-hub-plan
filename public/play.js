@@ -3,13 +3,13 @@ export default function play(K) {
   const { S, h, ic, api, act, toast, full, url, name } = K
   let now = null
   const small = () => matchMedia('(max-width: 760px)').matches
-  const parse = (path) => { const [p, q] = path.split('?'); const u = new URLSearchParams(q); return { id: decodeURIComponent(p.split('/')[2] ?? ''), state: u.get('state') ?? '', build: Number(u.get('build')) || null } }
+  const parse = (path) => { const [p, q] = path.split('?'); const u = new URLSearchParams(q); return { id: decodeURIComponent(p.split('/')[2] ?? ''), state: u.get('state') ?? '', build: Number(u.get('build')) || null, note: Number(u.get('note')) || null } }
   const close = () => { if (!now) return; removeEventListener('message', now.said); now.el.remove(); document.documentElement.classList.remove('playing'); now = null }
 
   async function open(path) {
     const want = parse(path)
     // прототип сам сообщил, где он: рамку не трогаем
-    if (now && (!want.build || want.build === now.build.n)) { if (want.id && (want.id !== now.at.id || (want.state && want.state !== now.at.state))) now.send({ go: { id: want.id, state: want.state } }); return }
+    if (now && !want.note && (!want.build || want.build === now.build.n)) { if (want.id && (want.id !== now.at.id || (want.state && want.state !== now.at.state))) now.send({ go: { id: want.id, state: want.state } }); return }
     close()
     const build = want.build ? await api('GET', `/builds/${want.build}`) : (await api('GET', '/builds')).last
     if (!build) throw new Error('Прототип из кусочков ещё не собирали')
@@ -51,10 +51,47 @@ export default function play(K) {
     }
     now = me
     addEventListener('message', me.said)
-    K.extend?.(me, K)
+    talk(me)
+    if (want.note) me.ready = () => showNote(me, want.id, want.note).catch((e) => toast(e.message))
     document.documentElement.classList.add('playing')
     document.body.append(me.el)
     if (small()) me.el.classList.add('folded')
+  }
+
+  /** Комментарий к месту на экране: прототип присылает только экран, состояние и точку. */
+  function talk(me) {
+    const box = h('form', { cls: 'pnote', hidden: true })
+    const text = h('textarea', { rows: 3, required: true, maxLength: 4000, 'aria-label': 'Комментарий', placeholder: 'Что здесь не так или что изменить' })
+    const where = h('small', { cls: 'mute' })
+    let at = null
+    const stop = () => { at = null; box.hidden = true; start.setAttribute('aria-pressed', 'false'); me.send({ mark: false }) }
+    const start = h('button', { cls: 'btn sm', type: 'button', 'aria-pressed': 'false', onclick: () => { if (start.getAttribute('aria-pressed') === 'true') return stop(); start.setAttribute('aria-pressed', 'true'); me.send({ mark: true }); if (small()) me.el.classList.add('folded'); toast('Коснитесь места на экране') } }, ic('pin'), 'Комментировать')
+    me.tools.append(start)
+    box.append(where, text, h('div', { cls: 'row' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Отправить'), h('button', { cls: 'btn', type: 'button', onclick: stop }, 'Отмена')))
+    box.addEventListener('submit', act(async () => {
+      const r = await api('POST', `/screens/${encodeURIComponent(at.id)}/notes`, { text: text.value, place: { build: me.build.n, state: at.state, x: at.x, y: at.y } })
+      text.value = ''; stop(); toast(`Комментарий записан: №${at?.id ?? me.at.id}`)
+      return r
+    }))
+    me.el.append(box)
+    me.more = (d) => {
+      if (!d.mark || typeof d.mark.id !== 'string' || ![d.mark.x, d.mark.y].every((x) => typeof x === 'number' && x >= 0 && x <= 1)) return
+      if (start.getAttribute('aria-pressed') !== 'true') return
+      if (!S.list.some((s) => s.id === d.mark.id)) return toast('Такого экрана на карте нет')
+      at = { id: d.mark.id, state: String(d.mark.state ?? ''), x: d.mark.x, y: d.mark.y }
+      where.textContent = `№${at.id}${byName(me, at)}. Сборка ${me.build.n}`
+      box.hidden = false
+      text.focus()
+    }
+  }
+  const byName = (me, at) => { const t = me.build.screens.find((s) => s.id === at.id)?.states[at.state]; return t ? `, ${t}` : '' }
+  /** Показать место комментария. */
+  async function showNote(me, id, note) {
+    const s = await api('GET', `/screens/${encodeURIComponent(id)}`)
+    const n = s.notes.find((x) => x.id === note)
+    if (!n?.place) return toast('Этого комментария больше нет')
+    me.send({ pin: { x: n.place.x, y: n.place.y } })
+    me.el.append(h('div', { cls: 'pnote' }, h('small', { cls: 'mute' }, `${name(n.author)}, ${K.when(n.at)}`), h('p', null, n.text), h('div', { cls: 'row' }, h('a', { cls: 'btn sm', href: `${url(id)}/note-${n.id}` }, ic('talk'), 'К обсуждению'), h('button', { cls: 'btn sm', type: 'button', onclick: (e) => { e.currentTarget.closest('.pnote').remove(); me.send({ mark: false }) } }, 'Скрыть'))))
   }
 
   /** Раздел «Собранный прототип» на странице прототипа. */

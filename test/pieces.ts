@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { type ChildProcess, spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, createServer } from 'node:net'
 import { openDb } from '../src/db.ts'
 import { createApp } from '../src/http.ts'
 import type { User } from '../src/types.ts'
@@ -21,10 +21,15 @@ export const GUEST_AI: User = { id: 'agent-anna', name: 'Агент Анны', r
 export type Site = Awaited<ReturnType<typeof site>>
 /** Платформа с тремя экранами в новой папке. */
 export async function site(hubDir: string, dbPath = ':memory:', extra: Record<string, unknown> = {}) {
-  const origin = 'http://plan.test'
+  // адрес нужен заранее: браузер пишет его в Origin, а платформа сверяет
+  const probe = createServer().listen(0, '127.0.0.1')
+  await new Promise((r) => probe.once('listening', r))
+  const port = (probe.address() as AddressInfo).port
+  await new Promise((r) => probe.close(r))
+  const origin = `http://127.0.0.1:${port}`
   const app = createApp({ root, port: 0, host: '127.0.0.1', publicUrl: origin, mcpUrl: 'http://mcp.test/mcp', dbPath, hubDir, gitPush: false, usersFile: '', ...extra } as any, openDb(dbPath), [...USERS, GUEST_AI])
-  await new Promise<void>((r) => app.server.listen(0, '127.0.0.1', r))
-  const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`
+  await new Promise<void>((r) => app.server.listen(port, '127.0.0.1', r))
+  const base = origin
   const heads: Record<string, Record<string, string>> = {}
   for (const u of [...USERS, GUEST_AI]) {
     if (!u.human) { heads[u.id] = { authorization: `Bearer ${app.auth.addToken(u.id)}` }; continue }

@@ -630,6 +630,8 @@ input[type=search]+.chips{margin-top:12px}
 .react.replybtn{opacity:.85}
 /* собранный прототип во весь экран */
 .playing{overflow:hidden}
+#toast{z-index:70}
+.playing #toast{top:calc(env(safe-area-inset-top) + 12px);bottom:auto}
 #play{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:var(--bg)}
 #play .pbar{display:flex;flex-direction:column;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--card)}
 #play .pbar .grow{min-width:0;display:flex;flex-direction:column}
@@ -641,3 +643,11 @@ input[type=search]+.chips{margin-top:12px}
 #play .ppull{display:none;position:absolute;top:40%;right:0;z-index:2;width:28px;height:56px;padding:0;border:1px solid var(--line);border-right:0;border-radius:14px 0 0 14px;background:var(--card);color:var(--ink);opacity:.75;align-items:center;justify-content:center}
 #play.folded .ppull{display:flex}
 @media (max-width:760px){#play select{flex:1 1 40%;max-width:none}}
+#play .pnote{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:3;width:min(440px,calc(100vw - 24px));transform:translateX(-50%);display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:var(--r);background:var(--card);box-shadow:var(--md)}
+#play .pnote[hidden]{display:none}
+#play .pnote p{max-height:30vh;margin:0;overflow:auto}
+.looks{display:grid;gap:16px}
+.looks .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px}
+.looks figure{min-width:0;margin:0}
+.looks figcaption{margin-bottom:6px;color:var(--mute);font-size:13px}
+.looks img{display:block;width:100%;max-width:360px;height:auto;border:1px solid var(--line);border-radius:12px;background:#fff}

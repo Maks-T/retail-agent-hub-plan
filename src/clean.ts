@@ -47,7 +47,9 @@ export function clean(core: Core, me: User, id: string, whole: boolean) {
     run('DELETE FROM poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE screen_id = ?)')
     run('DELETE FROM polls WHERE screen_id = ?')
     run(`DELETE FROM notes WHERE ${whole ? 'screen_id = ?' : TALK}`)
+    db.exec('DELETE FROM note_places WHERE note_id NOT IN (SELECT id FROM notes)')
     if (whole) {
+      run('DELETE FROM views WHERE screen_id = ?')
       run('DELETE FROM votes WHERE edition_id IN (SELECT id FROM editions WHERE screen_id = ?)')
       run('DELETE FROM pieces WHERE screen_id = ?')
       run('DELETE FROM editions WHERE screen_id = ?')

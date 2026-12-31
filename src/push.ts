@@ -75,6 +75,7 @@ const TEXT: Record<string, (d: any) => string> = {
   theme: (d) => `общая тема «${d.title}», экранов: ${d.screens.length}${d.text ? `: ${d.text}` : ''}`, theme_set: (d) => `тема «${d.title}»: ${d.changes.join(', ')}`, theme_draft: (d) => `черновик решения «${d.title}»: ${d.text}`, theme_decided: (d) => `решение по теме «${d.title}»: ${d.text}`, theme_closed: (d) => `тема «${d.title}» закрыта, всё согласовано`,
   issue: (d) => `${d.urgent ? 'срочное замечание' : 'замечание'}: ${d.text}`, issue_set: (d) => `замечание «${d.text}»: ${[...d.changes, d.comment].filter(Boolean).join(', ')}`, issue_moved: () => 'замечание перенесено',
   dev: (d) => `разработка: ${DEV_LABELS[d.to as keyof typeof DEV_LABELS]?.toLowerCase()}`,
+  views: (d) => `снимки прототипа «было и стало»: ${d.count}`,
   plan: (d) => `план: ${d.changes.join('; ')}`, table: (d) => `таблица «${d.title}», версия ${d.n}: ${d.summary}`, prototype: (d) => `прототип, версия ${d.proto_n}: ${d.why}`,
 }
 

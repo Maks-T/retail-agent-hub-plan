@@ -889,7 +889,7 @@ async function screenPage(id) {
             id !== KIT && S.me.canVote && (ownsShots() || !shots.length) && h('button', { cls: 'btn ghost sm', onclick: () => metaDialog(s, true) }, ic('image'), shots.length ? 'Заменить снимки' : 'Добавить снимки'),
             !isGuestMe() && ed?.piece_sha && tab === 'new' && h('button', { cls: 'btn ghost sm', onclick: act(async () => { toast('Собираю предложение'); const r = await api('POST', '/builds', { draft: id }); location.hash = `#/play/${encodeURIComponent(id)}?build=${r.build.n}` }) }, ic('proto'), 'Посмотреть предложение'),
             s.walk && h('a', { cls: 'btn ghost sm', href: s.walk, target: '_blank', rel: 'noopener' }, ic('open'), 'Открыть в прототипе'),
-            id !== KIT && !ownsShots() && shots.length > 0 && h('button', { cls: 'btn ghost sm', onclick: () => suggestDialog(s) }, ic('image'), 'Предложить снимок')), isScreen(id) && linksBox(s))),
+            id !== KIT && !ownsShots() && shots.length > 0 && h('button', { cls: 'btn ghost sm', onclick: () => suggestDialog(s) }, ic('image'), 'Предложить снимок')), looksBox(s), isScreen(id) && linksBox(s))),
         h('div', null,
           s.draft && h('a', { cls: `panel aibar ${s.draft.status === 'waiting' ? 'wait' : 'ready'}`, href: `${url(id)}/edit` }, s.draft.status === 'waiting' ? h('span', { cls: 'spin' }) : h('span', { cls: 'media' }, ic('ai')), h('span', { cls: 'grow' }, h('b', null, s.draft.status === 'waiting' ? 'Ждём агента' : 'Агент заполнил черновик'), h('p', { cls: 'mute small' }, s.draft.status === 'waiting' ? 'Он заполняет поля ТЗ' : 'Прочитайте поля и предложите ТЗ. Черновик видите только вы')), s.draft.status === 'waiting' ? ic('right') : h('span', { cls: 'btn pri' }, 'Проверить', ic('right'))),
           h('section', { cls: 'panel', id: 'at-spec' }, editionHead(s, ed, tab), ed ? specView(ed.spec, before?.spec, fieldsOf(id), s, ed) : null,
@@ -1077,6 +1077,16 @@ function noteView(s, n) {
 }
 /** Ветка: первый комментарий, ответы и кнопки. Решённая свёрнута. */
 const ended = (n) => (n.shots === 'declined' || n.shots?.state === 'declined' ? 'Не подошёл' : n.ref && !n.decision ? 'Закрыто' : 'Решено')
+/** Место в собранном прототипе: открывает тот же экран в том же состоянии. */
+const placeQuote = (s, n) => h('div', { cls: 'quote' }, h('a', { href: `#/play/${encodeURIComponent(s.id)}?${n.place.state ? `state=${n.place.state}&` : ''}build=${n.place.build}&note=${n.id}` }, h('small', null, ic('proto'), `Место в прототипе, сборка ${n.place.build}`)))
+/** Снимки кусочка по состояниям: было и стало. */
+function looksBox(s) {
+  const l = s.looks
+  if (!l) return null
+  const one = (sha, t, r) => h('figure', null, h('figcaption', null, t), sha ? shot(sha, `${r.title}, ${t.toLowerCase()}`) : h('p', { cls: 'mute small' }, 'Снимка нет'))
+  return h('section', { cls: 'panel', id: 'at-looks' }, h('h2', null, ic('proto'), l.changed ? 'Прототип: было и стало' : 'Прототип по состояниям'),
+    l.rows.length ? h('div', { cls: 'looks' }, l.rows.map((r) => h('div', null, h('b', null, r.title), h('small', { cls: 'mute' }, ` ${r.side === 'phone' ? 'телефон' : 'планшет'}, ${r.theme === 'light' ? 'светлая тема' : 'тёмная тема'}`), h('div', { cls: 'pair' }, l.changed ? [one(r.was, 'Было', r), one(r.now, 'Стало', r)] : one(r.now ?? r.was, 'Сейчас', r))))) : h('p', { cls: 'mute small' }, 'Снимков по состояниям ещё нет. Их присылает агент, посмотреть вживую можно кнопкой «Посмотреть предложение».'))
+}
 function threadView(s, n) {
   const replies = s.notes.filter((x) => x.parent_id === n.id)
   const reply = async () => { S.reply = n.id; await refresh(); document.querySelector(`[data-draft="reply:${n.id}"]`)?.focus() }
@@ -1084,7 +1094,7 @@ function threadView(s, n) {
   const mark = (resolved) => act(async () => { await api('POST', `/notes/${n.id}/resolve`, { resolved }); S.open.delete(n.id); await refresh() })
   const can = n.ref && !n.resolved_at && !x && S.me.canVote && [].concat((s.proposal ?? s.actual)?.spec[n.ref.field] ?? []).some((t) => flat(t) === n.ref.text)
   const loose = !can && canDecide(s, n)
-  const body = [x && issueBar(s, x), markLine(s, n), n.ref && quote(s, n.ref), n.spot && spotQuote(s, n.spot, spotNo(s, n)), noteView(s, n), n.shots && offerCard(s, n), h('div', { cls: 'replies' }, replies.map((r) => noteView(s, r)),
+  const body = [x && issueBar(s, x), markLine(s, n), n.ref && quote(s, n.ref), n.spot && spotQuote(s, n.spot, spotNo(s, n)), n.place && placeQuote(s, n), noteView(s, n), n.shots && offerCard(s, n), h('div', { cls: 'replies' }, replies.map((r) => noteView(s, r)),
     S.reply === n.id ? noteForm(s, n.id) : h('div', { cls: 'row' }, h('button', { cls: 'btn ghost sm', onclick: act(reply) }, ic('reply'), 'Ответить'), can && h('button', { cls: 'btn sm', onclick: () => decideDialog(s, n, n.ref.field === 'ask' ? lastSaid(s, n) : undefined) }, ic(n.ref.field === 'ask' ? 'review' : 'edit'), n.ref.field === 'ask' ? 'Записать ответ' : 'Изменить пункт'), loose && h('button', { cls: 'btn sm', onclick: () => decideDialog(s, n, s.notes.some((r) => r.parent_id === n.id) || n.mark.kind === 'fix' ? lastSaid(s, n) : undefined) }, ic('review'), 'Записать в ТЗ'), S.me.canVote && !x && !openAsk(s, n) && n.shots?.state !== 'waiting' && h('button', { cls: 'btn ghost sm', onclick: mark(!n.resolved_at) }, ic(n.resolved_at ? 'undo' : 'check'), n.resolved_at ? 'Открыть снова' : can && n.ref.field !== 'ask' ? 'Оставить как есть' : n.ref ? 'Закрыть обсуждение' : 'Решено'))),
     n.decision && h('div', { cls: 'outcome' }, h('div', { cls: 'row small' }, h('b', null, 'Решение'), decidedTag(n.decision)), h('p', null, n.decision.text))]
   if (!n.resolved_at) return h('div', { cls: `thread ${x ? 'issue' : ''}` }, body)
@@ -1580,6 +1590,7 @@ const EV = {
   vote: (d) => (d.vote === 'yes' ? `согласие с ТЗ, редакция ${d.n}` : `против редакции ${d.n}: ${d.reason}`),
   accepted: (d) => (d.skip ? 'Все согласились: экран не делаем' : `Все согласились: действует редакция ${d.n}`),
   rejected: (d) => `отклонена редакция ${d.n}: ${d.reason}`,
+  views: (d) => `снимки прототипа «было и стало»: ${d.count}`,
   prototype: (d) => `прототип, версия ${d.proto_n}: ${d.why}`,
   dev: (d) => `разработка: ${DEV[d.to].toLowerCase()}`,
   note: (d) => (d.reply_to ? 'ответ: ' : '') + (d.text || plural(d.files, 'файл', 'файла', 'файлов')),

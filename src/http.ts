@@ -12,12 +12,13 @@ import { Hub } from './hub.ts'
 import { type Build, Builds } from './builds.ts'
 import { PieceError, Pieces } from './pieces.ts'
 import { Push } from './push.ts'
+import { Views } from './views.ts'
 import { board } from './board.ts'
 import { appVersion } from './version.ts'
 import { toCsv, toTsv } from './tables.ts'
-import { AppError, isGuest, type User } from './types.ts'
+import { AppError, isGuest, isScreen, type User } from './types.ts'
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' }
 const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 // прототипы открываются в изоляции: без доступа к платформе, вместо localStorage даём временную память
 /** Что может менять участник обсуждений. Новое действие закрыто для него, пока его не добавят сюда. */
@@ -39,6 +40,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const files = new Files(cfg.hubDir)
   const pieces = new Pieces(core, files)
   const builds = new Builds(core, pieces, cfg.dbPath && cfg.dbPath !== ':memory:' ? join(dirname(cfg.dbPath), 'builds') : join(cfg.hubDir, '.git-ignored-tmp', 'builds'), cfg.buildSocket ?? '')
+  const views = new Views(core, files, pieces, builds)
   const hub = new Hub(core, cfg.hubDir, cfg.gitPush)
   const push = new Push(core, cfg.publicUrl)
   const live = new Set<ServerResponse>()
@@ -86,6 +88,12 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       if (v && typeof v === 'object' && !Array.isArray(v)) return v
     } catch {}
     throw new AppError(400, 'Неверный JSON')
+  }
+  const raw = async (req: IncomingMessage, max: number) => {
+    const parts: Buffer[] = []
+    let size = 0
+    for await (const c of req) { if ((size += c.length) > max) throw new AppError(413, 'Слишком большой файл'); parts.push(c) }
+    return Buffer.concat(parts)
   }
   const cookie = (req: IncomingMessage) => (req.headers.cookie ?? '').split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1)
   const setCookie = (res: ServerResponse, v: string, age: number) => res.setHeader('set-cookie', `${COOKIE}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`)
@@ -156,9 +164,15 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     createReadStream(path).on('error', () => res.destroy()).pipe(res)
   }
 
+  /** Команда, которой агент снимает экран по всем состояниям и отправляет снимки. Токен в ней не нужен. */
+  const shotsCommand = (b: Build, id: string, me: User) => {
+    const link = (path: string, method: 'GET' | 'PUT') => `'${cfg.publicUrl}${auth.sign(method, path, me)}'`
+    const states = Object.keys(pieces.contract(b.parts.find((p) => p.id === id)!.sha)?.states ?? {}).join(',')
+    return `curl -fsSo shots.mjs ${cfg.publicUrl}/shots.mjs && node shots.mjs ${link(`/builds/${b.n}/raw`, 'GET')} ${link(`/api/views?build=${b.n}&screen=${encodeURIComponent(id)}`, 'PUT')} ${id} ${states}`
+  }
   const buildView = (b: Build, me: User, via: string) => {
     const url = `${cfg.publicUrl}/#/play/${b.screen ? encodeURIComponent(b.screen) : ''}?build=${b.n}`
-    return { ...builds.view(b), url, ...(via === 'token' ? { download_url: cfg.publicUrl + auth.sign('GET', `/builds/${b.n}/raw`, me) } : {}) }
+    return { ...builds.view(b), url, ...(via === 'token' ? { download_url: cfg.publicUrl + auth.sign('GET', `/builds/${b.n}/raw`, me), ...(b.screen && isScreen(b.screen) ? { shots: shotsCommand(b, b.screen, me) } : {}) } : {}) }
   }
   /** Собранный прототип отдаём только в рамку на странице платформы: без неё переход на чужой адрес не остановить. */
   const sendBuild = async (req: IncomingMessage, res: ServerResponse, n: number, raw: boolean) => {
@@ -175,11 +189,12 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const linkTo = (id: string, at = '') => `${cfg.publicUrl}/#/s/${encodeURIComponent(id)}${at && `/${at}`}`
   /** Где упомянули экран. Агенту хватит последних двадцати. */
   const citedLinks = (id: string) => core.cited(core.getScreen(id).id).slice(0, 20).map((c) => ({ ...c, link: c.theme_id ? `${cfg.publicUrl}/#/t/${c.theme_id}` : linkTo(c.screen_id, `${c.kind}-${c.id}`) }))
+  const placeUrl = (id: string, n: any) => `${cfg.publicUrl}/#/play/${encodeURIComponent(id)}?${n.place.state ? `state=${n.place.state}&` : ''}build=${n.place.build}&note=${n.id}`
   /** Агенту добавляем временные ссылки на картинки и файлы. */
   const withLinks = (user: User, screen: any) => {
     const link = (sha: string | null) => (sha ? cfg.publicUrl + auth.sign('GET', `/files/${sha}`, user) : null)
     const ed = (e: any) => e && { ...e, phone_url: link(e.phone_sha), tablet_url: link(e.tablet_sha), page_url: link(e.page_sha), page_download_url: e.page_sha ? cfg.publicUrl + auth.sign('GET', `/files/${e.page_sha}/raw`, user) : null }
-    return { ...screen, link: linkTo(screen.id), polls: screen.polls.map((p: any) => ({ ...p, link: linkTo(screen.id, `poll-${p.id}`) })), actual: ed(screen.actual), proposal: ed(screen.proposal), notes: screen.notes.map((n: any) => ({ ...n, link: linkTo(screen.id, `note-${n.id}`), shots: n.shots && { ...n.shots, phone_url: link(n.shots.phone ?? null), tablet_url: link(n.shots.tablet ?? null) }, files: n.files.map((f: any) => ({ ...f, url: link(f.sha) })) })) }
+    return { ...screen, link: linkTo(screen.id), polls: screen.polls.map((p: any) => ({ ...p, link: linkTo(screen.id, `poll-${p.id}`) })), actual: ed(screen.actual), proposal: ed(screen.proposal), notes: screen.notes.map((n: any) => ({ ...n, place: n.place && { ...n.place, url: placeUrl(screen.id, n) }, link: linkTo(screen.id, `note-${n.id}`), shots: n.shots && { ...n.shots, phone_url: link(n.shots.phone ?? null), tablet_url: link(n.shots.tablet ?? null) }, files: n.files.map((f: any) => ({ ...f, url: link(f.sha) })) })) }
   }
 
   const api = async (req: IncomingMessage, res: ServerResponse, url: URL) => {
@@ -198,7 +213,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     const { user: me, via } = who(req, url)
     if (via === 'cookie' && req.method !== 'GET') sameOrigin(req)
     // временная ссылка годится только для выгрузки и загрузки файла
-    if (via === 'link' && key !== 'GET /export' && key !== 'PUT /files') throw new AppError(403, 'Ссылка для другого действия')
+    if (via === 'link' && key !== 'GET /export' && key !== 'PUT /files' && key !== 'PUT /views') throw new AppError(403, 'Ссылка для другого действия')
 
     if (isGuest(me) && CODE.test(key)) throw new AppError(403, 'Код прототипа открыт только участникам проекта. Смотрите собранный прототип')
     if (isGuest(me) && req.method !== 'GET' && !GUEST.test(key)) throw new AppError(403, 'Вы участвуете в обсуждениях. ТЗ, прототип, план и таблицы меняют другие участники: напишите предложение комментарием')
@@ -276,8 +291,11 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (key === 'GET /builds') { const b = builds.last(); return json(res, 200, { ready: await builds.ready(), guest: isGuest(me), last: b && buildView(b, me, via), list: builds.list() }) }
     if (key === 'POST /builds') { const b = await body(req); if (b.check !== undefined) return json(res, 200, await builds.check(me, String(b.check))); const r = await builds.make(me, b.draft === undefined ? undefined : String(b.draft)); return json(res, 200, { fresh: r.fresh, build: buildView(r.build, me, via) }) }
     const bm = p.match(/^\/builds\/(\d+)(\/publish)?$/)
+    const bs = p.match(/^\/builds\/(\d+)\/shots$/)
+    if (bs && req.method === 'GET') { const b = builds.get(Number(bs[1])), id = q.get('screen') ?? ''; if (!b.parts.some((x) => x.id === id && isScreen(id))) throw new AppError(404, `В сборке ${b.n} нет экрана №${id}`); return json(res, 200, { command: shotsCommand(b, id, me), minutes: 60 }) }
     if (bm && req.method === 'GET' && !bm[2]) return json(res, 200, buildView(builds.get(Number(bm[1])), me, via))
     if (bm?.[2] && req.method === 'POST') return json(res, 200, buildView(builds.publish(me, Number(bm[1]), (await body(req)).on !== false), me, via))
+    if (key === 'PUT /views') return json(res, 201, views.take(me, int(q.get('build'), 'build'), q.get('screen') ?? '', await raw(req, 41 << 20)))
     if (key === 'GET /pieces') return json(res, 200, pieces.list({ process: q.get('process') ?? undefined }))
     if (key === 'GET /kit') return json(res, 200, pieces.kit(q.get('name') ?? undefined))
 
@@ -286,13 +304,13 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       let id: string
       try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
       const k = `${req.method} ${m[2] ?? ''}`
-      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), walk: walkTo(id) })
+      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), looks: views.pairs(core.getScreen(id).id), walk: walkTo(id) })
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
       if (k === 'GET /piece') return json(res, 200, { ...pieces.view(id, { file: q.get('file') ?? undefined, part: q.get('part') ? int(q.get('part'), 'part') : undefined, n: q.get('n') ? int(q.get('n'), 'n') : undefined }), link: linkTo(id) })
       if (k === 'POST /piece') return json(res, 201, { ...pieces.save(me, id, await body(req)), link: linkTo(id) })
       if (k === 'POST /answer') { const r = core.answer(me, id, await body(req)); return json(res, 200, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
-      if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to, b.about, b.spot, b.mark, b.quote); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
+      if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to, b.about, b.spot, b.mark, b.quote, builds.place(b.place, id)); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
       if (k === 'POST /shots') { const r = core.suggestShots(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
       if (k === 'POST /polls') { const r = core.createPoll(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `poll-${r.poll_id}`) }) }
       if (k === 'POST /dev') return json(res, 200, core.setDev(me, id, (await body(req)).status))
@@ -382,7 +400,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
 
   const page = (req: IncomingMessage, res: ServerResponse, url: URL) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new AppError(405, 'Только чтение')
-    const name = /^\/[\w-]+\.(js|css|svg|png|webp|woff2|webmanifest)$/.test(url.pathname) ? url.pathname.slice(1) : 'index.html'
+    const name = /^\/[\w-]+\.(m?js|css|svg|png|webp|woff2|webmanifest)$/.test(url.pathname) ? url.pathname.slice(1) : 'index.html'
     const photo = name.startsWith('ava-')
     if (photo) who(req, url) // фото участников видят только вошедшие
     let data: Buffer
@@ -419,5 +437,5 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     await new Promise((r) => { server.close(r); server.closeIdleConnections() })
     await hub.close()
   }
-  return { server, core, auth, files, pieces, builds, hub, push, close }
+  return { server, core, auth, files, pieces, builds, views, hub, push, close }
 }

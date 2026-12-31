@@ -9,7 +9,7 @@ import { Links } from './links.ts'
 import { Themes } from './themes.ts'
 import { Groups } from './groups.ts'
 import { History } from './history.ts'
-import { isScreen, type Mark, isGuest, APP, AppError, DATA, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Spot, type Decision, type ShotsOffer } from './types.ts'
+import { isScreen, type Mark, isGuest, APP, AppError, DATA, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Place, type Spot, type Decision, type ShotsOffer } from './types.ts'
 
 type Row = Record<string, any>
 type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
@@ -27,7 +27,7 @@ const text = (v: unknown, name: string, max: number, required = true) => {
 
 /** Все правила платформы. Страницы, API и MCP меняют данные только через этот класс. */
 /** Виды событий в фильтре ленты. */
-const NEWS: Record<string, RegExp> = { spec: /^(screen|screen_deleted|proposed|accepted|rejected|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk|shots|theme)/, other: /^(plan|table|prototype|dev|links|groups)$/ }
+const NEWS: Record<string, RegExp> = { spec: /^(screen|screen_deleted|proposed|accepted|rejected|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk|shots|theme)/, other: /^(plan|table|prototype|views|dev|links|groups)$/ }
 
 export class Core {
   db: Db
@@ -262,7 +262,7 @@ export class Core {
   }
   private noteView(n: Row): Note {
     const { theme, ...x } = n
-    return { ...x, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), decision: this.decision(n), mark: this.markOf(n), shots: this.offer(n), suggest: n.parent_id && theme ? JSON.parse(theme) : null } as Note
+    return { ...x, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), place: this.placeOf(n.id), decision: this.decision(n), mark: this.markOf(n), shots: this.offer(n), suggest: n.parent_id && theme ? JSON.parse(theme) : null } as Note
   }
   private markOf(n: Row): Mark | null {
     if (!n.mark) return null
@@ -271,6 +271,10 @@ export class Core {
     const l = m.link_id ? (this.db.prepare('SELECT to_id, no_screen FROM links WHERE id = ?').get(m.link_id) as Row | undefined) : null
     // связь указали, убрали или решили, что экран не нужен: пробела больше нет
     return { ...m, to: l?.to_id ?? null, done: !!m.link_id && (!l || !!l.to_id || !!l.no_screen) }
+  }
+  private placeOf(id: number): Place | null {
+    const r = this.db.prepare('SELECT build, state, x, y FROM note_places WHERE note_id = ?').get(id) as Row | undefined
+    return r ? ({ ...r } as Place) : null
   }
   /** Метка темы. Для «Нет экрана» кнопка сразу появляется в связях экрана и на схеме. */
   setMark(me: User, id: number, v: unknown) {
@@ -879,8 +883,9 @@ export class Core {
   }
 
   /** Ответы лежат одним уровнем: ответ на ответ попадает в ту же ветку. */
-  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown, spot?: unknown, mark?: unknown, quote?: unknown) {
+  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown, spot?: unknown, mark?: unknown, quote?: unknown, at?: Place | null) {
     return this.tx(() => {
+      if (at && reply_to) throw new AppError(400, 'Место в прототипе указывают у новой темы, а не у ответа')
       const m = mark === undefined || mark === null ? null : (mark as Mark)
       if (m && reply_to) throw new AppError(400, 'Метку ставят у новой темы, а не у ответа')
       // отметили кнопку и больше ничего не написали: этого достаточно
@@ -889,6 +894,7 @@ export class Core {
       const place = spot === undefined || spot === null ? null : this.spotOn(screen, spot, reply_to)
       const { to: _, ...r } = this.noteIn(me, screen, body, files, reply_to)
       if (place) this.db.prepare('UPDATE notes SET spot = ? WHERE id = ?').run(JSON.stringify(place), r.note_id)
+      if (at) this.db.prepare('INSERT INTO note_places VALUES (?,?,?,?,?)').run(r.note_id, at.build, at.state, at.x, at.y)
       if (ref) this.db.prepare('UPDATE notes SET ref = ? WHERE id = ?').run(JSON.stringify(ref), r.note_id)
       if (m) this.setMark(me, r.note_id, m)
       if (quote === true && reply_to) this.db.prepare('UPDATE notes SET quote = ? WHERE id = ?').run(reply_to, r.note_id)
