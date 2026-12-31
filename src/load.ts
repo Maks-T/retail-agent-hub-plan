@@ -14,6 +14,9 @@ const OWNER = 'maxim'
 /** Общие кусочки раньше экранов: без них экран не пройдёт проверку. */
 const FIRST = ['ui-kit', 'data', 'app']
 
+/** Отпечаток ТЗ: по нему видно, менял ли его кто-то после черновика. */
+export const specKey = (s: any) => createHash('sha256').update(JSON.stringify([s?.goal ?? '', s?.screen ?? [], s?.rules ?? [], s?.access ?? '', s?.accept ?? [], s?.ask ?? []])).digest('hex')
+
 export async function load(cfg: Config, db: Db, auth: Auth, log: (s: string) => void = console.log) {
   const git = async (...a: string[]) => (await run('git', ['-C', cfg.hubDir, ...a], { encoding: 'buffer', timeout: 120_000, maxBuffer: 64 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).stdout
   const branch = (await git('rev-parse', '--abbrev-ref', 'HEAD')).toString().trim()
@@ -69,24 +72,40 @@ export async function load(cfg: Config, db: Db, auth: Auth, log: (s: string) => 
     // кусочки прототипа: inbox/pieces/34/screen.tsx. Папка экрана заменяет его кусочек целиком и становится предложением
     const pieces = new Map<string, string[]>()
     for (const f of files) { const id = f.match(/^inbox\/pieces\/([^/]+)\/./)?.[1]; if (id) pieces.set(id, [...(pieces.get(id) ?? []), f]) }
-    const place = (id: string) => (FIRST.indexOf(id) + 1 || 9)
-    for (const [id, list] of [...pieces].sort(([a], [b]) => place(a) - place(b) || a.localeCompare(b, 'ru', { numeric: true }))) {
+    // ТЗ к экранам: inbox/specs/34.json, { base, why, spec }. base: отпечаток ТЗ, с которого писали черновик
+    const specs = new Map(files.flatMap((f) => { const id = f.match(/^inbox\/specs\/([^/]+)\.json$/)?.[1]; return id ? [[id, f] as const] : [] }))
+    const place = (id: string) => (FIRST.indexOf(id) + 1 || 9), count = { pieces: 0, specs: 0, same: 0, later: [] as string[] }
+    for (const id of [...new Set([...pieces.keys(), ...specs.keys()])].sort((a, b) => place(a) - place(b) || a.localeCompare(b, 'ru', { numeric: true }))) {
       try {
-        const at = `/screens/${encodeURIComponent(id)}/piece`, body: Record<string, unknown> = {}, data: { name: string; data: Buffer }[] = []
-        for (const f of list) {
+        const exists = db.prepare('SELECT 1 FROM screens WHERE id = ?').get(id), card = exists ? await api('GET', `/screens/${encodeURIComponent(id)}`) : null
+        const body: Record<string, unknown> = {}, data: { name: string; data: Buffer }[] = []
+        for (const f of pieces.get(id) ?? []) {
           const name = f.slice(`inbox/pieces/${id}/`.length), raw = await git('show', `${REF}:${f}`), pic = /\.(png|jpe?g|webp|gif|woff2)$/i.test(name)
           const d = pic ? raw : Buffer.from(raw.toString('utf8').replace(/\r\n/g, '\n'))
           data.push({ name, data: d })
           body[name] = pic ? { sha: (await api('PUT', `/files?name=${encodeURIComponent(name.split('/').pop()!)}`, d)).sha } : d.toString('utf8')
         }
         // такой кусочек уже был одной из редакций: повторный запуск не затирает более поздние правки
-        const sha = createHash('sha256').update(zip(data.sort((a, b) => (a.name < b.name ? -1 : 1)), null)).digest('hex')
-        if (db.prepare('SELECT 1 FROM pieces WHERE screen_id = ? AND sha = ?').get(id, sha)) { log(`Кусочек ${id}: уже загружен раньше, пропускаю`); continue }
-        const now = db.prepare('SELECT 1 FROM screens WHERE id = ?').get(id) ? await api('GET', at) : { latest_n: 0 }
-        const r = await api('POST', at, { base_n: now.latest_n, files: body, replace: true, why: 'Кусочек прототипа из хаба, папка inbox' })
-        log(`Кусочек ${id}: ${r.unchanged ? 'не изменился' : `предложена редакция ${r.n}`}`)
-      } catch (e: any) { failed++; log(`Кусочек ${id}: не загружен. ${e.message}`) }
+        const sha = data.length && createHash('sha256').update(zip(data.sort((a, b) => (a.name < b.name ? -1 : 1)), null)).digest('hex')
+        const piece = !!sha && !db.prepare('SELECT 1 FROM pieces WHERE screen_id = ? AND sha = ?').get(id, sha)
+        const draft = specs.has(id) ? JSON.parse((await git('show', `${REF}:${specs.get(id)}`)).toString('utf8')) : null
+        let spec = false
+        if (draft && card) {
+          const now = specKey((card.proposal ?? card.actual)?.spec), mine = specKey(draft.spec), was = (db.prepare('SELECT spec FROM editions WHERE screen_id = ?').all(id) as { spec: string }[]).some((e) => specKey(JSON.parse(e.spec)) === mine)
+          // ТЗ поправили люди уже после черновика: их слова важнее
+          if (!was && now !== draft.base) count.later.push(id)
+          spec = !was && now === draft.base
+        }
+        if (!piece && !spec) { count.same++; continue }
+        const why = [spec && draft.why, piece && 'Кусочек прототипа из хаба'].filter(Boolean).join('. '), base_n = card?.latest_n ?? 0
+        const r = piece ? await api('POST', `/screens/${encodeURIComponent(id)}/piece`, { base_n, files: body, replace: true, why, ...(spec ? { spec: draft.spec } : {}) }) : await api('POST', `/screens/${encodeURIComponent(id)}/editions`, { base_n, spec: draft.spec, why })
+        if (piece) count.pieces++
+        if (spec) count.specs++
+        log(`${id}: ${[piece && 'кусочек', spec && 'ТЗ'].filter(Boolean).join(' и ')}, предложена редакция ${r.n}`)
+      } catch (e: any) { failed++; log(`${id}: не загружено. ${e.message}`) }
     }
+    if (pieces.size + specs.size) log(`Кусочков: ${count.pieces}, ТЗ: ${count.specs}, без изменений: ${count.same}`)
+    if (count.later.length) log(`ТЗ этих экранов поменяли после черновика, их не трогал: ${count.later.map((x) => `№${x}`).join(', ')}`)
   } finally { auth.logout(token) }
   if (failed) throw new Error(`Не загружено файлов: ${failed}`)
 }

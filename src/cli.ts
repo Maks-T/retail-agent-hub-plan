@@ -167,7 +167,7 @@ try {
   npm run cli -- processes <файл.penpot>   схемы процессов из Penpot: проверить, с yes в конце записать
   npm run cli -- blocks                    блоки из «Ведомости» и «Спринтов» в план: показать, с yes перенести
   npm run cli -- processes clean           убрать листы «Как в прототипе» и комментарии на них: показать, с yes убрать
-  npm run cli -- load                      занести в платформу файлы из папки inbox хаба: таблицы, ui-kit.html, кусочки pieces/34/…
+  npm run cli -- load                      занести в платформу файлы из папки inbox хаба: таблицы, ui-kit.html, кусочки pieces/34/…, ТЗ specs/34.json
   npm run cli -- screen delete <номер>     удалить тестовый экран со всем содержимым
   npm run cli -- clean <номер>             очистить обсуждения экрана, ТЗ останется
   npm run cli -- token list                список токенов

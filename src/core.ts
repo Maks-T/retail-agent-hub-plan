@@ -195,7 +195,8 @@ export class Core {
         actual_n: actual?.n ?? null,
         open: open ? { id: open.id, n: open.n, author: open.author, at: open.at, votes: v.map((x) => ({ user_id: x.user_id, vote: x.vote })) } : null,
         backlog: later.get(s.id) ?? null,
-        waits_me: !!(me?.canVote && !later.has(s.id) && open && !v.some((x) => x.user_id === me.id)),
+        // data и app: технические части прототипа, ТЗ у них нет, голосовать не за что
+        waits_me: !!(me?.canVote && !later.has(s.id) && s.id !== APP && s.id !== DATA && open && !v.some((x) => x.user_id === me.id)),
         themes: themes.get(s.id) ?? [],
         theme_polls: asked.filter((p) => p.screen_id === s.id).map((p) => ({ id: p.id as number, poll_id: p.poll_id as number, title: p.title as string })),
         phone_sha: cur?.phone_sha ?? null,

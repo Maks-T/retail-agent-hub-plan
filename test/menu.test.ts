@@ -147,10 +147,16 @@ test('«Согласование»: процесс целиком, что меш
   await s.call('andrey', 'POST', '/api/screens/41/editions', { base_n: await s.latest('41'), spec: { goal: 'x', ask: ['Кому вернуть?'] }, why: 'вопрос' })
   const e129 = s.app.core.getScreen('129').proposal!.id
   await s.call('andrey', 'POST', `/api/editions/${e129}/vote`, { vote: 'no', reason: 'Не так' })
-  const p = await open('vitaly'), part = (t: string) => p.locator('.agr', { has: p.getByRole('heading', { name: t, exact: true }) })
+  s.app.core.createScreen(s.app.core.users.get('maxim')!, { id: '300', title: 'Лишний', group: 'Все', skip: true, why: 'Пока не нужен' })
+  const p = await open('vitaly'), part = (t: string) => p.locator('.panel', { has: p.getByRole('heading', { name: t, exact: true }) })
   await p.goto(`${s.base}/#/review`)
   const one = part('П1. Заказ')
   await one.getByText('Согласовано 0 из 4').waitFor()
+  // счётчик обещает ровно то, за что здесь можно проголосовать: технических data и app в нём нет
+  await part('Предложено не делать').getByText('№300').waitFor()
+  const picks = await p.locator('[data-pick]:not([disabled])').evaluateAll((all: any[]) => [...new Set(all.map((x) => x.dataset.pick))].length)
+  await p.getByText(new RegExp(`Вашего ответа ждут: ${picks}\\. Нужны все трое\\. Ещё 1 экран пока не согласовать`)).waitFor()
+  assert.equal(await p.getByRole('link', { name: /Согласование/ }).locator('.num').innerText(), String(picks))
   await one.getByText('Вопросов: 1').waitFor(); await one.getByText('Открытых веток: 2').waitFor(); await one.getByText('С возражением: 1').waitFor()
   await one.getByText('Осталось согласовать: 4').click()
   await one.locator('.rev', { hasText: '№41' }).getByText('1 открытый вопрос').waitFor()

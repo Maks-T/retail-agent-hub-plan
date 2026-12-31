@@ -414,7 +414,8 @@ function setSide(w, save) {
 /** Подвижная граница панели. set получает ширину, save: движение закончено. */
 const gripView = ({ label, min, max, get, set, step, double, from }) => {
   let moved = false
-  const g = h('div', { cls: 'grip', role: 'separator', tabIndex: 0, 'aria-orientation': 'vertical', 'aria-label': label, 'aria-valuemin': String(min), 'aria-valuemax': String(max), 'aria-valuenow': String(get()), title: 'Потяните, чтобы изменить ширину. Двойное нажатие сворачивает',
+  // data-draft: перерисовка страницы вернёт сюда фокус, двигать с клавиатуры можно без перерыва
+  const g = h('div', { cls: 'grip', role: 'separator', tabIndex: 0, 'data-draft': `grip:${label}`, 'aria-orientation': 'vertical', 'aria-label': label, 'aria-valuemin': String(min), 'aria-valuemax': String(max), 'aria-valuenow': String(get()), title: 'Потяните, чтобы изменить ширину. Двойное нажатие сворачивает',
     onpointerdown: (e) => { e.preventDefault(); moved = false; g.setPointerCapture(e.pointerId); document.documentElement.classList.add('moving') },
     onpointermove: (e) => { if (g.hasPointerCapture(e.pointerId)) { moved = true; set(from(e.clientX)) } },
     onlostpointercapture: () => { document.documentElement.classList.remove('moving'); if (moved) set(get(), true) },
@@ -433,9 +434,11 @@ function gripOf({ label, name, min, max, start, fold }) {
   return (g = gripView({ label, min, max, get: () => w, set, from: (x) => innerWidth - x, double: fold, step: (d) => set(w - d, true) }))
 }
 setSide((() => { try { return Number(localStorage.getItem('side')) || WIDE } catch { return WIDE } })())
+/** За что человек может проголосовать прямо сейчас: ТЗ есть и вопросов в нём нет. */
+const canAgree = (s) => s.waits_me && s.questions === 0 && (s.has_spec || s.skip)
 function shell(tab, ...content) {
   document.body.classList.toggle('pro', tab === 'schemes' && !!content.find((x) => x?.classList?.contains('pbody')))
-  const waits = S.list.filter((s) => s.waits_me).length + S.list.reduce((n, s) => n + s.polls_wait_me + s.theme_polls.length, 0)
+  const waits = S.list.filter(canAgree).length + S.list.reduce((n, s) => n + s.polls_wait_me + s.theme_polls.length, 0)
   // замечание, которое ждёт меня, бывает и обращением: считаем один раз
   const calls = new Set([...S.mentions.map((x) => x.note_id), ...S.issues.filter((x) => x.waits_me).map((x) => x.id)]).size
   if (tab === 'kit') tab = 'proto'
@@ -467,7 +470,7 @@ function shell(tab, ...content) {
   if (focus) {
     const el = $app.querySelector(`[data-draft="${CSS.escape(focus)}"]`)
     el?.focus({ preventScroll: true })
-    if (el && sel[0] !== null) el.setSelectionRange(...sel)
+    if (el?.setSelectionRange && sel[0] != null) el.setSelectionRange(...sel)
   }
 }
 
@@ -481,38 +484,6 @@ const badge = (s) => s.skip ? h('span', { cls: 'tag no' }, ic('ban'), s.state ==
 // ---------- экраны ----------
 const FICON = { theme: 'layers', all: 'map', me: 'user', ok: 'review', chg: 'branch', ask: 'help', poll: 'poll', nospec: 'nofile', dev: 'code', later: 'archive', open: 'talk', done: 'check' }
 const openMarks = (s) => s.marks.ask + s.marks.fix + s.marks.gap
-const FILTERS = [
-  ['all', 'Все', () => true],
-  ['me', 'Ждут меня', (s) => s.waits_me],
-  ['ok', 'Согласованы', (s) => s.state === 'accepted' || s.state === 'changing'],
-  ['chg', 'Есть изменение', (s) => s.state === 'changing'],
-  ['ask', 'Есть вопросы', (s) => s.questions + openMarks(s) > 0],
-  ['poll', 'Опросы', (s) => s.polls > 0],
-  ['nospec', 'Без ТЗ', (s) => !s.has_spec && !s.skip && !s.backlog],
-  ['dev', 'В разработке', (s) => s.dev === 'doing' || s.dev === 'review'],
-  ['later', 'Бэклог', (s) => !!s.backlog],
-]
-const byPrio = (s) => S.prio === '' || (S.prio === 'any' ? s.priority !== null : s.priority === Number(S.prio))
-const filterFn = () => FILTERS.find((f) => f[0] === S.filter)[2]
-/** Отсюда и до mapFilter: только для flow.js, уйдёт вместе с ним. */
-const mapSwitch = (flow) => h('nav', { cls: 'seg mapsw', 'aria-label': 'Вид карты' }, [['map', 'Карточки', '#/', !flow], ['flow', 'Схема', '#/flow', flow]].map(([i, t, href, on]) => h('a', { cls: 'chip', href, 'aria-current': on ? 'page' : null }, ic(i), t)))
-const prioSelect = (onchange) => {
-  const prios = [...new Set(S.list.map((s) => s.priority).filter((p) => p !== null))].sort((a, b) => a - b)
-  const sel = h('select', { 'aria-label': 'Приоритет', onchange: () => { S.prio = sel.value; onchange() } }, h('option', { value: '' }, 'Любой приоритет'), h('option', { value: 'any' }, 'Только с приоритетом'), prios.map((p) => h('option', { value: String(p) }, `Приоритет ${p}`)))
-  sel.value = S.prio
-  return sel
-}
-/** Для схемы: какие экраны подходят под фильтр (null, если фильтра нет), и сами поля. */
-const mapFilter = {
-  ids: () => (S.filter === 'all' && S.prio === '' && !S.found ? null : new Set(S.list.filter((s) => (!S.found || S.found.has(s.id)) && byPrio(s) && filterFn()(s)).map((s) => s.id))),
-  controls: (onchange) => {
-    const base = S.list.filter((s) => isScreen(s.id) && (!S.found || S.found.has(s.id)) && byPrio(s))
-    const f = h('select', { 'aria-label': 'Фильтр', onchange: () => { S.filter = f.value; onchange() } }, FILTERS.filter(([id]) => id !== 'me' || S.me.canVote).map(([id, label, fn]) => h('option', { value: id }, id === 'all' ? 'Все экраны' : `${label}: ${base.filter(fn).length}`)))
-    f.value = S.filter
-    return [f, prioSelect(onchange), S.found && h('span', { cls: 'fq' }, h('span', { cls: 'cut' }, `Поиск: ${S.q.trim()}`), h('button', { type: 'button', 'aria-label': 'Убрать поиск', onclick: () => { S.q = ''; S.found = null; onchange() } }, ic('x')))]
-  },
-  clear: () => { S.filter = 'all'; S.prio = ''; S.q = ''; S.found = null },
-}
 /** Этапы экрана по порядку: [ключ, название, процент]. Процент приходит с сервера. */
 const STEPS = [['empty', 'ТЗ нет', 0], ['spec', 'ТЗ написано', 10], ['agreed', 'ТЗ согласовано', 25], ['doing', 'В работе', 50], ['review', 'На проверке', 80], ['done', 'Готово', 100]]
 const stepName = (k) => STEPS.find((x) => x[0] === k)[1]
@@ -1789,7 +1760,7 @@ const blockInfo = (s) => { const b = s.block; return h('div', { cls: 'blockinfo'
 /** Общее согласие: голоса уходят за редакции экранов, отдельного голоса за блок или процесс нет. */
 function agreeSet({ title, what, screens, talks = 0, quiet }) {
   const list = screens.map((x) => S.list.find((y) => y.id === x.id)).filter((x) => x && !x.skip), all = list.filter((x) => S.me.canVote && x.waits_me)
-  const can = all.filter((x) => x.questions === 0 && x.has_spec), not = all.filter((x) => !can.includes(x)), why = (x) => (x.questions ? 'есть открытый вопрос' : 'нет ТЗ')
+  const can = all.filter(canAgree), not = all.filter((x) => !can.includes(x)), why = (x) => (x.questions ? 'есть открытый вопрос' : 'нет ТЗ')
   const done = list.filter((x) => x.state === 'accepted').length
   const go = act(async () => {
     if (!(await ask(`Согласовать ${what} «${title}»?`, `Экранов: ${can.length} (${can.map((x) => `№${x.id}`).join(', ')}). Вы подтверждаете, что прочитали их ТЗ и посмотрели прототип.${not.length ? ` Не войдут: ${not.map((x) => `№${x.id}, ${why(x)}`).join('; ')}.` : ''}${talks ? ` Открытых веток: ${talks}. Согласию они не мешают, но посмотрите их.` : ''}`, { label: 'Прочитал и согласен' }))) return
@@ -2114,8 +2085,6 @@ function jump(at) {
   el.classList.add('hit')
   setTimeout(() => el.classList.remove('hit'), 3000)
 }
-/** Чем пользуется страница «Схема»: она лежит отдельно и грузится, только когда её открыли. */
-const FLOW = { startTheme, mapSwitch, mapFilter, copyText, S, h, ic, api, act, act2, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, linkDialog, redraw: () => view.render() }
 const isGuestMe = () => !!S.me.guest || (S.me.human && !S.me.canVote)
 /** Собранный прототип: грузится, когда его открыли. */
 let playing = null
@@ -2140,17 +2109,15 @@ async function route(keep = false) {
   try {
     if (m) render = await (m[2] === 'edit' && S.me.canVote ? editPage : screenPage)(decodeURIComponent(m[1]))
     else if (path === '/new' && S.me.canVote) render = await editPage(null)
-    else if (path === '/review' && S.me.canVote) render = await (await import('/agree.js')).agreePage({ S, h, ic, api, act, ask, shell, toast, plural, full, url, refresh, zoom, badge, specView, fieldsOf, openMarks, agreeSet, name })
+    else if (path === '/review' && S.me.canVote) render = await (await import('/agree.js')).agreePage({ S, h, ic, api, act, ask, shell, toast, plural, full, url, refresh, zoom, badge, specView, fieldsOf, openMarks, agreeSet, canAgree, name })
     else if (/^\/screens(\/|$)/.test(path)) render = await (await import('/screens.js')).screensPage({ S, h, ic, api, shell, toast, plural, isScreen, KIT, card, prefs }, path)
     else if (/^\/project(\/(graph|board|b-\d+))?$/.test(path)) render = await (await projectKit()).projectPage(PROJECT, path)
     else if (path === '/tables') render = await tablesPage()
     else if (/^\/tables\/[a-z0-9-]+$/.test(path)) render = await tablePage(path.slice(8))
     else if (path === '/guide') render = await guidePage()
     else if (path === '/settings') render = await settingsPage()
-    // вид «Схема» убран: сюда не пускает routes.js, код удалит этап 5
-    else if (/^\/flow(\/(all|g-(\d+|none)|s-[^/]+|p-[^/]+))?$/.test(path)) render = await (await import('/flow.js')).flowPage(FLOW, path)
     else if (/^\/play(\/|$)/.test(path)) { await (await playKit()).open(path); render = await protoPage() }
-    else if (/^\/schemes(\/[^/]+){0,2}$/.test(path)) render = await (await schemesKit()).schemesPage({ S, h, ic, api, act, shell, full, url, menu, combo, toast, threadView, noteForm, gripOf, plural, refresh, agreeSet, moved: () => { oldHash = location.hash; if (view) view.key = location.hash.slice(1) } }, path)
+    else if (/^\/schemes(\/[^/]+){0,2}$/.test(path)) render = await (await schemesKit()).schemesPage({ S, h, ic, api, act, shell, full, url, menu, combo, toast, threadView, noteForm, gripOf, plural, refresh, agreeSet, canAgree, specView, fieldsOf, objectDialog, name, moved: () => { oldHash = location.hash; if (view) view.key = location.hash.slice(1) } }, path)
     else if (path === '/proto' || path === '/proto/old') render = await protoPage(path === '/proto/old')
     else if (/^\/t\/\d+(\/(note|poll)-\d+)?$/.test(path)) render = await (await themeKit()).page(path.split('/')[2])
     else if (/^\/talk(\/|$)/.test(path)) render = await talkPage(path)
@@ -2199,7 +2166,6 @@ function connect(again) {
       if (d.status === 'filled') { toast(`Агент заполнил черновик экрана №${d.screen_id}`); if (!view?.editing) refresh().catch(() => {}) }
       return
     }
-    if (d.type === 'places') { if (d.by === S.me.id || !view?.key.startsWith('/flow') || document.querySelector('dialog[open],:popover-open,.cv.busy,.fpop,.finl:focus-within')) return; route(true); return }
     if (d.type === 'storage') { S.storage = d.storage; if (!view?.editing) view?.render(); return }
     const e = d.event
     if (e.actor !== S.me.id) {
@@ -2207,8 +2173,7 @@ function connect(again) {
       if (view?.editing && view.key.startsWith(`/s/${encodeURIComponent(e.screen_id)}/`) && ['proposed', 'accepted', 'rejected'].includes(e.kind)) toast(`${name(e.actor)}: ТЗ этого экрана изменилось. Скопируйте свой текст и откройте экран заново`)
     }
     clearTimeout(liveTimer)
-    // пока на схеме отвечают на вопрос рядом с карточкой, страницу не перерисовываем совсем
-    const live = () => { if (document.querySelector('.fpop,.finl:focus-within')) liveTimer = setTimeout(live, 1500); else if (!document.querySelector('dialog[open],:popover-open,.bcard.drag,.marking,.cv.busy') && !S.busyFiles && ![...document.querySelectorAll('video')].some((v) => !v.paused)) refresh().catch(() => {}); else liveTimer = setTimeout(() => refresh().catch(() => {}), 5000) }
+    const live = () => { if (!document.querySelector('dialog[open],:popover-open,.bcard.drag,.marking') && !S.busyFiles && ![...document.querySelectorAll('video')].some((v) => !v.paused)) refresh().catch(() => {}); else liveTimer = setTimeout(() => refresh().catch(() => {}), 5000) }
     liveTimer = setTimeout(live, 300)
   }
 }

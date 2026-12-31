@@ -193,6 +193,32 @@ test('согласовать процесс: номера экранов, воп
   await p.context().close()
 })
 
+test('согласовать рядом с прототипом: ТЗ экрана, «Согласен, дальше», остальные по порядку', { skip }, async () => {
+  const p = await open('andrey', 1280, 900), votes = (id: string) => s.app.core.getScreen(id).proposal!.votes.filter((v: any) => v.user_id === 'andrey').length
+  await p.goto(`${s.base}/#/review`)
+  await p.locator('.agr', { hasText: 'П1. Заказ' }).getByRole('link', { name: 'Смотреть по одному' }).click()
+  await inside(p).getByText('№101. Дрель').waitFor()
+  await p.locator('.pspec').getByRole('heading', { name: '№32. Список заказов' }).waitFor()
+  await p.locator('.pspec').getByText('Проверка 32').waitFor()
+  await p.locator('.pspec').getByText(/Согласны: Виталий/).waitFor()
+  await p.getByRole('button', { name: 'Согласен, дальше №34' }).click()
+  await inside(p).getByRole('heading', { name: 'Выдача заказа' }).waitFor()
+  await p.locator('.pspec').getByRole('heading', { name: '№34. Выдача и оплата' }).waitFor()
+  assert.deepEqual([votes('32'), votes('34')], [1, 0])
+  // №41 с открытым вопросом в очередь не попал
+  await p.getByRole('button', { name: 'Согласен', exact: true }).click()
+  await p.getByText('В этом процессе вашего ответа ничего не ждёт.').waitFor()
+  assert.equal(votes('34'), 1)
+  // не согласен: то же окно возражения, что на карточке
+  await p.context().close()
+  const m = await open('maxim', 390, 844, { hasTouch: true, isMobile: true })
+  await m.goto(`${s.base}${P}/p-34?spec=1`)
+  await m.locator('.pspec').getByRole('button', { name: 'Не согласен' }).tap()
+  await m.locator('dialog[open]').waitFor()
+  assert.equal(await m.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+  await m.context().close()
+})
+
 test('телефон: прототип на всё окно, обсуждение снизу, с клавиатуры тоже', { skip }, async () => {
   const p = await open('maxim', 390, 844, { hasTouch: true, isMobile: true })
   await p.goto(`${s.base}${P}/p-34`)
@@ -230,8 +256,16 @@ test('нет кусочков и нет службы: страница объя�
   await p.goto(`${s.base}/#/news`); await p.goto(`${s.base}${P}/p-`)
   await p.getByRole('heading', { name: 'Прототип сейчас не открыть' }).waitFor()
   await p.getByText('Служба сборки сейчас не отвечает. Схема и обсуждение работают.').waitFor()
+  // без прототипа ТЗ всё равно читают и согласуют
+  await p.goto(`${s.base}/#/schemes/${encodeURIComponent('П4')}/p-77?spec=1`)
+  await p.locator('.pspec').getByRole('heading', { name: '№77. Пустой' }).waitFor()
+  await p.locator('.pspec').getByRole('button', { name: 'Согласен', exact: true }).click()
+  await p.locator('.pspec').getByText('Ждёт остальных').waitFor()
+  assert.equal(s.app.core.getScreen('77').proposal!.votes.length, 1)
+  await p.goto(`${s.base}${P}/p-`)
   await p.getByRole('button', { name: 'Схема', exact: true }).click()
   await p.locator('#scheme text').first().waitFor()
+  await p.getByRole('button', { name: /^Обсуждение \d/ }).first().click()
   await p.locator('.ppan .bubble', { hasText: 'О шаге' }).waitFor({ state: 'attached' })
   assert.deepEqual(errors, [])
   await p.context().close()
