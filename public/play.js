@@ -30,7 +30,7 @@ export default function play(K) {
       said: (e) => {
         // у изолированной рамки нет адреса, поэтому сверяем само окно
         if (e.source !== frame.contentWindow || String(e.data?.proto) !== String(build.n)) return
-        if (e.data.ready) me.ready?.()
+        if (e.data.ready) { me.start?.(); me.ready?.() }
         if (e.data.at && typeof e.data.at.id === 'string') place(e.data.at)
         me.more?.(e.data)
       },
@@ -51,6 +51,7 @@ export default function play(K) {
     }
     now = me
     addEventListener('message', me.said)
+    stages(me, build.later)
     talk(me)
     if (want.note) me.ready = () => showNote(me, want.id, want.note).catch((e) => toast(e.message))
     document.documentElement.classList.add('playing')
@@ -58,6 +59,15 @@ export default function play(K) {
     if (small()) me.el.classList.add('folded')
   }
 
+  /** «Первый запуск» прячет экраны блоков «после запуска». Пока блоков в плане нет, переключателя тоже нет. */
+  let first = false
+  function stages(me, later) {
+    if (!later?.length) return
+    const tell = () => me.send({ later: first ? later : [] })
+    const seg = h('div', { cls: 'seg', role: 'group', 'aria-label': 'Какие экраны показать' }, [[true, 'Первый запуск'], [false, 'Всё']].map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(first === v), onclick: (e) => { first = v; for (const b of seg.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); tell() } }, t)))
+    me.tools.append(seg)
+    me.start = tell
+  }
   /** Комментарий к месту на экране: прототип присылает только экран, состояние и точку. */
   function talk(me) {
     const box = h('form', { cls: 'pnote', hidden: true })

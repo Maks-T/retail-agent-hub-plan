@@ -98,6 +98,12 @@ try {
     console.log(`Вернуть всё, как было до удаления (более поздняя работа пропадёт):\nsystemctl stop plan-app && cat ${copy} > ${config.dbPath} && systemctl start plan-app`)
   } else if (cmd === 'plan') {
     console.log(new Core(db, [...users.values()]).plan.markdown() || 'План пуст')
+  } else if (cmd === 'archive') {
+    const core = new Core(db, [...users.values()])
+    const who = [...users.values()].find((u) => u.human && u.canDev)!
+    const r = core.plan.update(who, [{ op: 'archive' }], 'Вместо приоритетов теперь блоки', sub !== 'yes')
+    console.log(r.changes.join('\n').replaceAll(', «', '\n  «'))
+    console.log(sub === 'yes' ? '\nПеренесено. Экраны, ТЗ и обсуждения не изменились. Вернуть: страница «План», «Архив»' : '\nЭто проверка, ничего не изменилось. Перенести: plan archive yes')
   } else if (cmd === 'load') {
     await load(config, db, auth)
   } else if (cmd === 'guide' && sub) {
@@ -115,6 +121,7 @@ try {
   npm run cli -- token add <агент>         новый токен и инструкция: ${[...users.values()].filter((u) => !u.human).map((u) => u.id).join(', ')}
   npm run cli -- guide <участник>          инструкция без пароля и токена
   npm run cli -- plan                      план: приоритеты, сроки, готовность
+  npm run cli -- archive                   что уйдёт в архив плана, archive yes: перенести
   npm run cli -- load                      занести в платформу файлы из папки inbox хаба
   npm run cli -- screen delete <номер>     удалить тестовый экран со всем содержимым
   npm run cli -- clean <номер>             очистить обсуждения экрана, ТЗ останется

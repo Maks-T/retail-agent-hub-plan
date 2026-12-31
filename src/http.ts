@@ -172,7 +172,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   }
   const buildView = (b: Build, me: User, via: string) => {
     const url = `${cfg.publicUrl}/#/play/${b.screen ? encodeURIComponent(b.screen) : ''}?build=${b.n}`
-    return { ...builds.view(b), url, ...(via === 'token' ? { download_url: cfg.publicUrl + auth.sign('GET', `/builds/${b.n}/raw`, me), ...(b.screen && isScreen(b.screen) ? { shots: shotsCommand(b, b.screen, me) } : {}) } : {}) }
+    return { ...builds.view(b), later: core.plan.afterLaunch(), url, ...(via === 'token' ? { download_url: cfg.publicUrl + auth.sign('GET', `/builds/${b.n}/raw`, me), ...(b.screen && isScreen(b.screen) ? { shots: shotsCommand(b, b.screen, me) } : {}) } : {}) }
   }
   /** Собранный прототип отдаём только в рамку на странице платформы: без неё переход на чужой адрес не остановить. */
   const sendBuild = async (req: IncomingMessage, res: ServerResponse, n: number, raw: boolean) => {
@@ -288,7 +288,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       throw new AppError(400, 'format: md, json или zip')
     }
 
-    if (key === 'GET /builds') { const b = builds.last(); return json(res, 200, { ready: await builds.ready(), guest: isGuest(me), last: b && buildView(b, me, via), list: builds.list() }) }
+    if (key === 'GET /builds') { const b = builds.last(); return json(res, 200, { ready: await builds.ready(), guest: isGuest(me), last: b && buildView(b, me, via), list: builds.list(), later: core.plan.afterLaunch() }) }
     if (key === 'POST /builds') { const b = await body(req); if (b.check !== undefined) return json(res, 200, await builds.check(me, String(b.check))); const r = await builds.make(me, b.draft === undefined ? undefined : String(b.draft)); return json(res, 200, { fresh: r.fresh, build: buildView(r.build, me, via) }) }
     const bm = p.match(/^\/builds\/(\d+)(\/publish)?$/)
     const bs = p.match(/^\/builds\/(\d+)\/shots$/)

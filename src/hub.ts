@@ -74,6 +74,7 @@ export class Hub {
     this.put('plan.md', this.core.plan.markdown())
     for (const t of this.core.tables.files()) this.put(`tables/${t.id}.tsv`, toTsv(t.grid))
     for (const t of this.core.tables.dump()) this.put(`tables/${t.id}.json`, JSON.stringify(t) + '\n')
+    for (const [file, list] of [['blocks.json', this.core.plan.blocks()], ['plan-archive.json', this.core.plan.archive()]] as const) if (list.length || existsSync(join(this.dir, file))) this.put(file, JSON.stringify(list, null, 1) + '\n')
     const later = this.core.plan.backlog()
     if (later.length || existsSync(join(this.dir, 'backlog.jsonl'))) this.put('backlog.jsonl', this.lines(later))
     const links = this.core.links.dump()
@@ -229,6 +230,8 @@ export function restore(db: Db, dir: string) {
     for (const t of read('tables', '.json')) core.tables.load(JSON.parse(t)), count.tables++
     const plan = join(dir, 'plan.json')
     if (existsSync(plan)) core.plan.load(JSON.parse(readFileSync(plan, 'utf8')))
+    const extra = (f: string) => (existsSync(join(dir, f)) ? JSON.parse(readFileSync(join(dir, f), 'utf8')) : [])
+    core.plan.loadBlocks(extra('blocks.json'), extra('plan-archive.json'))
     const later = join(dir, 'backlog.jsonl')
     if (existsSync(later)) for (const b of jsonl(readFileSync(later, 'utf8'))) ins('backlog', b)
     const links = join(dir, 'links.jsonl')

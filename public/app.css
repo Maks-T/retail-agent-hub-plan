@@ -651,3 +651,6 @@ input[type=search]+.chips{margin-top:12px}
 .looks figure{min-width:0;margin:0}
 .looks figcaption{margin-bottom:6px;color:var(--mute);font-size:13px}
 .looks img{display:block;width:100%;max-width:360px;height:auto;border:1px solid var(--line);border-radius:12px;background:#fff}
+.blockinfo{display:grid;gap:6px;justify-items:start;margin:8px 0}
+.blockinfo p{margin:0;white-space:pre-line}
+.blockvote{display:grid;gap:8px;justify-items:start;margin:12px 0}

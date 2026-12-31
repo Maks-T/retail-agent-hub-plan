@@ -46,6 +46,9 @@ export function openDb(path: string): Db {
       status TEXT NOT NULL, spec TEXT NOT NULL, why TEXT NOT NULL, note TEXT NOT NULL, agent TEXT, filled_at TEXT
     );
     CREATE TABLE IF NOT EXISTS stages (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER NOT NULL, title TEXT NOT NULL, due TEXT, note TEXT NOT NULL DEFAULT '', done_at TEXT);
+    -- блок: приоритет с пояснениями. Отдельно от stages, чтобы прежняя версия видела обычный план
+    CREATE TABLE IF NOT EXISTS blocks (stage_id INTEGER PRIMARY KEY, key TEXT, gives TEXT NOT NULL DEFAULT '', ready TEXT NOT NULL DEFAULT '', launch INTEGER NOT NULL DEFAULT 1, depends TEXT NOT NULL DEFAULT '[]', process TEXT NOT NULL DEFAULT '[]');
+    CREATE TABLE IF NOT EXISTS plan_archive (stage_id INTEGER PRIMARY KEY, data TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS stage_screens (stage_id INTEGER NOT NULL REFERENCES stages(id), screen_id TEXT NOT NULL REFERENCES screens(id), PRIMARY KEY (stage_id, screen_id));
     -- отложенные экраны: в плане их нет, ТЗ и обсуждение остаются. back: когда вернуться, was: где стоял
     CREATE TABLE IF NOT EXISTS backlog (screen_id TEXT PRIMARY KEY REFERENCES screens(id), why TEXT NOT NULL, back TEXT NOT NULL DEFAULT '', was TEXT NOT NULL DEFAULT '', by TEXT NOT NULL, at TEXT NOT NULL);

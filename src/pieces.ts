@@ -15,7 +15,7 @@ const LIMIT = { files: 200, bytes: 20 << 20 }
 const CODE_MAX = 200_000
 const NAME = /^[a-z0-9][\w.-]*(\/[a-z0-9][\w.-]*){0,3}$/i
 const IMG = /\.(png|jpe?g|webp|gif|svg)$/i
-const PROCESS = /^П\d{1,2}(\.\d{1,2}){0,2}$|^П\d{1,2}-[ИНВ]\d{1,2}$/
+export const PROCESS = /^П\d{1,2}(\.\d{1,2}){0,2}$|^П\d{1,2}-[ИНВ]\d{1,2}$/
 const list = (v: unknown, name: string, max: number, ok: (x: string) => boolean, how: string, say: (t: string) => void): string[] => {
   if (v === undefined) return []
   if (!Array.isArray(v) || v.length > max || v.some((x) => typeof x !== 'string' || !ok(x))) { say(`${name}: ${how}`); return [] }
@@ -158,11 +158,14 @@ export class Pieces {
   private linkNotes(id: string, opens: Record<string, string>) {
     const low = (x: string) => x.replace(/\s+/g, ' ').trim().toLocaleLowerCase('ru')
     const mine = this.core.links.list().filter((l) => l.from === id)
-    return Object.entries(opens).flatMap(([k, to]) => {
+    const key = this.core.plan.blockOf(id)
+    const block = this.contract(this.current(id, true)!.sha)?.block
+    const apart = key && block !== key ? [`block: в плане экран стоит в блоке «${key}», в кусочке ${block ? `«${block}»` : 'не указан'}. Главный план`] : []
+    return apart.concat(Object.entries(opens).flatMap(([k, to]) => {
       const same = mine.filter((l) => low(l.action) === low(k))
       if (!same.length || same.some((l) => l.to === to)) return []
       return [`Кнопка «${k}»: в связях платформы ведёт ${same[0].to ? `на №${same[0].to}` : 'никуда'}, в кусочке на №${to}. Поправьте одно из двух`]
-    })
+    }))
   }
 
   /** Новая редакция с изменённым кусочком. files меняет файлы целиком (null удаляет), edits правит текст точечно. */

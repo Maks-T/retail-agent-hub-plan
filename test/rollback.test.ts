@@ -38,6 +38,13 @@ test('прежняя версия работает на новой базе и �
   let s = await site(hub, db)
   await s.fill()
   await s.agree('32', '34')
+  const parts = JSON.stringify(s.app.builds.compose())
+  s.app.core.db.prepare("INSERT INTO builds VALUES (1, 'main', NULL, 'k', ?, '{}', '[]', 1, 1, 'maxim', '2026-12-31T00:00:00.000Z')").run(parts)
+  s.app.core.addNote(s.app.core.users.get('maxim')!, '34', 'Место', [], null, undefined, undefined, undefined, undefined, { build: 1, state: 'paid', x: 0.5, y: 0.5 })
+  const plan = (ops: object[]) => s.app.core.plan.update(s.app.core.users.get('maxim')!, ops)
+  plan([{ op: 'add', title: 'Прежний', screens: ['34'] }])
+  plan([{ op: 'archive' }])
+  plan([{ op: 'add', title: 'Заказы', key: 'orders', gives: 'Выдача', launch: false, screens: ['34'] }])
   s.app.hub.writeAll()
   const n = s.app.core.listScreens().length
   await s.app.close()
@@ -47,6 +54,7 @@ test('прежняя версия работает на новой базе и �
   // вернулись на новую: кусочки на месте, правка прежней версии тоже
   s = await site(hub, db)
   for (const id of ORDER) assert.ok(s.app.pieces.current(id), id)
+  assert.deepEqual([s.app.core.plan.blocks()[0].key, s.app.core.plan.archive()[0].title, s.app.builds.last()!.n, s.app.core.getScreen('34').notes[0].place!.state], ['orders', 'Прежний', 1, 'paid'])
   assert.match(s.app.core.getScreen('41').actual!.spec.goal, /прежней версии/)
   await s.app.close()
 })
