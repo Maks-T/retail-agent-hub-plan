@@ -12,7 +12,7 @@
     "cli": "node src/cli.ts",
     "test": "node --test test/*.test.ts"
   },
-  "released": "2026-12-31T19:26:11.751Z",
+  "released": "2026-12-31T21:09:59.386Z",
   "dependencies": {
     "@babel/parser": "8.1.9",
     "esbuild": "0.28.2",
