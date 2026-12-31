@@ -230,7 +230,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     }
     if (key === 'GET /me') return json(res, 200, { me, users: [...core.users.values()], shot_owners: core.shotOwners().map((u) => u.id), seen: core.seen(me), last_event: core.events(0, 1).at(-1)?.id ?? 0, storage: hub.state, app })
     if (key === 'GET /plan') return json(res, 200, core.plan.view(me))
-    if (key === 'POST /plan') { const b = await body(req); return json(res, 200, core.plan.update(me, b.ops, b.why, b.dry_run === true)) }
+    if (key === 'POST /plan') { const b = await body(req); return json(res, 200, core.plan.update(me, b.ops, b.why, b.dry_run === true, b.base_v)) }
     if (key === 'GET /tables') return json(res, 200, core.tables.list())
     if (key === 'POST /tables') return json(res, 201, core.tables.create(me, await body(req)))
     const tab = p.match(/^\/tables\/([a-z0-9-]+)(\/file)?$/)

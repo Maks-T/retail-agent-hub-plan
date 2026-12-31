@@ -10,6 +10,7 @@ import { Core } from './core.ts'
 import { openDb } from './db.ts'
 import { guide, guideText } from './guide.ts'
 import { load } from './load.ts'
+import { applyMove, type MoveBlock, readMove } from './move.ts'
 import { Files } from './files.ts'
 import { readSchemes } from './penpot.ts'
 import { Pieces } from './pieces.ts'
@@ -109,6 +110,19 @@ try {
     const r = core.plan.update(who, [{ op: 'archive' }], 'Вместо приоритетов теперь блоки', sub !== 'yes')
     console.log(r.changes.join('\n').replaceAll(', «', '\n  «'))
     console.log(sub === 'yes' ? '\nПеренесено. Экраны, ТЗ и обсуждения не изменились. Вернуть: страница «План», «Архив»' : '\nЭто проверка, ничего не изменилось. Перенести: plan archive yes')
+  } else if (cmd === 'blocks') {
+    const core = new Core(db, [...users.values()])
+    const m = readMove(core), sum = (l: MoveBlock[]) => String(l.reduce((a, b) => a + b.hours, 0)).replace('.', ',')
+    if (core.plan.project.moved) throw new Error(`Блоки уже перенесены ${core.plan.project.moved.slice(0, 10)}`)
+    for (const b of m.blocks) console.log(`${b.n}. ${b.title}: ${String(b.hours).replace('.', ',')} ч, ${b.launch ? `${m.base[b.n].join(' – ')}${b.fresh ? ', с нового дня' : ''}${b.past ? ', срок прошёл: в расчёт не входит, пока не отметите готовность или часы' : ''}` : 'после запуска'}. Экраны: ${b.screens.join(', ') || 'нет'}`)
+    console.log(`\nДо запуска ${sum(m.blocks.filter((b) => b.launch))} ч, после запуска ${sum(m.blocks.filter((b) => !b.launch))} ч`)
+    console.log(`\nЗависимости:\n${m.needs.map((x) => `  ${x.block} ждёт ${x.wait}: ${x.why}`).join('\n')}`)
+    if (m.added.length) console.log(`\nНет в «Спринтах», блок понятен по названию: ${m.added.map((x) => `№${x.id} в ${x.block}`).join(', ')}`)
+    console.log(`\nБез блока, распределите сами: ${m.free.length}\n${m.free.map((x) => `  №${x.id} ${x.title}`).join('\n')}`)
+    if (m.warnings.length) console.log(`\nПроверьте:\n${m.warnings.map((x) => `  ${x}`).join('\n')}`)
+    const old = core.plan.view().stages
+    if (sub === 'yes') { const r = applyMove(core, [...users.values()].find((u) => u.human && u.canDev)!, m); console.log(`\nПеренесено блоков: ${r.blocks}. Прежних приоритетов в архиве: ${r.archived}. ТЗ, голоса и обсуждения не изменились`) }
+    else console.log(`\nВ архив уйдут прежние приоритеты: ${old.length}. Это проверка, ничего не записано. Перенести: plan blocks yes`)
   } else if (cmd === 'processes' && sub) {
     const { schemes, warnings } = readSchemes(readFileSync(sub))
     for (const s of schemes) console.log(`${s.id}. ${s.title}: ${s.sheets.map((x) => `«${x.title}» шагов ${x.nodes.filter((n) => n.kind === 'step').length}, стрелок ${x.edges.length}`).join('; ')}`)
@@ -138,6 +152,7 @@ try {
   npm run cli -- plan                      план: приоритеты, сроки, готовность
   npm run cli -- archive                   что уйдёт в архив плана, archive yes: перенести
   npm run cli -- processes <файл.penpot>   схемы процессов из Penpot: проверить, с yes в конце записать
+  npm run cli -- blocks                    блоки из «Ведомости» и «Спринтов» в план: показать, с yes перенести
   npm run cli -- load                      занести в платформу файлы из папки inbox хаба
   npm run cli -- screen delete <номер>     удалить тестовый экран со всем содержимым
   npm run cli -- clean <номер>             очистить обсуждения экрана, ТЗ останется

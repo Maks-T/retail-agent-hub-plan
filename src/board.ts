@@ -22,6 +22,8 @@ export function board(core: Core, me: User) {
   const old = new Date(Date.parse(now) - DONE_DAYS * 86_400_000).toISOString()
   const stages = new Map<string, Card['stage']>()
   for (const r of core.db.prepare('SELECT x.screen_id, p.n, p.due FROM stages p JOIN stage_screens x ON x.stage_id = p.id WHERE p.done_at IS NULL ORDER BY p.n').all() as Row[]) if (!stages.has(r.screen_id)) stages.set(r.screen_id, { n: r.n, due: r.due, late: !!r.due && r.due < today })
+  // у блоков с часами срок считается
+  for (const s of core.plan.view(me).stages) if (s.work?.end && !s.done) for (const x of s.screens) { const y = stages.get(x.id); if (y?.n === s.n) Object.assign(y, { due: s.work.end, late: s.work.end < today }) }
   const dev = new Map<string, { at: string; to: string; by: string | null }>()
   for (const e of core.db.prepare("SELECT at, actor, screen_id, json_extract(data, '$.to') dst FROM events WHERE kind = 'dev' ORDER BY id").all() as Row[]) dev.set(e.screen_id, { at: e.at, to: e.dst, by: e.dst === 'doing' ? e.actor : (dev.get(e.screen_id)?.by ?? e.actor) })
   const agreed = new Map((core.db.prepare("SELECT screen_id, accepted_at FROM editions WHERE status = 'accepted'").all() as Row[]).map((r) => [r.screen_id, r.accepted_at as string]))

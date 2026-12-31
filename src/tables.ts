@@ -1,4 +1,5 @@
 import type { Core } from './core.ts'
+import { MOVED } from './project.ts'
 import { isScreen, AppError, DEV_LABELS, type User } from './types.ts'
 
 type Row = Record<string, any>
@@ -107,7 +108,7 @@ export class Tables {
       ...Object.entries(AUTO).map(([id, title]) => ({ id, title, auto: true, archived: false, n: null, rows: this.auto(id as keyof typeof AUTO).rows.length, author: null, at: null })),
       ...rows.map((t) => {
         const v = this.last(t.id)!
-        return { id: t.id as string, title: t.title as string, auto: false, archived: !!t.archived, n: v.n as number, rows: JSON.parse(v.data).rows.length as number, author: v.author as string, at: v.at as string }
+        return { id: t.id as string, title: t.title as string, auto: false, moved: !!this.core.plan.project.moved && MOVED.includes(t.id), archived: !!t.archived, n: v.n as number, rows: JSON.parse(v.data).rows.length as number, author: v.author as string, at: v.at as string }
       }),
     ]
   }
@@ -119,7 +120,7 @@ export class Tables {
     const v = n === undefined ? last : (this.db.prepare('SELECT * FROM table_versions WHERE table_id = ? AND n = ?').get(id, n) as Row | undefined)
     if (!v) throw new AppError(404, `Версии ${n} нет: хранятся последние ${KEEP}, более старые есть в истории GitHub`)
     return {
-      id, title: t.title as string, auto: false, archived: !!t.archived, n: v.n as number, latest_n: last.n as number, author: v.author as string, at: v.at as string, why: v.why as string, ...(JSON.parse(v.data) as Grid),
+      id, title: t.title as string, auto: false, moved: !!this.core.plan.project.moved && MOVED.includes(id), archived: !!t.archived, n: v.n as number, latest_n: last.n as number, author: v.author as string, at: v.at as string, why: v.why as string, ...(JSON.parse(v.data) as Grid),
       history: (this.db.prepare('SELECT n, author, at, why, summary FROM table_versions WHERE table_id = ? ORDER BY n DESC').all(id) as Row[]).map((r) => ({ ...r })) as { n: number; author: string; at: string; why: string; summary: string }[],
     }
   }
@@ -159,6 +160,7 @@ export class Tables {
   update(me: User, id: string, p: { base_n?: number; why?: string; text?: string; ops?: TableOp[]; restore_n?: number; title?: string; archived?: boolean }, dry = false) {
     if (Object.hasOwn(AUTO, id)) throw new AppError(409, 'Эта таблица собирается сама: меняйте план или экраны')
     this.may(me)
+    if (this.core.plan.project.moved && MOVED.includes(id)) throw new AppError(409, 'Таблица перенесена в «Проект», здесь она только для чтения. Часы, порядок и сроки меняйте там')
     const cur = this.get(id)
     if (p.base_n !== cur.n) throw new AppError(409, `Таблицу уже изменили или не указан base_n: последняя версия ${cur.n}. Прочитайте её заново`)
     const before: Grid = { columns: cur.columns, rows: cur.rows }

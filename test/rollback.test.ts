@@ -49,7 +49,8 @@ test('прежняя версия работает на новой базе и �
   const plan = (ops: object[]) => s.app.core.plan.update(s.app.core.users.get('maxim')!, ops)
   plan([{ op: 'add', title: 'Прежний', screens: ['34'] }])
   plan([{ op: 'archive' }])
-  plan([{ op: 'add', title: 'Заказы', key: 'orders', gives: 'Выдача', launch: false, screens: ['34'] }])
+  plan([{ op: 'add', title: 'Заказы', key: 'orders', gives: 'Выдача', launch: false, screens: ['34'], hours: 12 }])
+  plan([{ op: 'baseline' }])
   s.app.hub.writeAll()
   const n = s.app.core.listScreens().length
   await s.app.close()
@@ -59,6 +60,7 @@ test('прежняя версия работает на новой базе и �
   // вернулись на новую: кусочки на месте, правка прежней версии тоже
   s = await site(hub, db)
   for (const id of ORDER) assert.ok(s.app.pieces.current(id), id)
+  assert.deepEqual([s.app.core.plan.view().stages.find((x) => x.title === 'Заказы')!.work!.hours, !!s.app.core.plan.project.base], [12, true])
   assert.equal(s.app.core.schemeOf(talk)!.title, 'Выдача и оплата')
   assert.deepEqual([s.app.core.plan.blocks()[0].key, s.app.core.plan.archive()[0].title, s.app.builds.last()!.n, s.app.core.getScreen('34').notes[0].place!.state], ['orders', 'Прежний', 1, 'paid'])
   assert.match(s.app.core.getScreen('41').actual!.spec.goal, /прежней версии/)

@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict'
+import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { Core } from '../src/core.ts'
+import { openDb } from '../src/db.ts'
+import { Hub, restore } from '../src/hub.ts'
+import { applyMove, readMove } from '../src/move.ts'
+import { DEFAULTS } from '../src/project.ts'
+import { schedule, type Work } from '../src/schedule.ts'
+import { root, site, type Site, USERS } from './pieces.ts'
+
+const tmp = mkdtempSync(join(tmpdir(), 'project-'))
+const hub = join(tmp, 'hub')
+const NO_BLOCK = '4а 9а 44а 60 61 64 68 68а 68б 102 103 130 131'.split(' ')
+/** Платформа с таблицами владельца и всеми экранами из «Спринтов». */
+export async function withTables(dir: string, db = ':memory:') {
+  const s = await site(dir, db)
+  const c = s.app.core, me = c.users.get('maxim')!
+  c.now = () => '2026-12-28T09:00:00.000Z'
+  for (const t of ['vedomost', 'sprints', 'sprint-calc', 'calendar']) c.tables.load(JSON.parse(readFileSync(join(root, `test/samples/tables/${t}.json`), 'utf8')))
+  const ids = new Set((c.tables.get('sprints') as any).rows.flatMap((r: string[]) => r[3].split(/[\s,]+/).filter(Boolean)))
+  for (const id of [...ids, ...NO_BLOCK] as string[]) c.createScreen(me, { id, title: `Экран ${id}`, group: 'Все', spec: { goal: 'Цель' } })
+  c.plan.update(me, Array.from({ length: 24 }, (_, i) => ({ op: 'add', title: `Приоритет ${i + 1}`, screens: ['4', '34'] })))
+  return s
+}
+let s: Site
+const plan = (who: string, ops: object[], more: object = {}) => s.call(who, 'POST', '/api/plan', { ops, ...more })
+const view = async () => (await s.call('maxim', 'GET', '/api/plan')).body
+const get = async (n: number) => (await view()).stages[n - 1]
+const at = (d: string) => { s.app.core.now = () => `${d}T09:00:00.000Z` }
+before(async () => { s = await withTables(hub, join(tmp, 'plan.db')) })
+after(async () => { await s.app.close(); rmSync(tmp, { recursive: true, force: true }) })
+const w = (id: number, left: number, x: Partial<Work> = {}): Work => ({ id, left, fresh: false, done: null, began: null, ...x })
+
+test('расчёт: остаток дня, выходные, новый день, факт', () => {
+  const S = { ...DEFAULTS, k: 1, cap: 10 }
+  assert.deepEqual([...schedule([w(1, 15), w(2, 5), w(3, 1)], S, '2026-12-28').values()], [['2026-12-28', '2026-12-29'], ['2026-12-29', '2026-12-29'], ['2026-12-30', '2026-12-30']])
+  assert.deepEqual(schedule([w(1, 3), w(2, 5, { fresh: true })], S, '2026-12-28').get(2), ['2026-12-29', '2026-12-29'])
+  // начало с нового дня не сдвигает, если день и так новый
+  assert.deepEqual(schedule([w(1, 10), w(2, 5, { fresh: true })], S, '2026-12-28').get(2), ['2026-12-29', '2026-12-29'])
+  assert.deepEqual(schedule([w(1, 11)], S, '2026-12-31').get(1), ['2026-12-31', '2027-01-04'])
+  assert.deepEqual(schedule([w(1, 1)], S, '2027-01-01').get(1), ['2027-01-04', '2027-01-04'])
+  assert.deepEqual([...schedule([w(1, 9, { done: ['2026-12-20', '2026-12-24'] }), w(2, 5, { began: '2026-12-22' })], S, '2026-12-28').values()], [['2026-12-20', '2026-12-24'], ['2026-12-22', '2026-12-28']])
+  assert.deepEqual(schedule([w(1, 0), w(2, 1)], S, '2026-12-28').get(2), ['2026-12-28', '2026-12-28'])
+})
+
+test('перенос: даты блоков 3–14 совпали с ведомостью день в день', () => {
+  const m = readMove(s.app.core)
+  assert.deepEqual(m.warnings, [])
+  assert.deepEqual([m.blocks.length, m.blocks.filter((b) => b.launch).reduce((a, b) => a + b.hours, 0), m.blocks.filter((b) => !b.launch).reduce((a, b) => a + b.hours, 0)], [19, 407.5, 91.5])
+  for (const b of m.blocks.filter((x) => x.launch)) assert.deepEqual(m.base[b.n], [b.from, b.to], b.title)
+  assert.equal(m.base[14][1], '2027-02-17')
+  assert.deepEqual([m.blocks.filter((b) => b.fresh).map((b) => b.n), m.blocks.filter((b) => b.past).map((b) => b.n)], [[9], [1, 2]])
+  assert.equal(m.blocks.flatMap((b) => b.screens).length, 97 + 6)
+  assert.deepEqual(m.free.map((x) => x.id), ['4а', '9а', '44а', '102', '103', '130', '131'])
+  // показ ничего не записал
+  assert.equal(s.app.core.plan.view().stages.length, 24)
+})
+
+test('перенос записан: приоритеты в архиве, второй раз нельзя, таблицы закрыты', async () => {
+  const c = s.app.core, me = c.users.get('andrey')!
+  assert.deepEqual(applyMove(c, me, readMove(c)), { archived: 24, blocks: 19 })
+  assert.throws(() => applyMove(c, me, readMove(c)), /уже перенесены/)
+  const v = await view()
+  assert.deepEqual([v.stages.length, v.archive.length, v.archive[0].screens], [19, 24, ['4', '34']])
+  assert.deepEqual([v.project.launch, v.project.base_launch, v.project.lag, v.project.left], ['2027-02-17', '2027-02-17', 0, 359.5])
+  for (const b of v.stages.slice(2, 14)) assert.deepEqual([b.work.start, b.work.end], b.work.base, b.title)
+  // 1 и 2: готовность не подтверждена, в расчёт не входят
+  assert.deepEqual(v.stages.slice(0, 2).map((b: any) => [b.work.aside, b.work.end, b.work.base[1]]), [[true, null, '2026-12-19'], [true, null, '2026-12-26']])
+  assert.deepEqual(v.stages[8].block.depends.map((d: any) => d.title), ['Продажи и касса точки'])
+  assert.match((await s.call('maxim', 'POST', '/api/tables/vedomost', { base_n: 2, ops: [{ op: 'set', row: 1, column: 'Часы', value: '1' }] })).body.error, /перенесена в «Проект»/)
+  assert.equal((await s.call('maxim', 'GET', '/api/tables/vedomost')).body.moved, true)
+})
+
+test('перестановка: проверка показывает сдвиг и ничего не сохраняет', async () => {
+  const id = (await get(9)).stage_id, was = JSON.stringify((await view()).stages)
+  const r = (await plan('maxim', [{ op: 'move', stage_id: id, place: 5 }], { dry_run: true })).body
+  assert.equal(r.saved, false)
+  assert.deepEqual([r.shift.launch.days, r.shift.blocks.find((b: any) => b.stage_id === id).days < -15, r.shift.blocks.length > 4], [0, true, true])
+  assert.match(r.shift.text, /«Заказы» раньше на \d+ д.*Запуск прежний, 17\.02\./)
+  assert.equal(JSON.stringify((await view()).stages), was)
+  assert.match((await plan('maxim', [{ op: 'move', stage_id: id, place: 4 }], { dry_run: true })).body.error, /«Продажи и касса точки»/)
+  assert.equal((await plan('vitaly', [{ op: 'move', stage_id: id, place: 5 }], { dry_run: true })).status, 403)
+})
+
+test('двое правят сразу: устаревший порядок отклоняется', async () => {
+  const v = (await view()).v, id = (await get(13)).stage_id
+  assert.equal((await plan('maxim', [{ op: 'move', stage_id: id, place: 12 }], { base_v: v })).status, 200)
+  assert.equal((await plan('andrey', [{ op: 'move', stage_id: id, place: 13 }], { base_v: v })).status, 409)
+  assert.equal((await plan('andrey', [{ op: 'move', stage_id: id, place: 13 }], { base_v: (await view()).v })).status, 200)
+})
+
+test('от факта: незаконченное не стоит в прошлом, готовое не двигается', async () => {
+  at('2026-12-31')
+  assert.deepEqual([(await view()).project.launch, (await view()).project.lag], ['2027-02-22', 5])
+  const three = (await get(3)).stage_id, four = (await get(4)).stage_id
+  assert.equal((await plan('agent-maxim', [{ op: 'set', stage_id: three, done: true, began: '2026-12-28', ended: '2026-12-29' }])).status, 200)
+  assert.deepEqual([(await get(3)).work.start, (await get(3)).work.end, (await view()).project.launch], ['2026-12-28', '2026-12-29', '2027-02-19'])
+  const r = await plan('agent-maxim', [{ op: 'set', stage_id: four, spent: 20, left: 27, began: '2026-12-29' }])
+  assert.equal(r.body.shift.launch.days < 0, true)
+  const b = await get(4)
+  assert.deepEqual([b.work.start, b.work.spent, b.work.left, b.work.by], ['2026-12-29', 20, 27, 'agent-maxim'])
+  at('2027-03-01')
+  assert.equal((await get(3)).work.end, '2026-12-29')
+  assert.equal((await get(4)).work.end > '2027-03-01', true)
+  at('2026-12-31')
+  // вернули в работу: фактический конец снят
+  await plan('maxim', [{ op: 'set', stage_id: three, done: false }])
+  assert.equal((await get(3)).work.ended, null)
+  await plan('maxim', [{ op: 'set', stage_id: three, done: true, ended: '2026-12-29' }])
+})
+
+test('отказы: права, догадки, ручной срок, будущее', async () => {
+  const id = (await get(5)).stage_id
+  const no = async (who: string, op: object, status: number, re: RegExp) => { const r = await plan(who, [op]); assert.equal(r.status, status, JSON.stringify(r.body)); assert.match(r.body.error, re) }
+  await no('vitaly', { op: 'set', stage_id: id, left: 1 }, 403, /Часы и ход работ/)
+  await no('vitaly', { op: 'settings', cap: 5 }, 403, /Настройки расчёта/)
+  await no('maxim', { op: 'set', stage_id: id, spent: 5 }, 400, /укажите, сколько осталось/)
+  await no('maxim', { op: 'set', stage_id: id, spent: -1, left: 1 }, 400, /число от 0/)
+  await no('maxim', { op: 'set', stage_id: id, due: '2027-01-15' }, 409, /считается из часов/)
+  await no('maxim', { op: 'shift', days: 3 }, 409, /Сдвигать нечего/)
+  await no('maxim', { op: 'set', stage_id: id, began: '2027-05-01' }, 400, /ещё не наступил/)
+  await no('maxim', { op: 'settings', off: ['завтра'] }, 400, /дата вида/)
+  await no('maxim', { op: 'add', title: 'Просто приоритет', hours: 5 }, 400, /только у блока/)
+})
+
+test('блок 1 внесли в расчёт часами, прототип отмечен отдельно, настройки меняют даты', async () => {
+  const one = (await get(1)).stage_id, was = (await view()).project.launch
+  await plan('maxim', [{ op: 'set', stage_id: one, done: true, ended: '2026-12-19' }])
+  assert.equal((await view()).project.launch, was)
+  assert.deepEqual((await get(1)).work.end, '2026-12-19')
+  const two = (await get(2)).stage_id
+  const r = await plan('maxim', [{ op: 'set', stage_id: two, spent: 40, left: 21 }])
+  assert.equal(r.body.shift.launch.days > 0, true)
+  await plan('maxim', [{ op: 'set', stage_id: two, done: true, ended: '2026-12-26' }])
+  await plan('maxim', [{ op: 'set', stage_id: (await get(9)).stage_id, proto: true }])
+  assert.equal((await get(9)).work.proto, '2026-12-31')
+  const slow = await plan('maxim', [{ op: 'settings', cap: 5 }], { dry_run: true })
+  assert.equal(slow.body.shift.launch.days > 30, true)
+  // «после запуска» в дату запуска не входят
+  const last = (await view()).stages.find((x: any) => x.title.startsWith('Аналитика'))
+  assert.equal((await plan('maxim', [{ op: 'set', stage_id: last.stage_id, hours: 900 }])).body.shift.launch.days, 0)
+})
+
+test('восстановление из хаба: часы, порядок и исходный план', async () => {
+  s.app.hub.writeAll()
+  const copy = join(tmp, 'copy')
+  cpSync(hub, copy, { recursive: true })
+  const db = openDb(':memory:')
+  restore(db, copy)
+  const c = new Core(db, USERS)
+  c.now = s.app.core.now
+  assert.deepEqual(c.plan.project.dump(), s.app.core.plan.project.dump())
+  assert.deepEqual(c.plan.view().stages.map((x) => [x.title, x.work]), s.app.core.plan.view().stages.map((x) => [x.title, x.work]))
+  const out = join(tmp, 'out')
+  new Hub(c, out, false).writeAll()
+  assert.equal(readFileSync(join(out, 'project.json'), 'utf8'), readFileSync(join(hub, 'project.json'), 'utf8'))
+})

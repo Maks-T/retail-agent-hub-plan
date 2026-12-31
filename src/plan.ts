@@ -1,11 +1,14 @@
 import type { Core } from './core.ts'
 import { PROCESS } from './pieces.ts'
+import { Project, type WorkFields } from './project.ts'
 import { isScreen, AppError, average, SHARED, type User } from './types.ts'
 
 type Row = Record<string, any>
 export type PlanOp =
-  | ({ op: 'add'; title: string; due?: string | null; note?: string; place?: number; screens?: string[] } & BlockFields)
-  | ({ op: 'set'; stage_id: number; title?: string; due?: string | null; note?: string; done?: boolean } & BlockFields)
+  | ({ op: 'add'; title: string; due?: string | null; note?: string; place?: number; screens?: string[] } & BlockFields & WorkFields)
+  | ({ op: 'set'; stage_id: number; title?: string; due?: string | null; note?: string; done?: boolean } & BlockFields & WorkFields)
+  | { op: 'settings'; k?: number; cap?: number; off?: string[]; start?: string }
+  | { op: 'baseline' }
   | { op: 'archive'; stage_ids?: number[] }
   | { op: 'unarchive'; stage_id: number }
   | { op: 'move'; stage_id: number; place: number }
@@ -40,8 +43,15 @@ class DryRun extends Error {}
 /** План: приоритеты по порядку, у каждого срок и свои экраны. Экран может входить в несколько приоритетов. */
 export class Plan {
   core: Core
+  project: Project
   constructor(core: Core) {
     this.core = core
+    this.project = new Project(core)
+  }
+  day = today
+  /** Номер последней правки плана: по нему видно, что порядок успели изменить. */
+  get v() {
+    return ((this.db.prepare("SELECT max(id) m FROM events WHERE kind = 'plan'").get() as Row).m ?? 0) as number
   }
   private get db() {
     return this.core.db
@@ -116,6 +126,11 @@ export class Plan {
     const NAMES = { key: 'ключ', gives: 'что получит магазин', ready: 'что уже работает', launch: b.launch ? 'нужен до запуска' : 'после запуска', depends: 'зависимости', process: 'шаги схем' }
     return [`«${title}»: ${old ? '' : 'теперь блок, '}${BLOCK.filter((k) => JSON.stringify(old?.[k]) !== JSON.stringify(b[k]) && op[k] !== undefined).map((k) => NAMES[k]).join(', ')}`]
   }
+  private setWork(me: User, id: number, title: string, op: WorkFields) {
+    const out = this.project.set(me, id, title, op, today(this.core.now()))
+    if (out.length && !this.block(id)) throw new AppError(400, `«${title}»: часы бывают только у блока. Задайте поле блока, например gives`)
+    return out
+  }
   private customer(me: User) {
     return me.human && !me.canDev && this.core.shotOwners().some((u) => u.id === me.id)
   }
@@ -144,26 +159,28 @@ export class Plan {
   }
 
   view(me?: User) {
-    const day = today(this.core.now())
+    const day = today(this.core.now()), dates = this.project.dates()
     const screens = new Map(this.core.listScreens(me).map((s) => [s.id, s]))
     let latest: { due: string; n: number } | null = null
     let current = false
     const stages = this.rows().map((r) => {
       const list = this.members(r.id).map((id) => screens.get(id)!)
       const work = list.filter((s) => !s.skip)
-      const done = !!r.done_at
-      const late = !done && !!r.due && r.due < day
-      const soon = !done && !late && !!r.due && r.due <= plus(day, 7)
+      const done = !!r.done_at, work_b = this.project.blockView(r.id, dates)
+      // срок блока с часами считается, а не вводится
+      const due = work_b?.end ?? (r.due as string | null)
+      const late = !done && !!due && due < day
+      const soon = !done && !late && !!due && due <= plus(day, 7)
       const now = !done && !current
       if (now) current = true
       // срок раньше, чем у более важного приоритета
-      const early = !done && !!r.due && !!latest && r.due < latest.due ? latest.n : null
-      if (!done && r.due && (!latest || r.due > latest.due)) latest = { due: r.due, n: r.n }
+      const early = !done && !work_b && !!r.due && !!latest && r.due < latest.due ? latest.n : null
+      if (!done && !work_b && r.due && (!latest || r.due > latest.due)) latest = { due: r.due, n: r.n }
       return {
-        stage_id: r.id as number, n: r.n as number, title: r.title as string, due: r.due as string | null, note: r.note as string, done, done_at: r.done_at as string | null,
+        stage_id: r.id as number, n: r.n as number, title: r.title as string, due, note: r.note as string, done, done_at: r.done_at as string | null,
         status: (done ? 'done' : late ? 'late' : now ? 'now' : soon ? 'soon' : 'next') as 'done' | 'late' | 'now' | 'soon' | 'next',
         due_before_priority: early,
-        block: this.blockView(r.id), total: work.length, accepted: work.filter((s) => s.actual_n !== null).length, ready: work.filter((s) => s.dev === 'done').length, percent: average(work),
+        block: this.blockView(r.id), work: work_b, questions: work.reduce((a, s) => a + s.questions, 0), total: work.length, accepted: work.filter((s) => s.actual_n !== null).length, ready: work.filter((s) => s.dev === 'done').length, percent: average(work),
         screens: list.map((s) => ({ id: s.id, title: s.title, state: s.state, dev: s.dev, step: s.step, percent: s.percent, has_spec: s.has_spec, questions: s.questions, do_not_build: s.skip })),
       }
     })
@@ -174,7 +191,7 @@ export class Plan {
     const moved = this.db.prepare("SELECT DISTINCT kind, screen_id, json_extract(data, '$.to') t FROM events WHERE kind IN ('accepted','dev') AND at >= ?").all(from) as Row[]
     const count = (k: string, t?: string) => moved.filter((e) => e.kind === k && (!t || e.t === t) && isScreen(e.screen_id)).length
     const progress = { percent: average(all), total: all.length, week: { agreed: count('accepted'), doing: count('dev', 'doing'), review: count('dev', 'review'), done: count('dev', 'done') } }
-    return { today: day, progress, stages, without_priority: [...screens.values()].filter((s) => isScreen(s.id) && !used.has(s.id) && !s.skip && !s.backlog).map((s) => s.id), backlog: this.backlog().map((b) => ({ ...b, title: screens.get(b.screen_id)!.title })), archive: this.archive(), changes }
+    return { today: day, v: this.v, project: this.project.view(), progress, stages, without_priority: [...screens.values()].filter((s) => isScreen(s.id) && !used.has(s.id) && !s.skip && !s.backlog).map((s) => s.id), backlog: this.backlog().map((b) => ({ ...b, title: screens.get(b.screen_id)!.title })), archive: this.archive(), changes }
   }
 
   private blockView(id: number) {
@@ -188,9 +205,12 @@ export class Plan {
   }
 
   /** Несколько правок разом: либо все, либо ни одной. dry показывает итог, ничего не сохраняя. */
-  update(me: User, ops: unknown, why?: string, dry = false) {
+  update(me: User, ops: unknown, why?: string, dry = false, base_v?: unknown) {
     if (!me.human && !me.canDev) throw new AppError(403, 'План меняют люди и агент Максима. Напишите предложение комментарием к карточке «общие»')
     if (!Array.isArray(ops) || !ops.length || ops.length > 100) throw new AppError(400, 'Нужно от 1 до 100 правок')
+    if (base_v !== undefined && base_v !== this.v) throw new AppError(409, 'План успели изменить. Посмотрите новый порядок и повторите правку')
+    const before = { dates: this.project.dates(), launch: this.project.launch() }
+    let moved: ReturnType<Project['shift']> | null = null
     const reason = why === undefined ? '' : str(why, 'Почему', 500, false)
     const changes: string[] = []
     let out: ReturnType<Plan['view']> | undefined
@@ -202,13 +222,14 @@ export class Plan {
         this.checkBlocks()
         if (was) { const now = this.fixed(); for (const [id, x] of was) if (now.get(id)?.before !== x.before) throw new AppError(403, `«${x.title}» нужен до запуска, его место в плане решают Андрей и Максим. Вы можете менять порядок блоков «после запуска»`) }
         out = this.view(me)
+        if (out.project) moved = this.project.shift(before)
         if (dry) throw new DryRun()
         if (changes.length) this.core.log(me, 'plan', null, { changes, why: reason || undefined })
       })
     } catch (e) {
       if (!(e instanceof DryRun)) throw e
     }
-    return { saved: !dry && changes.length > 0, changes, stages: out!.stages.map(({ screens, ...s }) => ({ ...s, screens: screens.map((x) => x.id) })) }
+    return { saved: !dry && changes.length > 0, changes, v: this.v, ...(moved ? { shift: moved } : {}), stages: out!.stages.map(({ screens, ...s }) => ({ ...s, screens: screens.map((x) => x.id) })) }
   }
 
   private apply(me: User, op: PlanOp): string[] {
@@ -227,7 +248,7 @@ export class Plan {
         const at = op.place === undefined ? count + 1 : place(op.place, count + 1)
         this.put(id, at)
         this.link(id, op.screens ?? [])
-        return [`Добавлен приоритет ${at} «${title}», ${ru(due)}`, ...this.setBlock(me, id, title, op)]
+        return [`Добавлен приоритет ${at} «${title}», ${ru(due)}`, ...this.setBlock(me, id, title, op), ...this.setWork(me, id, title, op)]
       }
       case 'set': {
         const s = this.stage(op.stage_id)
@@ -239,7 +260,10 @@ export class Plan {
         }
         if (op.due !== undefined) {
           const d = validDay(op.due)
-          if (d !== s.due) db.prepare('UPDATE stages SET due = ? WHERE id = ?').run(d, s.id), out.push(`${name}: срок ${ru(s.due)} → ${ru(d)}`)
+          const own = this.project.row(s.id)?.hours != null
+          // форма присылает и посчитанный срок: он не меняется
+          if (own && d && d !== this.project.dates().get(s.id)?.[1]) throw new AppError(409, `${name}: срок этого блока считается из часов и порядка. Измените их`)
+          if (!own && d !== s.due) db.prepare('UPDATE stages SET due = ? WHERE id = ?').run(d, s.id), out.push(`${name}: срок ${ru(s.due)} → ${ru(d)}`)
         }
         if (op.note !== undefined) {
           const t = str(op.note, 'Примечание', 2000, false)
@@ -250,10 +274,11 @@ export class Plan {
           if (op.done !== !!s.done_at) {
             if (!me.canDev) throw new AppError(403, 'Готовность отмечают Андрей, Максим и агент Максима')
             db.prepare('UPDATE stages SET done_at = ? WHERE id = ?').run(op.done ? this.core.now() : null, s.id)
+            if (!op.done && this.project.row(s.id)?.ended) this.project.set(me, s.id, s.title, { ended: null }, today(this.core.now()))
             out.push(`${name}: ${op.done ? 'готово' : 'снова в работе'}`)
           }
         }
-        out.push(...this.setBlock(me, s.id, s.title, op))
+        out.push(...this.setBlock(me, s.id, s.title, op), ...this.setWork(me, s.id, s.title, op))
         return out
       }
       case 'move': {
@@ -275,7 +300,8 @@ export class Plan {
       case 'shift': {
         if (!Number.isInteger(op.days) || !op.days || Math.abs(op.days) > 365) throw new AppError(400, 'Сдвиг: от 1 до 365 дней, назад с минусом')
         const from = op.from_stage_id === undefined ? 0 : this.stage(op.from_stage_id).n
-        const list = this.rows().filter((s) => s.n >= from && s.due && !s.done_at)
+        const list = this.rows().filter((s) => s.n >= from && s.due && !s.done_at && this.project.row(s.id)?.hours == null)
+        if (!list.length) throw new AppError(409, 'Сдвигать нечего: сроки блоков считаются из часов. Измените часы или порядок')
         for (const s of list) db.prepare('UPDATE stages SET due = ? WHERE id = ?').run(validDay(plus(s.due, op.days)), s.id)
         return list.map((s) => `«${s.title}»: срок ${ru(s.due)} → ${ru(plus(s.due, op.days))}`)
       }
@@ -284,6 +310,7 @@ export class Plan {
         db.prepare('DELETE FROM stage_screens WHERE stage_id = ?').run(s.id)
         db.prepare('DELETE FROM stages WHERE id = ?').run(s.id)
         db.prepare('DELETE FROM blocks WHERE stage_id = ?').run(s.id)
+        db.prepare('DELETE FROM block_work WHERE stage_id = ?').run(s.id)
         return [`Убран приоритет «${s.title}», ${ru(s.due)}`]
       }
       case 'backlog': {
@@ -304,7 +331,7 @@ export class Plan {
           db.prepare('INSERT OR REPLACE INTO backlog(screen_id, why, back, was, by, at) VALUES (?,?,?,?,?,?)').run(x, why, back, was, me.id, this.core.now())
           db.prepare('DELETE FROM stage_screens WHERE screen_id = ?').run(x)
         }
-        if (s && !stay.length) { db.prepare('DELETE FROM stages WHERE id = ?').run(s.id); db.prepare('DELETE FROM blocks WHERE stage_id = ?').run(s.id) }
+        if (s && !stay.length) { db.prepare('DELETE FROM stages WHERE id = ?').run(s.id); db.prepare('DELETE FROM blocks WHERE stage_id = ?').run(s.id); db.prepare('DELETE FROM block_work WHERE stage_id = ?').run(s.id) }
         return [`В бэклог: ${list.map((x) => `№${x}`).join(', ')}. ${why}${back ? `. Вернуться: ${back}` : ''}`, s && !stay.length && `Убран приоритет «${s.title}»`, stay.length && `«${s!.title}»: остались экраны ${stay.map((x) => `№${x}`).join(', ')}, они есть и в других приоритетах`].filter(Boolean) as string[]
       }
       case 'restore': {
@@ -316,6 +343,8 @@ export class Plan {
         else for (const x of list) db.prepare('DELETE FROM backlog WHERE screen_id = ?').run(x)
         return [`Из бэклога: ${list.map((x) => `№${x}`).join(', ')} → ${s ? `«${s.title}»` : 'без приоритета'}`]
       }
+      case 'settings': return this.project.configure(me, op)
+      case 'baseline': return this.project.fix(me)
       case 'archive': {
         if (!me.canDev) throw new AppError(403, 'В архив приоритеты переносят Андрей, Максим и агент Максима')
         // без списка уходят все прежние приоритеты, блоки остаются
@@ -340,7 +369,7 @@ export class Plan {
         return [`Из архива: «${a.title}»`]
       }
       default:
-        throw new AppError(400, 'op: add, set, move, screens, shift, remove, backlog, restore, archive или unarchive')
+        throw new AppError(400, 'op: add, set, move, screens, shift, remove, backlog, restore, settings, baseline, archive или unarchive')
     }
   }
 
@@ -399,7 +428,7 @@ export class Plan {
     const later = v.backlog.length ? `\n## Бэклог\n\n${v.backlog.map((b) => `- №${b.screen_id} ${b.title}: ${b.why}${b.back ? `. Вернуться: ${b.back}` : ''}`).join('\n')}\n` : ''
     if (!v.stages.length) return later && `# План на ${ru(v.today)}\n${later}`
     const blocks = v.stages.filter((s) => s.block)
-    const about = blocks.length ? `\n## Блоки\n\n${blocks.map((s) => `- **${s.n}. ${s.title}**, ${s.block!.launch ? 'до запуска' : 'после запуска'}. ${[s.block!.gives, s.block!.ready && `Уже работает: ${s.block!.ready}`, s.block!.depends.length && `Зависит от: ${s.block!.depends.map((d) => d.title).join(', ')}`, s.block!.process.length && `Схемы: ${s.block!.process.join(', ')}`].filter(Boolean).join('. ').replace(/\s+/g, ' ')}`).join('\n')}\n` : ''
+    const about = blocks.length ? `\n## Блоки\n\n${blocks.map((s) => `- **${s.n}. ${s.title}**, ${s.block!.launch ? 'до запуска' : 'после запуска'}. ${[s.work?.start && `${ru(s.work.start)} – ${ru(s.work.end)}, ${s.work.hours} ч`, s.block!.gives, s.block!.ready && `Уже работает: ${s.block!.ready}`, s.block!.depends.length && `Зависит от: ${s.block!.depends.map((d) => d.title).join(', ')}`, s.block!.process.length && `Схемы: ${s.block!.process.join(', ')}`].filter(Boolean).join('. ').replace(/\s+/g, ' ')}`).join('\n')}\n` : ''
     const label = { done: 'готово', late: 'просрочено', now: 'сейчас', soon: 'срок в течение недели', next: 'дальше' }
     return `# План на ${ru(v.today)}\n\n| № | Приоритет | Срок | Состояние | ТЗ согласовано | Готово | Экраны |\n|---|---|---|---|---|---|---|\n${v.stages.map((s) => `| ${s.n} | ${s.title.replaceAll('|', '/')} | ${ru(s.due)} | ${label[s.status]} | ${s.accepted} из ${s.total} | ${s.ready} из ${s.total} | ${s.screens.map((x) => x.id).join(', ')} |`).join('\n')}\n` + about + later
   }
