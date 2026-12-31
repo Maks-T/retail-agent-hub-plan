@@ -71,3 +71,15 @@ export async function builder(socket: string, env: Record<string, string> = {}):
 }
 /** Браузер есть не везде: без него проверки в браузере пропускаются. */
 export const chromium = (() => { try { return createRequire(import.meta.url)('playwright').chromium } catch { return null } })()
+const NO_BLOCK = '4а 9а 44а 60 61 64 68 68а 68б 102 103 130 131'.split(' ')
+/** Платформа с таблицами владельца и всеми экранами из «Спринтов». */
+export async function withTables(dir: string, db = ':memory:') {
+  const s = await site(dir, db)
+  const c = s.app.core, me = c.users.get('maxim')!
+  c.now = () => '2026-12-28T09:00:00.000Z'
+  for (const t of ['vedomost', 'sprints', 'sprint-calc', 'calendar']) c.tables.load(JSON.parse(readFileSync(join(root, `test/samples/tables/${t}.json`), 'utf8')))
+  const ids = new Set((c.tables.get('sprints') as any).rows.flatMap((r: string[]) => r[3].split(/[\s,]+/).filter(Boolean)))
+  for (const id of [...ids, ...NO_BLOCK] as string[]) c.createScreen(me, { id, title: `Экран ${id}`, group: 'Все', spec: { goal: 'Цель' } })
+  c.plan.update(me, Array.from({ length: 24 }, (_, i) => ({ op: 'add', title: `Приоритет ${i + 1}`, screens: ['4', '34'] })))
+  return s
+}

@@ -439,9 +439,9 @@ function shell(tab, ...content) {
   const sel = focus && [document.activeElement.selectionStart, document.activeElement.selectionEnd]
   const next = [
     h('header', { cls: 'side' }, h('a', { cls: 'brand', href: '#/', 'aria-label': 'Vistegra Discussion Platform, на карту экранов' }, h('img', { cls: 'mark', src: '/mark.png', alt: '' }), h('span', { cls: 'bname' }, h('img', { cls: 'word', src: '/wordmark.png', alt: '' }), h('small', null, 'Discussion Platform'))),
-      h('nav', { 'aria-label': 'Разделы' }, h('small', null, 'Работа'), t('map', '#/', 'Карта'), t('issues', '#/issues', 'Замечания', S.issues.filter((x) => x.waits_me).length, true), t('talk', '#/talk', 'Обсуждения', S.mentions.length, true), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('news', '#/news', 'Новое', S.unread), h('small', null, 'Материалы'), t('proto', '#/proto', 'Прототип'), t('schemes', '#/schemes', 'Процессы'), t('plan', '#/plan', 'План'), t('progress', '#/progress', 'Ход работ'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit')),
+      h('nav', { 'aria-label': 'Разделы' }, h('small', null, 'Работа'), t('map', '#/', 'Карта'), t('issues', '#/issues', 'Замечания', S.issues.filter((x) => x.waits_me).length, true), t('talk', '#/talk', 'Обсуждения', S.mentions.length, true), S.me.canVote && t('review', '#/review', 'Согласование', waits), t('news', '#/news', 'Новое', S.unread), h('small', null, 'Материалы'), t('proto', '#/proto', 'Прототип'), t('schemes', '#/schemes', 'Процессы'), t('project', '#/project', 'Проект'), t('progress', '#/progress', 'Ход работ'), t('tables', '#/tables', 'Таблицы'), t('kit', `#/s/${KIT}`, 'UI kit')),
       h('div', { cls: 'user' }, menu(h('button', { type: 'button', cls: 'userbtn', 'aria-label': `Меню, ${S.me.name}` }, avatar(S.me.id), h('span', { cls: 'who' }, h('b', null, S.me.name), h('small', null, S.me.role)), ic('updown')), [
-        ['plan', 'План', '#/plan', 'only-s'], ['proto', 'Прототип', '#/proto', 'only-s'], ['flow', 'Процессы', '#/schemes', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], S.me.canVote && ['plus', 'Добавить экран', '#/new', 'only-s'],
+        ['plan', 'Проект', '#/project', 'only-s'], ['proto', 'Прототип', '#/proto', 'only-s'], ['flow', 'Процессы', '#/schemes', 'only-s'], ['progress', 'Ход работ', '#/progress', 'only-s'], ['tables', 'Таблицы', '#/tables', 'only-s'], ['kit', 'UI kit', `#/s/${KIT}`, 'only-s'], S.me.canVote && ['plus', 'Добавить экран', '#/new', 'only-s'],
         ['zip', 'Скачать ТЗ и снимки, ZIP', '/api/export?format=zip'], ['file', 'Скачать ТЗ текстом', '/api/export?format=md'], '-',
         ['settings', 'Профиль и уведомления', '#/settings'], ['book', 'Как пользоваться', '#/guide'], ['logout', 'Выйти', act(async () => { await pushOff().catch(() => {}); await api('POST', '/logout'); location.reload() })], verLine()]), verLine()), grip()),
     S.storage?.error ? h('div', { cls: 'warn', role: 'status' }, ic('alert'), S.storage.error) : '',
@@ -891,7 +891,7 @@ async function screenPage(id) {
       h('div', { cls: 'row' }, h('h1', { cls: 'grow' }, full(s)), shareBtn(s, '', '', 'Поделиться')),
       id === KIT ? h('p', { cls: 'mute' }, 'Единые правила оформления. Все экраны рисуют только по ним.') : h('p', { cls: 'mute' }, meta, ' ', S.me.canVote && h('button', { cls: 'link small', onclick: () => metaDialog(s) }, 'Изменить'), S.me.canVote && isScreen(id) && !s.backlog && s.dev !== 'done' && [' · ', h('button', { cls: 'link small', onclick: () => laterDialog([id]) }, 'В бэклог')]),
       s.backlog && h('section', { cls: 'panel laterbar' }, ic('archive'), h('div', { cls: 'grow' }, h('b', null, 'В бэклоге: сейчас не делаем'), h('p', null, s.backlog.why), h('p', { cls: 'mute small' }, [s.backlog.back && `Вернуться: ${s.backlog.back}`, `${name(s.backlog.by)}, ${when(s.backlog.at)}`].filter(Boolean).join('. '))), S.me.canVote && h('button', { cls: 'btn', onclick: () => backDialog([id]) }, ic('undo'), 'Вернуть в план')),
-      s.plan.length > 0 && h('p', { cls: 'small' }, 'План: ', s.plan.map((p, i) => [i > 0 && '; ', h('a', { href: `#/plan/${p.stage_id}` }, `${p.n}. ${p.title}`), p.done_at ? ', готово' : p.due ? `, до ${day(p.due)}` : ''])),
+      s.plan.length > 0 && h('p', { cls: 'small' }, 'План: ', s.plan.map((p, i) => [i > 0 && '; ', h('a', { href: `#/project/b-${p.stage_id}` }, `${p.n}. ${p.title}`), p.done_at ? ', готово' : p.due ? `, до ${day(p.due)}` : ''])),
       s.steps?.length > 0 && h('p', { cls: 'small' }, 'Шаги процессов: ', s.steps.map((x, i) => [i > 0 && '; ', h('a', { href: `#/schemes/${encodeURIComponent(x.process)}/${x.node}` }, `${x.codes.join(', ') || x.process} ${x.title}`), !x.next && ' (как в прототипе)'])),
       live && [choice, live],
       h('div', { cls: `screen ${live ? 'kit' : ''}` },
@@ -1748,7 +1748,7 @@ async function newsPage() {
   const titles = Object.fromEntries(S.list.map((s) => [s.id, s.title]))
   const row = (e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, h('span', { cls: 'evava' }, avatar(e.actor), ((m) => h('span', { cls: m[1] }, ic(m[0])))(evMark(e))), h('div', { cls: 'grow evbody' },
     e.kind === 'prototype' && h('a', { href: '#/proto' }, h('b', null, 'Прототип')),
-    e.kind === 'plan' && h('a', { href: '#/plan' }, h('b', null, 'План')),
+    e.kind === 'plan' && h('a', { href: '#/project' }, h('b', null, 'План')),
     e.kind === 'table' && h('a', { href: `#/tables/${e.data.table_id}` }, h('b', null, e.data.title)),
     e.about?.theme ? h('a', { href: `#/t/${e.about.theme_id}/note-${e.data.note_id}` }, h('b', null, `Общая тема «${e.about.theme}»`)) : e.about?.scheme ? h('a', { href: e.about.scheme.path }, h('b', null, e.about.scheme.title)) : e.screen_id && h('a', { href: url(e.screen_id) + (e.kind.endsWith('_deleted') ? '' : e.data.note_id ? `/note-${e.data.note_id}` : e.data.poll_id ? `/poll-${e.data.poll_id}` : '') }, h('b', null, full({ id: e.screen_id, title: titles[e.screen_id] ?? '' }))),
     h('p', null, e.kind === 'accepted' ? '' : h('b', null, `${name(e.actor)}: `), (EV[e.kind] ?? (() => e.kind))(e.data)), newsMore(e), h('span', { cls: 'mute small' }, when(e.at))))
@@ -1796,7 +1796,9 @@ const STAGE = { now: ['Сейчас', 'new'], late: ['Просрочен', 'no']
 const workHead = (board) => h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Ход работ'), h('nav', { cls: 'seg', 'aria-label': 'Вид' }, [['#/progress', 'Готовность', 'progress', !board], ['#/progress/board', 'Доска', 'board', board]].map(([href, l, i, on]) => h('a', { cls: 'chip', href, 'aria-current': on ? 'page' : null, 'aria-pressed': null }, ic(i), l))))
 const COLS = [['ready', 'Можно брать', 'ТЗ согласовано'], ['doing', 'В работе', 'Взяли в разработку'], ['review', 'На проверке', 'Нужно посмотреть'], ['done', 'Готово', 'Принято']]
 /** Доска: согласованные экраны и ошибки по ходу работы. Передвинуть карточку то же самое, что сменить статус. */
-async function boardPage() {
+let boardBlock = ''
+/** Доска: содержимое без шапки. Фильтр по блоку. */
+async function boardView(p) {
   const b = await api('GET', '/board')
   const DEVS = { ready: 'none', doing: 'doing', review: 'review', done: 'done' }
   const BUGS = { ready: 'new', doing: 'doing', review: 'check', done: 'done' }
@@ -1816,6 +1818,7 @@ async function boardPage() {
   const days = (iso) => Math.floor((Date.now() - new Date(iso)) / 864e5)
   return () => {
     let held = null
+    const on = p.stages.find((x) => String(x.stage_id) === boardBlock), mine = on && new Set(on.screens.map((x) => x.id))
     const cardView = (c) => {
       const n = days(c.since)
       const slow = n >= 7 && (c.column === 'doing' || c.column === 'review')
@@ -1823,23 +1826,25 @@ async function boardPage() {
       const el = h('article', { cls: `bcard ${c.kind === 'issue' ? 'bug' : ''}`, draggable: c.to.length ? 'true' : null, ondragstart: (e) => { held = c; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', title); setTimeout(() => { el.classList.add('drag'); for (const x of cols) x.el.classList.toggle('can', c.to.includes(x.k)) }) }, ondragend: () => { held = null; el.classList.remove('drag'); for (const x of cols) x.el.classList.remove('can', 'over') } },
         h('div', { cls: 'btop' }, h('a', { cls: 'cut3', draggable: 'false', href: url(c.screen_id) + (c.kind === 'issue' ? `/note-${c.id}` : '') }, title), c.to.length > 0 && menu(iconBtn('more', 'Переместить'), c.to.map((k) => ['right', label(k), () => move(c, k)]))),
         c.kind === 'issue' && h('small', { cls: 'mute' }, full({ id: c.screen_id, title: c.title })),
-        h('div', { cls: 'row small' }, c.kind === 'issue' && h('span', { cls: 'tag no' }, ic('bug'), c.urgent ? 'Ошибка, срочно' : 'Ошибка'), c.spec_changed && h('span', { cls: 'tag ask' }, 'ТЗ изменилось'), c.stage && h('span', { cls: 'tag' }, `Приоритет ${c.stage.n}`), c.stage?.due && c.column !== 'done' && h('span', { cls: `tag ${c.stage.late ? 'no' : ''}` }, ic(c.stage.late ? 'alert' : 'clock'), `до ${day(c.stage.due)}`)),
+        h('div', { cls: 'row small' }, c.kind === 'issue' && h('span', { cls: 'tag no' }, ic('bug'), c.urgent ? 'Ошибка, срочно' : 'Ошибка'), c.spec_changed && h('span', { cls: 'tag ask' }, 'ТЗ изменилось'), c.stage && h('span', { cls: 'tag' }, `${c.stage.n}. ${p.stages.find((x) => x.n === c.stage.n)?.title ?? ''}`), c.stage?.due && c.column !== 'done' && h('span', { cls: `tag ${c.stage.late ? 'no' : ''}` }, ic(c.stage.late ? 'alert' : 'clock'), `до ${day(c.stage.due)}`)),
         h('div', { cls: 'bfoot small mute' }, c.who && [avatar(c.who, 's'), h('span', null, name(c.who))], h('span', { cls: slow ? 'slow' : '' }, n < 1 ? 'сегодня' : plural(n, 'день', 'дня', 'дней'))))
       return el
     }
     const cols = COLS.map(([k, l, hint]) => {
-      const list = b.cards.filter((c) => c.column === k)
+      const list = b.cards.filter((c) => c.column === k && (!mine || mine.has(c.screen_id)))
       const el = h('section', { cls: `bcol b-${k}`, 'aria-label': l, ondragover: (e) => { if (held?.to.includes(k)) { e.preventDefault(); el.classList.add('over') } }, ondragleave: (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove('over') }, ondrop: (e) => { e.preventDefault(); const c = held; if (c?.to.includes(k)) { document.querySelector('.bcard.drag')?.classList.remove('drag'); move(c, k) } } },
         h('header', null, h('h2', null, l), h('b', null, String(list.length))),
         list.length ? list.map(cardView) : h('p', { cls: 'mute small bempty' }, k === 'ready' && b.waiting ? 'Появятся после согласования ТЗ' : hint),
         k === 'done' && b.hidden > 0 && h('p', { cls: 'mute small' }, `Раньше ${b.done_days} дней назад: ${b.hidden}`))
       return { k, el }
     })
-    shell('progress', workHead(true),
+    return h('div', null,
+      h('div', { cls: 'row boardfilter' }, h('label', { cls: 'f' }, h('span', { cls: 'mute small' }, 'Блок'), h('select', { onchange: (e) => { boardBlock = e.target.value; view.render() } }, [['', 'Все'], ...p.stages.map((x) => [String(x.stage_id), `${x.n}. ${x.title}`])].map(([v, t]) => h('option', { value: v, selected: v === boardBlock }, t))))),
       (b.waiting > 0 || b.unsorted > 0) && h('div', { cls: 'bnote' }, b.waiting > 0 && h('a', { href: '#/review' }, ic('review'), `Ждут согласования ТЗ: ${b.waiting}`), b.unsorted > 0 && h('a', { href: '#/issues' }, ic('bug'), `Неразобранных замечаний: ${b.unsorted}`)),
       h('div', { cls: 'board' }, cols.map((c) => c.el)))
   }
 }
+async function boardPage() { const v = await boardView(await api('GET', '/plan')); return () => shell('progress', workHead(true), v()) }
 /** Ход работ: все экраны, закрашенные по этапу. */
 async function progressPage() {
   const p = await api('GET', '/plan')
@@ -1852,7 +1857,7 @@ async function progressPage() {
     const strip = (l) => h('div', { cls: 'strip', 'aria-hidden': 'true' }, [...STEPS].reverse().map(([k]) => { const c = n(l, k); if (!c) return null; const e = h('span', { cls: `st-${k}` }); e.style.flexGrow = c; return e }))
     const cell = (s) => h('a', { cls: `cell st-${s.step}`, href: url(s.id), title: `${full(s)}: ${stepName(s.step)}, ${s.percent}%`, 'aria-label': `${full(s)}: ${stepName(s.step)}, ${s.percent}%${s.questions ? ', есть вопросы' : ''}` }, s.id, s.questions > 0 && h('i', { 'aria-hidden': 'true' }))
     const rows = by === 'plan'
-      ? [...p.stages.map((x) => ({ title: `${x.n}. ${x.title}`, href: `#/plan/${x.stage_id}`, due: x.due, late: x.status === 'late', list: x.screens.map((e) => get.get(e.id)).filter(Boolean) })), { title: 'Вне приоритетов', list: p.without_priority.map((id) => get.get(id)).filter(Boolean) }]
+      ? [...p.stages.map((x) => ({ title: `${x.n}. ${x.title}`, href: `#/project/b-${x.stage_id}`, due: x.due, late: x.status === 'late', list: x.screens.map((e) => get.get(e.id)).filter(Boolean) })), { title: 'Вне приоритетов', list: p.without_priority.map((id) => get.get(id)).filter(Boolean) }]
       : [...new Set(all.map((s) => s.group))].map((g) => ({ title: g, list: all.filter((s) => s.group === g) }))
     const pick = (k, label) => h('button', { type: 'button', 'aria-pressed': String(by === k), onclick: () => { by = k; localStorage.setItem('progress', k); draw() } }, label)
     const talks = all.reduce((a, s) => a + s.talks, 0)
@@ -1870,7 +1875,7 @@ async function progressPage() {
 }
 const blockInfo = (s) => { const b = s.block; return h('div', { cls: 'blockinfo' }, h('span', { cls: `tag ${b.launch ? 'new' : ''}` }, b.launch ? 'До запуска' : 'После запуска'),
   b.gives && h('p', null, h('b', null, 'Что получит магазин: '), b.gives), b.ready && h('p', null, h('b', null, 'Уже работает: '), b.ready),
-  b.depends.length > 0 && h('p', { cls: 'small' }, 'Зависит от: ', b.depends.map((d, i) => [i > 0 && ', ', h('a', { href: `#/plan/${d.stage_id}` }, `${d.n}. ${d.title}`), d.done && ' (готово)'])), b.process.length > 0 && h('p', { cls: 'small' }, 'Схемы: ', b.process.join(', '))) }
+  b.depends.length > 0 && h('p', { cls: 'small' }, 'Зависит от: ', b.depends.map((d, i) => [i > 0 && ', ', h('a', { href: `#/project/b-${d.stage_id}` }, `${d.n}. ${d.title}`), d.done && ' (готово)'])), b.process.length > 0 && h('p', { cls: 'small' }, 'Схемы: ', b.process.join(', '))) }
 /** Согласовать блок: все готовые экраны одним решением. С вопросом или без ТЗ показаны отдельно. */
 function agreeBlock(s) {
   if (!S.me.canVote) return null
@@ -1887,8 +1892,17 @@ function agreeBlock(s) {
   return h('div', { cls: 'blockvote' }, can.length > 0 && h('button', { cls: 'btn pri', onclick: go }, ic('check'), `Согласовать блок: ${plural(can.length, 'экран', 'экрана', 'экранов')}`),
     not.length > 0 && h('p', { cls: 'small' }, h('span', { cls: 'tag ask' }, 'Не войдут'), ' ', not.map((x, i) => [i > 0 && ', ', h('a', { href: url(x.id) }, `№${x.id}`), ` ${why(x)}`])))
 }
-async function planPage() {
-  const p = await api('GET', '/plan')
+/** Бэклог, архив и последние правки. */
+function planRest(p, save) {
+  return [h('section', { cls: 'panel laterlist', id: 'at-backlog' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, ic('archive'), `Бэклог${p.backlog.length ? `: ${p.backlog.length}` : ''}`), S.me.canVote && h('button', { cls: 'btn', onclick: () => laterDialog([]) }, ic('plus'), 'Отложить экраны')),
+        h('p', { cls: 'mute small' }, 'Сейчас не делаем, но и не отказались. ТЗ и обсуждение сохраняются, в готовность эти экраны не входят.'),
+        p.backlog.map((b) => h('div', { cls: 'laterrow' }, h('div', { cls: 'grow' }, h('a', { href: url(b.screen_id) }, h('b', null, full({ id: b.screen_id, title: b.title }))), h('p', null, b.why), h('p', { cls: 'mute small' }, [b.back && `Вернуться: ${b.back}`, b.was && `Был в приоритете ${b.was}`, `${name(b.by)}, ${when(b.at)}`].filter(Boolean).join('. '))),
+          S.me.canVote && h('button', { cls: 'btn', onclick: () => backDialog([b.screen_id]) }, ic('undo'), 'Вернуть')))),
+      p.archive.length > 0 && h('section', { cls: 'panel' }, h('details', { id: 'at-archive' }, h('summary', null, `Архив плана: ${p.archive.length}`), p.archive.map((a) => h('div', { cls: 'laterrow' }, h('div', { cls: 'grow' }, h('b', null, a.title), h('p', { cls: 'mute small' }, `Был ${a.n}-м. Экраны: ${a.screens.join(', ') || 'нет'}`)), S.me.canDev && h('button', { cls: 'btn', onclick: act(() => save([{ op: 'unarchive', stage_id: a.stage_id }])) }, ic('undo'), 'Вернуть'))))),
+      p.changes.length > 0 && h('section', { cls: 'panel' }, h('h2', null, ic('history'), 'Последние правки'), p.changes.map((c) => h('div', { cls: 'note' }, h('p', null, c.changes.join('; ')), h('span', { cls: 'mute small' }, `${name(c.actor)}, ${when(c.at)}${c.why ? `. ${c.why}` : ''}`))))]
+}
+/** План без блоков: приоритеты как раньше. */
+function oldPlan(p, head) {
   const save = async (ops, why) => { const r = await api('POST', '/plan', { ops, why }); toast(r.saved ? 'План сохранён' : 'Ничего не изменилось'); await refresh() }
   const last = p.stages.length
   const open = p.stages.filter((s) => !s.done)
@@ -1913,21 +1927,16 @@ async function planPage() {
     const late = open.filter((s) => s.status === 'late')
     const soon = open.filter((s) => s.status === 'soon')
     const now = open[0]
-    shell('plan', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'План'), S.me.canVote && h('button', { cls: 'btn', onclick: () => stageDialog(p, null, save) }, ic('plus'), 'Добавить приоритет')),
+    shell('project', head, h('div', { cls: 'row' }, S.me.canVote && h('button', { cls: 'btn', onclick: () => stageDialog(p, null, save) }, ic('plus'), 'Добавить приоритет')),
       now && h('section', { cls: 'panel' }, h('h2', null, ic('flag'), 'Важно сейчас'), h('ul', { cls: 'nowlist' },
-        h('li', null, 'Первый по важности: ', h('a', { href: `#/plan/${now.stage_id}` }, `${now.n}. ${now.title}`), now.due && `, до ${day(now.due)}`),
+        h('li', null, 'Первый по важности: ', h('a', { href: `#/project/b-${now.stage_id}` }, `${now.n}. ${now.title}`), now.due && `, до ${day(now.due)}`),
         late.length > 0 && h('li', { cls: 'nope' }, 'Просрочено: ', late.map((s) => `${s.n}. ${s.title}`).join('; ')),
         soon.length > 0 && h('li', null, 'Срок в течение недели: ', soon.map((s) => `${s.n}. ${s.title}`).join('; ')),
         open.some((s) => !s.due) && h('li', null, `Без срока: ${plural(open.filter((s) => !s.due).length, 'приоритет', 'приоритета', 'приоритетов')}`),
         p.without_priority.length > 0 && h('li', null, `Не входят в план: ${plural(p.without_priority.length, 'экран', 'экрана', 'экранов')}`))),
       open.map(card), last > open.length && h('details', null, h('summary', { cls: 'link donehead' }, `Готовые: ${last - open.length}`), p.stages.filter((s) => s.done).map(card)),
       !last && h('p', { cls: 'empty' }, 'Приоритетов пока нет'),
-      h('section', { cls: 'panel laterlist', id: 'at-backlog' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, ic('archive'), `Бэклог${p.backlog.length ? `: ${p.backlog.length}` : ''}`), S.me.canVote && h('button', { cls: 'btn', onclick: () => laterDialog([]) }, ic('plus'), 'Отложить экраны')),
-        h('p', { cls: 'mute small' }, 'Сейчас не делаем, но и не отказались. ТЗ и обсуждение сохраняются, в готовность эти экраны не входят.'),
-        p.backlog.map((b) => h('div', { cls: 'laterrow' }, h('div', { cls: 'grow' }, h('a', { href: url(b.screen_id) }, h('b', null, full({ id: b.screen_id, title: b.title }))), h('p', null, b.why), h('p', { cls: 'mute small' }, [b.back && `Вернуться: ${b.back}`, b.was && `Был в приоритете ${b.was}`, `${name(b.by)}, ${when(b.at)}`].filter(Boolean).join('. '))),
-          S.me.canVote && h('button', { cls: 'btn', onclick: () => backDialog([b.screen_id]) }, ic('undo'), 'Вернуть')))),
-      p.archive.length > 0 && h('section', { cls: 'panel' }, h('details', null, h('summary', null, `Архив плана: ${p.archive.length}`), p.archive.map((a) => h('div', { cls: 'laterrow' }, h('div', { cls: 'grow' }, h('b', null, a.title), h('p', { cls: 'mute small' }, `Был ${a.n}-м. Экраны: ${a.screens.join(', ') || 'нет'}`)), S.me.canDev && h('button', { cls: 'btn', onclick: act(() => save([{ op: 'unarchive', stage_id: a.stage_id }])) }, ic('undo'), 'Вернуть'))))),
-      p.changes.length > 0 && h('section', { cls: 'panel' }, h('h2', null, ic('history'), 'Последние правки'), p.changes.map((c) => h('div', { cls: 'note' }, h('p', null, c.changes.join('; ')), h('span', { cls: 'mute small' }, `${name(c.actor)}, ${when(c.at)}${c.why ? `. ${c.why}` : ''}`)))))
+      planRest(p, save))
   }
 }
 const planOps = async (ops, done) => { await api('POST', '/plan', { ops }); toast(done); await refresh() }
@@ -1965,10 +1974,10 @@ function stageDialog(p, s, save) {
   const fields = h('div', { cls: 'blockform', hidden: !b },
     field('gives', 'Что получит магазин', 'textarea', { rows: 2, maxLength: 400, value: b?.gives ?? '' }), field('ready', 'Что уже работает', 'textarea', { rows: 2, maxLength: 1000, value: b?.ready ?? '' }),
     h('label', { cls: 'check' }, h('input', { type: 'checkbox', name: 'launch', checked: b ? b.launch : true, disabled: boss }), h('span', null, 'Нужен до запуска')),
-    field('depends', 'Зависит от приоритетов, номера через запятую', 'input', { disabled: boss, value: (b?.depends ?? []).map((x) => x.n).join(', ') }), field('process', 'Шаги схем, например П1-И5', 'input', { value: (b?.process ?? []).join(', ') }), field('key', 'Ключ для кусочков, латиницей', 'input', { maxLength: 40, placeholder: 'orders', value: b?.key ?? '' }))
+    field('depends', 'Зависит от приоритетов, номера через запятую', 'input', { disabled: boss, value: (b?.depends ?? []).map((x) => x.n).join(', ') }), field('process', 'Шаги схем, например П1-И5', 'input', { value: (b?.process ?? []).join(', ') }), S.me.canDev && field('hours', 'Часы по плану', 'input', { type: 'number', min: '0', step: '0.25', value: s?.work?.hours ?? '' }), S.me.canDev && h('label', { cls: 'check' }, h('input', { type: 'checkbox', name: 'fresh', checked: !!s?.work?.fresh }), h('span', null, 'Начать с нового дня')), field('key', 'Ключ для кусочков, латиницей', 'input', { maxLength: 40, placeholder: 'orders', value: b?.key ?? '' }))
   const isBlock = h('input', { type: 'checkbox', checked: !!b, disabled: !!b, onchange: () => { fields.hidden = !isBlock.checked } })
   const words = (v) => v.split(/[\s,;]+/).filter(Boolean)
-  const block = () => isBlock.checked && { gives: f.gives.value, ready: f.ready.value, key: f.key.value.trim() || null, process: words(f.process.value), ...(boss ? {} : { launch: f.launch.checked, depends: words(f.depends.value).map((n) => { const x = p.stages.find((y) => y.n === Number(n)); if (!x) throw new Error(`Приоритета ${n} в плане нет`); return x.stage_id }) }) }
+  const block = () => isBlock.checked && { gives: f.gives.value, ready: f.ready.value, key: f.key.value.trim() || null, process: words(f.process.value), ...(S.me.canDev && (f.hours.value !== '' || s?.work) ? { hours: f.hours.value === '' ? null : Number(f.hours.value), fresh: f.fresh.checked } : {}), ...(boss ? {} : { launch: f.launch.checked, depends: words(f.depends.value).map((n) => { const x = p.stages.find((y) => y.n === Number(n)); if (!x) throw new Error(`Приоритета ${n} в плане нет`); return x.stage_id }) }) }
   const f = h('form', { onsubmit: wrap(async () => {
     const now = ids(f.screens.value)
     const why = f.why.value.trim() || undefined
@@ -2200,13 +2209,19 @@ const isGuestMe = () => !!S.me.guest || (S.me.human && !S.me.canVote)
 /** Собранный прототип: грузится, когда его открыли. */
 let playing = null
 const playKit = async () => (playing ??= (await import('/play.js')).default({ S, h, ic, api, act, toast, full, url, name, when, moved: () => { oldHash = location.hash; if (view) view.key = location.hash.slice(1) } }))
+let project = null
+const projectKit = async () => (project ??= await import('/project.js'))
+const PROJECT = { S, h, ic, api, act, ask, shell, toast, plural, full, url, menu, iconBtn, openDialog, refresh, agreeBlock, stageDialog, planRest, boardView, oldPlan, moved: () => { oldHash = location.hash; if (view) view.key = location.hash.slice(1) } }
+/** Адреса прежних страниц: ссылки уже разосланы. */
+const moveOld = (path) => { const m = path.match(/^\/plan(?:\/(\d+))?$/); return m ? `/project${m[1] ? `/b-${m[1]}` : ''}` : path }
 let schemes = null
 const schemesKit = async () => (schemes ??= await import('/schemes/page.js'))
 let run = 0
 async function route(keep = false) {
   if (!S.me) return
   const my = ++run
-  const path = location.hash.replace(/^#/, '') || '/'
+  const asked = location.hash.replace(/^#/, '') || '/', path = moveOld(asked)
+  if (path !== asked) { history.replaceState(null, '', `#${path}`); oldHash = location.hash }
   const m = path.match(/^\/s\/([^/]+)(?:\/(edit|[a-z]+(?:-[a-z0-9]+)?))?$/)
   const y = scrollY
   if (!keep && view?.key === '/') S.scroll = y
@@ -2217,7 +2232,7 @@ async function route(keep = false) {
     if (m) render = await (m[2] === 'edit' && S.me.canVote ? editPage : screenPage)(decodeURIComponent(m[1]))
     else if (path === '/new' && S.me.canVote) render = await editPage(null)
     else if (path === '/review' && S.me.canVote) render = reviewPage
-    else if (/^\/plan(\/\d+)?$/.test(path)) render = await planPage()
+    else if (/^\/project(\/(graph|board|b-\d+))?$/.test(path)) render = await (await projectKit()).projectPage(PROJECT, path)
     else if (path === '/issues') render = issuesPage
     else if (path === '/progress/board') render = await boardPage()
     else if (path === '/progress') render = await progressPage()
@@ -2246,7 +2261,7 @@ async function route(keep = false) {
   view = { key: path, editing, render: () => { const at = scrollY; render(); scrollTo(0, at) } }
   render()
   scrollTo(0, keep ? y : path === '/' ? S.scroll : 0)
-  if (!keep && /^\/plan\/\d+$/.test(path)) jump(`stage-${path.slice(6)}`)
+  if (!keep && /^\/project\/b-\d+$/.test(path) && document.getElementById(`at-stage-${path.slice(11)}`)) jump(`stage-${path.slice(11)}`)
   if (m?.[2] && m[2] !== 'edit' && !keep) jump(m[2])
   if (/^\/t\/\d+\//.test(path) && !keep) jump(path.split('/')[3])
 }

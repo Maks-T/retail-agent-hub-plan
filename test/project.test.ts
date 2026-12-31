@@ -9,22 +9,10 @@ import { Hub, restore } from '../src/hub.ts'
 import { applyMove, readMove } from '../src/move.ts'
 import { DEFAULTS } from '../src/project.ts'
 import { schedule, type Work } from '../src/schedule.ts'
-import { root, site, type Site, USERS } from './pieces.ts'
+import { type Site, USERS, withTables } from './pieces.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'project-'))
 const hub = join(tmp, 'hub')
-const NO_BLOCK = '4а 9а 44а 60 61 64 68 68а 68б 102 103 130 131'.split(' ')
-/** Платформа с таблицами владельца и всеми экранами из «Спринтов». */
-export async function withTables(dir: string, db = ':memory:') {
-  const s = await site(dir, db)
-  const c = s.app.core, me = c.users.get('maxim')!
-  c.now = () => '2026-12-28T09:00:00.000Z'
-  for (const t of ['vedomost', 'sprints', 'sprint-calc', 'calendar']) c.tables.load(JSON.parse(readFileSync(join(root, `test/samples/tables/${t}.json`), 'utf8')))
-  const ids = new Set((c.tables.get('sprints') as any).rows.flatMap((r: string[]) => r[3].split(/[\s,]+/).filter(Boolean)))
-  for (const id of [...ids, ...NO_BLOCK] as string[]) c.createScreen(me, { id, title: `Экран ${id}`, group: 'Все', spec: { goal: 'Цель' } })
-  c.plan.update(me, Array.from({ length: 24 }, (_, i) => ({ op: 'add', title: `Приоритет ${i + 1}`, screens: ['4', '34'] })))
-  return s
-}
 let s: Site
 const plan = (who: string, ops: object[], more: object = {}) => s.call(who, 'POST', '/api/plan', { ops, ...more })
 const view = async () => (await s.call('maxim', 'GET', '/api/plan')).body
