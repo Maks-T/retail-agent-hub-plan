@@ -1112,7 +1112,7 @@ function threadView(s, n) {
   const mark = (resolved) => act(async () => { await api('POST', `/notes/${n.id}/resolve`, { resolved }); S.open.delete(n.id); await refresh() })
   const can = n.ref && !n.resolved_at && !x && S.me.canVote && [].concat((s.proposal ?? s.actual)?.spec[n.ref.field] ?? []).some((t) => flat(t) === n.ref.text)
   const loose = !can && canDecide(s, n)
-  const body = [x && issueBar(s, x), markLine(s, n), n.ref && quote(s, n.ref), n.spot && spotQuote(s, n.spot, spotNo(s, n)), n.place && placeQuote(s, n), n.scheme && !document.body.classList.contains('pro') && schemeQuote(n), noteView(s, n), n.shots && offerCard(s, n), h('div', { cls: 'replies' }, replies.map((r) => noteView(s, r)),
+  const body = [x && issueBar(s, x), markLine(s, n), n.ref && quote(s, n.ref), n.spot && spotQuote(s, n.spot, spotNo(s, n)), n.place && !document.body.classList.contains('pro') && placeQuote(s, n), n.scheme && !document.body.classList.contains('pro') && schemeQuote(n), noteView(s, n), n.shots && offerCard(s, n), h('div', { cls: 'replies' }, replies.map((r) => noteView(s, r)),
     S.reply === n.id ? noteForm(s, n.id) : h('div', { cls: 'row' }, h('button', { cls: 'btn ghost sm', onclick: act(reply) }, ic('reply'), 'Ответить'), can && h('button', { cls: 'btn sm', onclick: () => decideDialog(s, n, n.ref.field === 'ask' ? lastSaid(s, n) : undefined) }, ic(n.ref.field === 'ask' ? 'review' : 'edit'), n.ref.field === 'ask' ? 'Записать ответ' : 'Изменить пункт'), loose && h('button', { cls: 'btn sm', onclick: () => decideDialog(s, n, s.notes.some((r) => r.parent_id === n.id) || n.mark.kind === 'fix' ? lastSaid(s, n) : undefined) }, ic('review'), 'Записать в ТЗ'), S.me.canVote && !x && !openAsk(s, n) && n.shots?.state !== 'waiting' && h('button', { cls: 'btn ghost sm', onclick: mark(!n.resolved_at) }, ic(n.resolved_at ? 'undo' : 'check'), n.resolved_at ? 'Открыть снова' : can && n.ref.field !== 'ask' ? 'Оставить как есть' : n.ref ? 'Закрыть обсуждение' : 'Решено'))),
     n.decision && h('div', { cls: 'outcome' }, h('div', { cls: 'row small' }, h('b', null, 'Решение'), decidedTag(n.decision)), h('p', null, n.decision.text))]
   if (!n.resolved_at) return h('div', { cls: `thread ${x ? 'issue' : ''}` }, body)
@@ -1226,7 +1226,9 @@ function noteForm(s, parent = null) {
     const gap = mark?.kind === 'gap'
     if (gap && !btn.value.trim()) { toast('Напишите, после какой кнопки нет экрана'); return btn.focus() }
     if (!gap && !area.value.trim() && !files.length) return area.focus()
-    await api('POST', `/screens/${encodeURIComponent(s.id)}/notes`, { mark: mark?.kind ? { kind: mark.kind, action: gap ? btn.value : undefined } : undefined, text: area.value, files: files.map((f) => f.sha), reply_to: quote_id || parent, quote: quote_id ? true : undefined, about: ref || undefined, spot: spot || undefined, scheme: !parent && s.place ? s.place() : undefined })
+    // ветка места в прототипе уходит в карточку экрана, остальное туда, где открыта форма
+    const to = !parent && s.target?.()
+    await api('POST', `/screens/${encodeURIComponent(to?.id ?? s.id)}/notes`, { mark: mark?.kind ? { kind: mark.kind, action: gap ? btn.value : undefined } : undefined, text: area.value, files: files.map((f) => f.sha), reply_to: quote_id || parent, quote: quote_id ? true : undefined, about: ref || undefined, spot: spot || undefined, scheme: !parent && !to && s.place ? s.place() : undefined, place: to?.place })
     clear()
     if (!parent) s.sent?.()
     await refresh()
@@ -1881,21 +1883,24 @@ const blockInfo = (s) => { const b = s.block; return h('div', { cls: 'blockinfo'
   b.gives && h('p', null, h('b', null, 'Что получит магазин: '), b.gives), b.ready && h('p', null, h('b', null, 'Уже работает: '), b.ready),
   b.depends.length > 0 && h('p', { cls: 'small' }, 'Зависит от: ', b.depends.map((d, i) => [i > 0 && ', ', h('a', { href: `#/project/b-${d.stage_id}` }, `${d.n}. ${d.title}`), d.done && ' (готово)'])), b.process.length > 0 && h('p', { cls: 'small' }, 'Схемы: ', b.process.join(', '))) }
 /** Согласовать блок: все готовые экраны одним решением. С вопросом или без ТЗ показаны отдельно. */
-function agreeBlock(s) {
-  if (!S.me.canVote) return null
-  const all = s.screens.map((x) => S.list.find((y) => y.id === x.id)).filter((x) => x?.waits_me)
-  const can = all.filter((x) => x.questions === 0 && (x.has_spec || x.skip)), not = all.filter((x) => !can.includes(x))
-  if (!all.length) return null
-  const why = (x) => (x.questions ? 'есть открытый вопрос' : 'нет ТЗ')
+/** Общее согласие: голоса уходят за редакции экранов, отдельного голоса за блок или процесс нет. */
+function agreeSet({ title, what, screens, talks = 0 }) {
+  const list = screens.map((x) => S.list.find((y) => y.id === x.id)).filter((x) => x && !x.skip), all = list.filter((x) => S.me.canVote && x.waits_me)
+  const can = all.filter((x) => x.questions === 0 && x.has_spec), not = all.filter((x) => !can.includes(x)), why = (x) => (x.questions ? 'есть открытый вопрос' : 'нет ТЗ')
+  const done = list.filter((x) => x.state === 'accepted').length
   const go = act(async () => {
-    if (!(await ask(`Согласовать блок «${s.title}»?`, `Экранов: ${can.length} (${can.map((x) => `№${x.id}`).join(', ')}). Вы подтверждаете, что прочитали их ТЗ и посмотрели прототип.${not.length ? ` Не войдут: ${not.map((x) => `№${x.id}, ${why(x)}`).join('; ')}.` : ''}`, { label: 'Прочитал и согласен' }))) return
+    if (!(await ask(`Согласовать ${what} «${title}»?`, `Экранов: ${can.length} (${can.map((x) => `№${x.id}`).join(', ')}). Вы подтверждаете, что прочитали их ТЗ и посмотрели прототип.${not.length ? ` Не войдут: ${not.map((x) => `№${x.id}, ${why(x)}`).join('; ')}.` : ''}${talks ? ` Открытых веток: ${talks}. Согласию они не мешают, но посмотрите их.` : ''}`, { label: 'Прочитал и согласен' }))) return
     const r = await api('POST', '/votes', { editions: can.map((x) => x.open.id) })
     toast(r.failed.length ? `Согласовано: ${r.done.length}. Не удалось: ${r.failed.length}. ${r.failed[0].error}` : `Согласовано: ${r.done.length}`)
     await refresh()
   })
-  return h('div', { cls: 'blockvote' }, can.length > 0 && h('button', { cls: 'btn pri', onclick: go }, ic('check'), `Согласовать блок: ${plural(can.length, 'экран', 'экрана', 'экранов')}`),
+  const said = h('small', { cls: 'mute' }, `Согласовано ${done} из ${list.length}`)
+  if (what === 'процесс') return h('span', { cls: 'row agreeset' }, list.length > 0 && said, can.length > 0 && h('button', { cls: 'btn pri sm', type: 'button', 'aria-label': `Согласовать ${what}`, onclick: go }, ic('check'), 'Согласовать', h('span', { cls: 'wideonly' }, ` ${what}`)))
+  if (!all.length) return null
+  return h('div', { cls: 'blockvote' }, can.length > 0 && h('button', { cls: 'btn pri', onclick: go }, ic('check'), `Согласовать ${what}: ${plural(can.length, 'экран', 'экрана', 'экранов')}`),
     not.length > 0 && h('p', { cls: 'small' }, h('span', { cls: 'tag ask' }, 'Не войдут'), ' ', not.map((x, i) => [i > 0 && ', ', h('a', { href: url(x.id) }, `№${x.id}`), ` ${why(x)}`])))
 }
+const agreeBlock = (s) => (S.me.canVote ? agreeSet({ title: s.title, what: 'блок', screens: s.screens }) : null)
 /** Бэклог, архив и последние правки. */
 function planRest(p, save) {
   return [h('section', { cls: 'panel laterlist', id: 'at-backlog' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, ic('archive'), `Бэклог${p.backlog.length ? `: ${p.backlog.length}` : ''}`), S.me.canVote && h('button', { cls: 'btn', onclick: () => laterDialog([]) }, ic('plus'), 'Отложить экраны')),
@@ -2246,7 +2251,7 @@ async function route(keep = false) {
     else if (path === '/settings') render = await settingsPage()
     else if (/^\/flow(\/(all|g-(\d+|none)|s-[^/]+|p-[^/]+))?$/.test(path)) render = await (await import('/flow.js')).flowPage(FLOW, path)
     else if (/^\/play(\/|$)/.test(path)) { await (await playKit()).open(path); render = await protoPage() }
-    else if (/^\/schemes(\/[^/]+){0,2}$/.test(path)) render = await (await schemesKit()).schemesPage({ S, h, ic, api, act, shell, full, url, menu, combo, toast, threadView, noteForm, gripOf, plural, refresh, moved: () => { oldHash = location.hash; if (view) view.key = location.hash.slice(1) } }, path)
+    else if (/^\/schemes(\/[^/]+){0,2}$/.test(path)) render = await (await schemesKit()).schemesPage({ S, h, ic, api, act, shell, full, url, menu, combo, toast, threadView, noteForm, gripOf, plural, refresh, agreeSet, moved: () => { oldHash = location.hash; if (view) view.key = location.hash.slice(1) } }, path)
     else if (path === '/proto' || path === '/proto/old') render = await protoPage(path === '/proto/old')
     else if (/^\/t\/\d+(\/(note|poll)-\d+)?$/.test(path)) render = await (await themeKit()).page(path.split('/')[2])
     else if (path === '/talk') render = await talkPage()

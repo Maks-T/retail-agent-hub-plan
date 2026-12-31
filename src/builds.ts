@@ -75,7 +75,15 @@ export class Builds {
     }
     return out
   }
-  async make(me: User, draft?: string): Promise<{ build: Build; fresh: boolean }> {
+  /** Разошлась ли последняя сборка с тем, что есть сейчас. Служба не отвечает: сравниваем только состав. */
+  async stale() {
+    const last = this.last()
+    if (!last) return true
+    if (JSON.stringify(last.parts) !== JSON.stringify(this.compose())) return true
+    return (await this.ready()) && JSON.stringify(this.seen.versions) !== JSON.stringify(last.versions)
+  }
+  /** quiet: собралась сама при открытии процесса, в «Новое» не пишем. */
+  async make(me: User, draft?: string, quiet = false): Promise<{ build: Build; fresh: boolean }> {
     if (isGuest(me)) throw new AppError(403, 'Собирают прототип участники проекта')
     if (draft !== undefined && !this.pieces.current(draft, true)) throw new AppError(409, 'У этой карточки ещё нет кусочка: смотреть нечего')
     const parts = this.compose(draft)
@@ -99,7 +107,7 @@ export class Builds {
         this.core.tx(() => {
           this.db.prepare('INSERT INTO builds(n, kind, screen, key, parts, versions, broken, size, published, author, at) VALUES (?,?,?,?,?,?,?,?,0,?,?)').run(n, draft === undefined ? 'main' : 'draft', draft ?? null, key, JSON.stringify(parts), JSON.stringify(versions), JSON.stringify(r.broken), r.html.length, me.id, this.core.now())
           const changed = this.view(this.get(n)).changed
-          if (draft === undefined) this.core.log(me, 'prototype', null, { proto_n: n, build: true, why: `собран из кусочков, изменилось: ${changed.length}` })
+          if (draft === undefined && !quiet) this.core.log(me, 'prototype', null, { proto_n: n, build: true, why: `собран из кусочков, изменилось: ${changed.length}` })
         })
         this.prune()
         return this.get(n)
@@ -116,7 +124,8 @@ export class Builds {
     const part = this.get(v.build).parts.find((p) => p.id === id)
     const state = String(v.state ?? '')
     if (part ? !Object.hasOwn(this.contract(part.sha)?.states ?? {}, state) : state) throw new AppError(400, `Состояния «${state.slice(0, 40)}» у экрана нет`)
-    return { build: v.build, state, x: Math.round(v.x * 1e4) / 1e4, y: Math.round(v.y * 1e4) / 1e4 }
+    if (v.side !== undefined && v.side !== 'phone' && v.side !== 'tablet') throw new AppError(400, 'place.side: phone или tablet')
+    return { build: v.build, state, x: Math.round(v.x * 1e4) / 1e4, y: Math.round(v.y * 1e4) / 1e4, ...(v.side === 'tablet' ? { side: 'tablet' as const } : {}) }
   }
   /** Проверка без сохранения: запреты рядом с нынешними общими кусочками и пробная сборка. */
   async check(me: User, id: string) {
@@ -198,10 +207,10 @@ export class Builds {
     const r = await this.send('GET', null, 3000)
     return JSON.parse(r.data.toString('utf8'))
   }
-  private seen = { at: 0, ok: false }
+  private seen: { at: number; ok: boolean; versions: Record<string, string> | null } = { at: 0, ok: false, versions: null }
   /** Работает ли служба. Спрашиваем не чаще раза в десять секунд. */
   async ready() {
-    if (Date.now() - this.seen.at > 10_000) this.seen = { at: Date.now(), ok: await this.versions().then(() => true, () => false) }
+    if (Date.now() - this.seen.at > 10_000) { const versions = await this.versions().catch(() => null); this.seen = { at: Date.now(), ok: !!versions, versions } }
     return this.seen.ok
   }
   private async call(n: number, parts: Part[]): Promise<{ html: Buffer; broken: Broken[] }> {

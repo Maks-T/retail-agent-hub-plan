@@ -12,7 +12,9 @@ const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
 export class Talks {
   core: Core
   processes: Processes
-  constructor(core: Core, processes: Processes) {
+  private link: string
+  constructor(core: Core, processes: Processes, link = '') {
+    this.link = link
     this.core = core
     this.processes = processes
     core.schemeMore = (p) => this.more(p)
@@ -95,11 +97,25 @@ export class Talks {
     this.processes.raw(process)
     // ветки листов, которых больше нет, не показываем и до того, как их сотрёт команда
     const ids = new Set((this.db.prepare('SELECT note_id, sheet, node, x FROM scheme_places WHERE process = ?').all(process) as Row[]).filter((r) => !this.old(process, r)).map((r) => r.note_id as number))
-    return { id: HOME, title: 'Схема', notes: ids.size ? this.core.getScreen(HOME).notes.filter((n) => ids.has(n.parent_id ?? n.id)) : [], polls: [], themes: this.themes(process) }
+    return { id: HOME, title: 'Схема', notes: ids.size ? this.core.getScreen(HOME).notes.filter((n) => ids.has(n.parent_id ?? n.id)) : [], polls: [], themes: this.themes(process), ...this.proto(process) }
   }
-  /** Ветки схемы, ставшие общими темами. */
+  /** Места в прототипе на экранах процесса: обычные ветки карточек. Прочие незакрытые ветки только считаем. */
+  private proto(process: string) {
+    const cards = []
+    let more = 0
+    for (const { id } of process === 'Общая' ? [] : this.processes.screensIn(process)) {
+      const n = this.db.prepare('SELECT count(*) c, (SELECT count(*) FROM notes q JOIN note_places p ON p.note_id = q.id WHERE q.screen_id = ?) at FROM notes WHERE screen_id = ? AND parent_id IS NULL AND resolved_at IS NULL AND theme IS NULL').get(id, id) as Row
+      if (!n.c && !n.at) continue
+      const card = this.core.getScreen(id), roots = new Set(card.notes.filter((x) => !x.parent_id && x.place).map((x) => x.id))
+      if (roots.size) cards.push({ ...card, notes: card.notes.filter((x) => roots.has(x.parent_id ?? x.id)) })
+      more += card.notes.filter((x) => !x.parent_id && !x.resolved_at && !roots.has(x.id)).length
+    }
+    return { cards, more }
+  }
+  /** Общие темы: начатые на схеме и те, где есть экраны процесса. */
   private themes(process: string) {
-    return this.core.themes.list().flatMap((t) => { const scheme = this.core.schemeOf(t.id); return scheme?.process === process && !this.old(process, scheme) ? [{ ...t, scheme, note_ids: this.core.notesIn(t.id).map((n) => n.id) }] : [] })
+    const mine = new Set(process === 'Общая' ? [] : this.processes.screensIn(process).map((x) => x.id))
+    return this.core.themes.list().flatMap((t) => { const scheme = this.core.schemeOf(t.id); return (scheme?.process === process && !this.old(process, scheme)) || t.screens.some((x) => mine.has(x.id)) ? [{ ...t, scheme: scheme?.process === process ? scheme : null, note_ids: this.core.notesIn(t.id).map((n) => n.id) }] : [] })
   }
   /** Незакрытые ветки, чьи блоки ведут на этот экран. */
   forScreen(id: string) {
@@ -119,7 +135,7 @@ export class Talks {
 
   /** Схема текстом для агента. */
   text(id: string) {
-    const s = this.processes.get(id), notes = this.of(id).notes.filter((n) => !n.parent_id && !n.resolved_at)
+    const s = this.processes.get(id), all = this.of(id), notes = all.notes.filter((n) => !n.parent_id && !n.resolved_at)
     const out = [`# ${s.id}. ${s.title}`, s.about]
     for (const x of s.sheets) {
       const name = new Map(x.nodes.map((n) => [n.id, flat(n.title) || { start: 'Начало', end: 'Конец', break: 'Обрыв' }[n.kind as 'start'] || n.kind]))
@@ -127,8 +143,18 @@ export class Talks {
       for (const n of x.nodes) if (!['start', 'end', 'break'].includes(n.kind)) out.push(`${n.id} | ${[n.code, ...n.marks].filter(Boolean).join(' ') || '-'} | ${n.kind === 'if' ? 'Условие: ' : ''}${name.get(n.id)} | ${n.screens.map((q) => `№${q}`).join(' ') || '-'} | ${flat(n.text)}`)
       out.push('\nПереходы:', ...x.edges.map((e) => `${name.get(e.from ?? '') ?? '?'} ${e.both ? '↔' : '→'} ${name.get(e.to ?? '') ?? '?'}${e.label ? ` [${flat(e.label)}]` : ''}`))
     }
+    if (id !== 'Общая') {
+      const ids = this.processes.screensIn(id), by = new Map(this.core.listScreens().map((x) => [x.id, x]))
+      out.push(`\n## Экраны процесса: ${ids.length}, в прототипе ${ids.filter((x) => this.processes.pieces.current(x.id)).length}`, 'По ходу схемы (№ | название | в прототипе | ТЗ):',
+        ...ids.map((x) => `${x.id} | ${by.get(x.id)?.title} | ${this.processes.pieces.current(x.id) ? 'есть' : 'нет'} | ${by.get(x.id)?.state === 'accepted' ? 'согласовано' : by.get(x.id)?.has_spec ? 'не согласовано' : 'нет ТЗ'}`), `Запуск процесса: ${this.link}/#/schemes/${encodeURIComponent(id)}/p-`)
+    }
     if (s.notes.length) out.push('\n## Пояснения', ...s.notes.map((n) => `${n.code}. ${n.title}. ${n.text}`))
     out.push(`\n## Незакрытые ветки: ${notes.length}`, ...notes.map((n) => `note_id ${n.id}, ${n.scheme!.lost ?? (n.scheme!.title ? `шаг «${n.scheme!.title}»` : n.scheme!.x === null ? 'вся схема' : `место на листе «${n.scheme!.sheet}»`)}, ${this.core.users.get(n.author)?.name ?? n.author}: ${flat(n.text)}`))
+    const spots = all.cards.flatMap((c) => c.notes.filter((n) => !n.parent_id && !n.resolved_at).map((n) => `note_id ${n.id}, экран №${c.id}${n.place!.state ? `, состояние ${n.place!.state}` : ''}, ${this.core.users.get(n.author)?.name ?? n.author}: ${flat(n.text)}`))
+    if (spots.length) out.push(`\n## Незакрытые места в прототипе: ${spots.length}`, ...spots)
+    const themes = all.themes.filter((t) => t.state !== 'closed')
+    if (themes.length) out.push(`\n## Общие темы: ${themes.length}`, ...themes.map((t) => `topic_id ${t.id}, ${t.title}`))
+    if (all.more) out.push(`\nЕщё незакрытых веток в карточках экранов: ${all.more}`)
     return out.filter((x) => x !== '').join('\n')
   }
 }

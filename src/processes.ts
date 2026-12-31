@@ -14,6 +14,16 @@ function numbers(s: Scheme) {
   }
   return s
 }
+/** Блоки в том порядке, в каком по ним идут стрелки. Куда стрелки не ведут, то в конце: сверху вниз, слева направо. */
+export function walk(x: Scheme['sheets'][number]) {
+  const by = new Map(x.nodes.map((n) => [n.id, n])), place = (a: { x: number; y: number }, b: { x: number; y: number }) => a.y - b.y || a.x - b.x
+  const out = new Set<Scheme['sheets'][number]['nodes'][number]>(), to = new Map<string, string[]>()
+  for (const e of x.edges) if (e.from && e.to) to.set(e.from, [...(to.get(e.from) ?? []), e.to])
+  const go = (line: typeof x.nodes) => { for (const n of line) { if (out.has(n)) continue; out.add(n); line.push(...(to.get(n.id) ?? []).map((q) => by.get(q)!).filter((q) => q && !out.has(q)).sort(place)) } }
+  for (const n of x.nodes.filter((q) => q.kind === 'start').sort(place)) go([n])
+  for (const n of [...x.nodes].sort(place)) go([n])
+  return [...out]
+}
 /** Схемы процессов: файлы processes/П1.json в хабе. Рисуют их в Penpot, сюда заносит команда plan processes. */
 export class Processes {
   core: Core
@@ -79,6 +89,23 @@ export class Processes {
     })
     const steps = out.filter((x) => x.kind === 'step')
     return (steps.length ? steps : out).slice(0, 12)
+  }
+  /** Экраны процесса по ходу схемы, потом те, что сами назвали его шаг в screen.json. «Не делаем» и бэклог не берём. */
+  screensIn(id: string): { id: string; node: string | null }[] {
+    const s = this.raw(id), at = new Map<string, string | null>()
+    const main = s.sheets.find((x) => /как будет/i.test(x.title)) ?? s.sheets[0]
+    for (const x of [main, ...s.sheets.filter((y) => y !== main)]) for (const n of walk(x)) for (const q of this.screensOf(n)) if (!at.has(q)) at.set(q, n.id)
+    if (s.id !== 'Общая') for (const [code, ids] of this.named()) if (code === s.id || code.startsWith(`${s.id}.`) || code.startsWith(`${s.id}-`)) for (const q of ids) if (!at.has(q)) at.set(q, null)
+    const off = this.off()
+    return [...at].filter(([q]) => isScreen(q) && off.get(q) === false).map(([q, node]) => ({ id: q, node }))
+  }
+  /** Процессы экрана. «Общая схема» не процесс. */
+  of(id: string) {
+    return this.all().filter((s) => s.id !== 'Общая' && this.screensIn(s.id).some((x) => x.id === id)).map((s) => ({ id: s.id, title: s.title }))
+  }
+  /** Экран → не участвует: «не делаем» или бэклог. */
+  private off() {
+    return new Map((this.core.db.prepare("SELECT s.id, (EXISTS (SELECT 1 FROM backlog b WHERE b.screen_id = s.id) OR coalesce((SELECT e.skip FROM editions e WHERE e.screen_id = s.id AND e.status IN ('accepted', 'proposed') ORDER BY e.n DESC LIMIT 1), 0)) off FROM screens s").all() as { id: string; off: number }[]).map((r) => [r.id, !!r.off]))
   }
   /** Экраны, которых нет ни на одном листе и которые сами не назвали шаг. «Не делаем» и бэклог не считаем. */
   missing(): string[] {

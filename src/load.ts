@@ -6,10 +6,13 @@ import type { Auth } from './auth.ts'
 import type { Config } from './config.ts'
 import type { Db } from './db.ts'
 import { parseTable } from './tables.ts'
+import { zip } from './zip.ts'
 
 const run = promisify(execFile)
 const REF = 'refs/plan/inbox'
 const OWNER = 'maxim'
+/** Общие кусочки раньше экранов: без них экран не пройдёт проверку. */
+const FIRST = ['ui-kit', 'data', 'app']
 
 export async function load(cfg: Config, db: Db, auth: Auth, log: (s: string) => void = console.log) {
   const git = async (...a: string[]) => (await run('git', ['-C', cfg.hubDir, ...a], { encoding: 'buffer', timeout: 120_000, maxBuffer: 64 << 20, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })).stdout
@@ -62,6 +65,27 @@ export async function load(cfg: Config, db: Db, auth: Auth, log: (s: string) => 
           log(`Страница UI kit: предложена редакция ${r.n}, ждёт согласования`)
         }
       } catch (e: any) { failed++; log(`${f}: не загружено. ${e.message}`) }
+    }
+    // кусочки прототипа: inbox/pieces/34/screen.tsx. Папка экрана заменяет его кусочек целиком и становится предложением
+    const pieces = new Map<string, string[]>()
+    for (const f of files) { const id = f.match(/^inbox\/pieces\/([^/]+)\/./)?.[1]; if (id) pieces.set(id, [...(pieces.get(id) ?? []), f]) }
+    const place = (id: string) => (FIRST.indexOf(id) + 1 || 9)
+    for (const [id, list] of [...pieces].sort(([a], [b]) => place(a) - place(b) || a.localeCompare(b, 'ru', { numeric: true }))) {
+      try {
+        const at = `/screens/${encodeURIComponent(id)}/piece`, body: Record<string, unknown> = {}, data: { name: string; data: Buffer }[] = []
+        for (const f of list) {
+          const name = f.slice(`inbox/pieces/${id}/`.length), raw = await git('show', `${REF}:${f}`), pic = /\.(png|jpe?g|webp|gif|woff2)$/i.test(name)
+          const d = pic ? raw : Buffer.from(raw.toString('utf8').replace(/\r\n/g, '\n'))
+          data.push({ name, data: d })
+          body[name] = pic ? { sha: (await api('PUT', `/files?name=${encodeURIComponent(name.split('/').pop()!)}`, d)).sha } : d.toString('utf8')
+        }
+        // такой кусочек уже был одной из редакций: повторный запуск не затирает более поздние правки
+        const sha = createHash('sha256').update(zip(data.sort((a, b) => (a.name < b.name ? -1 : 1)), null)).digest('hex')
+        if (db.prepare('SELECT 1 FROM pieces WHERE screen_id = ? AND sha = ?').get(id, sha)) { log(`Кусочек ${id}: уже загружен раньше, пропускаю`); continue }
+        const now = db.prepare('SELECT 1 FROM screens WHERE id = ?').get(id) ? await api('GET', at) : { latest_n: 0 }
+        const r = await api('POST', at, { base_n: now.latest_n, files: body, replace: true, why: 'Кусочек прототипа из хаба, папка inbox' })
+        log(`Кусочек ${id}: ${r.unchanged ? 'не изменился' : `предложена редакция ${r.n}`}`)
+      } catch (e: any) { failed++; log(`Кусочек ${id}: не загружен. ${e.message}`) }
     }
   } finally { auth.logout(token) }
   if (failed) throw new Error(`Не загружено файлов: ${failed}`)

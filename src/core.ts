@@ -296,7 +296,7 @@ export class Core {
   }
   private placeOf(id: number): Place | null {
     const r = this.db.prepare('SELECT build, state, x, y FROM note_places WHERE note_id = ?').get(id) as Row | undefined
-    return r ? ({ ...r } as Place) : null
+    return r ? ({ ...r, ...(this.db.prepare('SELECT 1 FROM wide_places WHERE note_id = ?').get(id) ? { side: 'tablet' } : {}) } as Place) : null
   }
   /** Метка темы. Для «Нет экрана» кнопка сразу появляется в связях экрана и на схеме. */
   setMark(me: User, id: number, v: unknown) {
@@ -920,6 +920,7 @@ export class Core {
       this.log(me, 'note', this.note(r.note_id).screen_id, { note_id: r.note_id, text: this.note(r.note_id).text.slice(0, 200), files: files.length, to: to.length ? to : undefined, reply_to: this.note(r.note_id).parent_id ?? undefined })
       if (place) this.db.prepare('UPDATE notes SET spot = ? WHERE id = ?').run(JSON.stringify(place), r.note_id)
       if (at) this.db.prepare('INSERT INTO note_places VALUES (?,?,?,?,?)').run(r.note_id, at.build, at.state, at.x, at.y)
+      if (at?.side === 'tablet') this.db.prepare('INSERT INTO wide_places VALUES (?)').run(r.note_id)
       if (ref) this.db.prepare('UPDATE notes SET ref = ? WHERE id = ?').run(JSON.stringify(ref), r.note_id)
       if (m) this.setMark(me, r.note_id, m)
       if (quote === true && reply_to) this.db.prepare('UPDATE notes SET quote = ? WHERE id = ?').run(reply_to, r.note_id)

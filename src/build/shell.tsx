@@ -42,6 +42,8 @@ export function start({ screens, order, titles, app, build }: Input) {
   function Proto() {
     const [stack, setStack] = useState<Place[]>([open.at])
     const [later, setLater] = useState<string[]>([])
+    /** Экраны других процессов: дальше не пускаем, а куда открыть, предлагает сама платформа. */
+    const [other, setOther] = useState<string[]>([])
     const [lost, setLost] = useState('')
     const [mark, setMark] = useState(false)
     const [pin, setPin] = useState<{ x: number; y: number } | null>(null)
@@ -67,6 +69,8 @@ export function start({ screens, order, titles, app, build }: Input) {
         if (!frame || e.source !== frame || typeof e.data !== 'object' || !e.data) return
         if (e.data.go) to(String(e.data.go.id), e.data.go.state)
         if (e.data.later) setLater(e.data.later)
+        if (e.data.other) setOther(e.data.other)
+        if (e.data.back) { setLost(''); setStack((x) => (x.length > 1 ? x.slice(0, -1) : x)) }
         if (e.data.mark !== undefined) { setMark(!!e.data.mark); setPin(null) }
         if (e.data.pin) setPin(e.data.pin)
       }
@@ -83,7 +87,8 @@ export function start({ screens, order, titles, app, build }: Input) {
     const no = `Экран №${at.id}`
     const App = useMemo(() => app.default ?? (({ children }: any) => children), [])
     let body: React.ReactNode
-    if (later.includes(at.id)) body = <Stub text={`${no} появится после запуска`} more={name} back={back} />
+    if (other.includes(at.id)) body = <Stub text={`${no} из другого процесса`} more={name} back={back} />
+    else if (later.includes(at.id)) body = <Stub text={`${no} появится после запуска`} more={name} back={back} />
     else if (s?.broken) body = <Stub text={`${no} не собрался`} more={s.broken} back={back} />
     else if (!s?.view) body = <Stub text={`${no} пока не готов`} more={name} back={back} />
     else { const View = s.view; body = <View state={at.state} go={go} back={back ?? (() => setLost('Это первый экран'))} /> }

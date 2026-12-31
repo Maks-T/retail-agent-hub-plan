@@ -77,6 +77,8 @@ export function openDb(path: string): Db {
     CREATE TABLE IF NOT EXISTS pieces (edition_id INTEGER PRIMARY KEY, screen_id TEXT NOT NULL, n INTEGER NOT NULL, sha TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS builds (n INTEGER PRIMARY KEY, kind TEXT NOT NULL, screen TEXT, key TEXT NOT NULL, parts TEXT NOT NULL, versions TEXT NOT NULL, broken TEXT NOT NULL, size INTEGER NOT NULL, published INTEGER NOT NULL DEFAULT 0, author TEXT NOT NULL, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS note_places (note_id INTEGER PRIMARY KEY, build INTEGER NOT NULL, state TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL);
+    -- место указали в ширине планшета. Отдельно: колонок в прежние таблицы не добавляем
+    CREATE TABLE IF NOT EXISTS wide_places (note_id INTEGER PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS scheme_places (note_id INTEGER PRIMARY KEY, process TEXT NOT NULL, sheet TEXT NOT NULL, node TEXT, title TEXT, x INTEGER, y INTEGER);
     CREATE TABLE IF NOT EXISTS views (piece TEXT NOT NULL, screen_id TEXT NOT NULL, state TEXT NOT NULL, side TEXT NOT NULL, theme TEXT NOT NULL, sha TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (piece, screen_id, state, side, theme));
     CREATE TABLE IF NOT EXISTS prototypes (n INTEGER PRIMARY KEY, sha TEXT NOT NULL, why TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL);

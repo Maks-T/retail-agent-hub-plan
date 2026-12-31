@@ -25,7 +25,7 @@ const paint = (c: string | null) => (c ? [{ fillColor: c }] : [])
 const line = (c: string | null, cap = false) => (c ? [{ strokeColor: c, ...(cap ? { strokeCapEnd: 'triangle-arrow' } : {}) }] : [])
 export const txt = (name: string, text: string, x: number, y: number, size = 14, w = 200) => ({ type: 'text', name, box: [x, y, w, 20], content: { type: 'root', children: [{ type: 'paragraph-set', children: [{ type: 'paragraph', children: [{ text, fontSize: String(size), fontWeight: '700', fills: paint('#0b1324') }] }] }] } })
 export const step = (name: string, title: string, code: string, screen: string, x: number, y: number) => ({ type: 'frame', name, box: [x, y, 260, 130], fills: paint('#fffbe8'), strokes: line('#d9a400'), kids: [txt('Пояснение', `Что делает ${title}`, x + 14, y + 57), txt('Название', title, x + 14, y + 31, 17), { type: 'frame', name: 'Верх', box: [x + 14, y + 12, 232, 16], kids: [txt('Экран', screen, x + 80, y + 12), txt('Код', code, x + 20, y + 12)] }] })
-const arrow = (d: string, cap = true) => ({ type: 'path', name: 'Стрелка', box: [0, 0, 1, 1], content: d, strokes: line('#556173', cap) })
+export const arrow = (d: string, cap = true) => ({ type: 'path', name: 'Стрелка', box: [0, 0, 1, 1], content: d, strokes: line('#556173', cap) })
 const mark = (code: string, x: number, y: number) => ({ type: 'frame', name: 'Номер пометки', box: [x, y, 28, 28], fills: paint('#4d7c0f'), kids: [txt('Текст', code, x + 5, y + 6)] })
 /** Лист старого прототипа: два шага, непонятая стрелка и пояснение П1-Н1. */
 const oldSheet = () => [

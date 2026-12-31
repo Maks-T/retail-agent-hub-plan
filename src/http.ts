@@ -44,7 +44,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const builds = new Builds(core, pieces, cfg.dbPath && cfg.dbPath !== ':memory:' ? join(dirname(cfg.dbPath), 'builds') : join(cfg.hubDir, '.git-ignored-tmp', 'builds'), cfg.buildSocket ?? '')
   const views = new Views(core, files, pieces, builds)
   const processes = new Processes(core, pieces, cfg.hubDir)
-  const talks = new Talks(core, processes)
+  const talks = new Talks(core, processes, cfg.publicUrl)
   const hub = new Hub(core, cfg.hubDir, cfg.gitPush)
   const push = new Push(core, cfg.publicUrl)
   const live = new Set<ServerResponse>()
@@ -174,6 +174,14 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     const states = Object.keys(pieces.contract(b.parts.find((p) => p.id === id)!.sha)?.states ?? {}).join(',')
     return `curl -fsSo shots.mjs ${cfg.publicUrl}/shots.mjs && node shots.mjs ${link(`/builds/${b.n}/raw`, 'GET')} ${link(`/api/views?build=${b.n}&screen=${encodeURIComponent(id)}`, 'PUT')} ${id} ${states}`
   }
+  /** Запуск процесса: его экраны, какие есть в прототипе и куда ведут чужие. */
+  const runOf = (id: string) => {
+    const mine = processes.screensIn(id), titles = new Map(core.listScreens().map((s) => [s.id, s.title]))
+    const screens = mine.map((x) => ({ ...x, title: titles.get(x.id) ?? '', piece: !!pieces.current(x.id) }))
+    const own = new Set(mine.map((x) => x.id)), other: Record<string, { id: string; title: string }[]> = {}
+    for (const p of processes.list()) if (p.id !== 'Общая' && p.id !== id) for (const x of processes.screensIn(p.id)) if (!own.has(x.id)) (other[x.id] ??= []).push({ id: p.id, title: p.title })
+    return { id, screens, missing: screens.filter((x) => !x.piece).map((x) => x.id), other }
+  }
   const buildView = (b: Build, me: User, via: string) => {
     const url = `${cfg.publicUrl}/#/play/${b.screen ? encodeURIComponent(b.screen) : ''}?build=${b.n}`
     return { ...builds.view(b), later: core.plan.afterLaunch(), url, ...(via === 'token' ? { download_url: cfg.publicUrl + auth.sign('GET', `/builds/${b.n}/raw`, me), ...(b.screen && isScreen(b.screen) ? { shots: shotsCommand(b, b.screen, me) } : {}) } : {}) }
@@ -294,7 +302,10 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     }
 
     if (key === 'GET /builds') { const b = builds.last(); return json(res, 200, { ready: await builds.ready(), guest: isGuest(me), last: b && buildView(b, me, via), list: builds.list(), later: core.plan.afterLaunch() }) }
-    if (key === 'POST /builds') { const b = await body(req); if (b.check !== undefined) return json(res, 200, await builds.check(me, String(b.check))); const r = await builds.make(me, b.draft === undefined ? undefined : String(b.draft)); return json(res, 200, { fresh: r.fresh, build: buildView(r.build, me, via) }) }
+    if (key === 'POST /builds') { const b = await body(req); if (b.check !== undefined) return json(res, 200, await builds.check(me, String(b.check))); 
+      const run = b.process === undefined ? null : processes.raw(String(b.process)).id
+      const r = await builds.make(me, b.draft === undefined ? undefined : String(b.draft), !!run)
+      return json(res, 200, { fresh: r.fresh, build: buildView(r.build, me, via), ...(run ? { process: { ...runOf(run), url: `${cfg.publicUrl}/#/schemes/${encodeURIComponent(run)}/p-` } } : {}) }) }
     const bm = p.match(/^\/builds\/(\d+)(\/publish)?$/)
     const bs = p.match(/^\/builds\/(\d+)\/shots$/)
     if (bs && req.method === 'GET') { const b = builds.get(Number(bs[1])), id = q.get('screen') ?? ''; if (!b.parts.some((x) => x.id === id && isScreen(id))) throw new AppError(404, `В сборке ${b.n} нет экрана №${id}`); return json(res, 200, { command: shotsCommand(b, id, me), minutes: 60 }) }
@@ -304,6 +315,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (key === 'GET /processes/missing') return json(res, 200, processes.missing())
     if (key === 'GET /processes') return json(res, 200, processes.list())
     const pm = p.match(/^\/processes\/([^/]{1,40})$/)
+    const pr = p.match(/^\/processes\/([^/]{1,40})\/run$/)
+    if (pr && req.method === 'GET') { const b = builds.last(); return json(res, 200, { ...runOf(processes.raw(decodeURIComponent(pr[1])).id), ready: await builds.ready(), guest: isGuest(me), stale: await builds.stale(), build: b && buildView(b, me, via), before: !!db.prepare('SELECT 1 FROM prototypes LIMIT 1').get() }) }
     const pt = p.match(/^\/processes\/([^/]{1,40})\/(notes|text)$/)
     if (pt && req.method === 'GET') { const id = decodeURIComponent(pt[1]); return json(res, 200, pt[2] === 'notes' ? talks.of(id) : { text: talks.text(id) }) }
     if (pm && req.method === 'GET') return json(res, 200, processes.get(decodeURIComponent(pm[1])))
@@ -315,7 +328,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       let id: string
       try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
       const k = `${req.method} ${m[2] ?? ''}`
-      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id), scheme_talks: talks.forScreen(core.getScreen(id).id).map((x) => ({ ...x, link: noteLink('', x.note_id) })) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), looks: views.pairs(core.getScreen(id).id), steps: processes.stepsOf(core.getScreen(id).id), off_schemes: processes.missing().includes(core.getScreen(id).id), scheme_talks: talks.forScreen(core.getScreen(id).id), walk: walkTo(id) })
+      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id), scheme_talks: talks.forScreen(core.getScreen(id).id).map((x) => ({ ...x, link: noteLink('', x.note_id) })) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), looks: views.pairs(core.getScreen(id).id), steps: processes.stepsOf(core.getScreen(id).id), processes: processes.of(core.getScreen(id).id), off_schemes: processes.missing().includes(core.getScreen(id).id), scheme_talks: talks.forScreen(core.getScreen(id).id), walk: walkTo(id) })
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
       if (k === 'GET /piece') return json(res, 200, { ...pieces.view(id, { file: q.get('file') ?? undefined, part: q.get('part') ? int(q.get('part'), 'part') : undefined, n: q.get('n') ? int(q.get('n'), 'n') : undefined }), link: linkTo(id) })
