@@ -183,7 +183,7 @@ fi
 
 cat > /usr/local/bin/plan <<W
 #!/bin/sh
-# plan update: обновить из GitHub. plan load: занести папку inbox из хаба. plan password vitaly, plan token add agent-vitaly, plan guide vitaly, plan user add anastasia Анастасия Дизайнер, plan screen delete 130, plan clean 41
+# plan update: обновить из GitHub. plan load: показать, что изменит папка inbox из хаба, plan load yes: занести. plan password vitaly, plan token add agent-vitaly, plan guide vitaly, plan user add anastasia Анастасия Дизайнер, plan screen delete 130, plan clean 41
 if [ "\$1" = update ]; then t=\$(mktemp) && cp $APP/deploy/install.sh "\$t" && exec bash "\$t"; fi
 cd $APP || exit 1
 runuser -u plan -- env HOME=$DATA PLAN_ENV=$DATA/app.env $NODE_DIR/bin/node --no-warnings src/cli.ts "\$@" || exit \$?

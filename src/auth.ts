@@ -69,6 +69,10 @@ export class Auth {
     this.db.prepare('INSERT INTO tokens(hash, user_id, created) VALUES (?,?,?)').run(sha(token), id, new Date().toISOString())
     return token
   }
+  /** Временный токен команды: убираем сразу после работы. */
+  dropToken(token: string) {
+    this.db.prepare('DELETE FROM tokens WHERE hash = ?').run(sha(token))
+  }
   tokens() {
     return this.db.prepare('SELECT substr(hash,1,8) AS id, user_id, created, used FROM tokens ORDER BY created').all() as { id: string; user_id: string; created: string; used: string | null }[]
   }

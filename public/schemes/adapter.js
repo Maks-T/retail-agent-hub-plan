@@ -91,8 +91,13 @@ const READ = 0.72
  */
 export function show(CB, el, sheet, pick, moved) {
   const styles = new CSSStyleSheet()
-  const viewer = new CB.CadViewer(el, drawing(CB, sheet), { fitMargin: 16, maxZoom: 14 })
-  const css = [...el.querySelectorAll('style')].map((s) => s.textContent).join('\n').replace(/@(import|font-face)[^;{]*(\{[^}]*\}|;)/g, '')
+  // политика страницы не пускает <style> из библиотеки: забираем правила по дороге и вешаем сами, без ошибок в консоли
+  const make = document.createElement, take = document.importNode, rules = []
+  document.createElement = function (t, ...o) { return make.call(this, t === 'style' ? 'template' : t, ...o) }
+  document.importNode = function (n, ...o) { for (const x of n.querySelectorAll?.('style') ?? []) { rules.push(x.textContent); x.remove() } return take.call(this, n, ...o) }
+  let viewer
+  try { viewer = new CB.CadViewer(el, drawing(CB, sheet), { fitMargin: 16, maxZoom: 14 }) } finally { delete document.createElement; delete document.importNode }
+  const css = [...el.querySelectorAll('template')].map((s) => s.textContent).concat(rules).join('\n').replace(/@(import|font-face)[^;{]*(\{[^}]*\}|;)/g, '')
   const bold = viewer.result?.layerClasses?.get?.('Жирный')
   styles.replaceSync(`#scheme{${css}${bold ? `.${bold}{font-weight:700}` : ''} [data-id]{cursor:pointer}}`)
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, styles]

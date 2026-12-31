@@ -99,11 +99,18 @@ export class Talks {
     const ids = new Set((this.db.prepare('SELECT note_id, sheet, node, x FROM scheme_places WHERE process = ?').all(process) as Row[]).filter((r) => !this.old(process, r)).map((r) => r.note_id as number))
     return { id: HOME, title: 'Схема', notes: ids.size ? this.core.getScreen(HOME).notes.filter((n) => ids.has(n.parent_id ?? n.id)) : [], polls: [], themes: this.themes(process), ...this.proto(process) }
   }
+  /** Всё приложение: места в прототипе на любых экранах. */
+  whole(ids: string[]) {
+    return { id: HOME, title: 'Всё приложение', notes: [], polls: [], themes: [], ...this.spots(ids) }
+  }
   /** Места в прототипе на экранах процесса: обычные ветки карточек. Прочие незакрытые ветки только считаем. */
   private proto(process: string) {
+    return this.spots(process === 'Общая' ? [] : this.processes.screensIn(process).map((x) => x.id))
+  }
+  private spots(ids: string[]) {
     const cards = []
     let more = 0
-    for (const { id } of process === 'Общая' ? [] : this.processes.screensIn(process)) {
+    for (const id of ids) {
       const n = this.db.prepare('SELECT count(*) c, (SELECT count(*) FROM notes q JOIN note_places p ON p.note_id = q.id WHERE q.screen_id = ?) at FROM notes WHERE screen_id = ? AND parent_id IS NULL AND resolved_at IS NULL AND theme IS NULL').get(id, id) as Row
       if (!n.c && !n.at) continue
       const card = this.core.getScreen(id), roots = new Set(card.notes.filter((x) => !x.parent_id && x.place).map((x) => x.id))

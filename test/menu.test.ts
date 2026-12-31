@@ -38,11 +38,11 @@ const open = async (who: string, w = 1280, height = 900, o = {}) => {
 
 test('старые адреса: каждый ведёт на новое место, нынешние не меняются', () => {
   const old: Record<string, string> = {
-    '/': '/project', '/plan': '/project', '/plan/6': '/project/b-6', '/progress': '/project', '/progress/board': '/project/board', '/issues': '/talk/issues',
+    '/': '/proto', '/plan': '/project', '/plan/6': '/project/b-6', '/progress': '/project', '/progress/board': '/project/board', '/issues': '/talk/issues',
     '/flow': '/screens', '/flow/all': '/screens', '/flow/g-3': '/screens', '/flow/g-none': '/screens', '/flow/s-34': '/s/34', '/flow/s-4%D0%B0': '/s/4%D0%B0', '/flow/p-32,34': '/screens/i-32,34',
   }
   for (const [from, to] of Object.entries(old)) { assert.equal(nowAt(from), to, from); assert.ok(known(to), to); assert.equal(nowAt(to), to, `${to} не должен вести дальше`) }
-  for (const same of ['/s/34', '/s/34/note-5', '/s/34/poll-2', '/s/34/ed-3', '/s/34/edit', '/s/ui-kit', '/t/12', '/t/12/note-7', '/news', '/tables', '/tables/calendar', '/review', '/talk', '/proto', '/proto/old', '/settings', '/guide', '/new', '/play/', '/play/34?state=paid&build=2', '/schemes', '/schemes/%D0%9F1/note-5', '/schemes/%D0%9F1/p-34?state=paid', '/project/graph', '/screens/f-off']) { assert.equal(nowAt(same), same); assert.ok(known(same), same) }
+  for (const same of ['/s/34', '/s/34/note-5', '/s/34/poll-2', '/s/34/ed-3', '/s/34/edit', '/s/ui-kit', '/t/12', '/t/12/note-7', '/news', '/tables', '/tables/calendar', '/review', '/talk', '/proto', '/proto/old', '/proto/builds', '/proto/p-34', '/settings', '/guide', '/new', '/play/', '/play/34?state=paid&build=2', '/schemes', '/schemes/%D0%9F1/note-5', '/schemes/%D0%9F1/p-34?state=paid', '/project/graph', '/screens/f-off']) { assert.equal(nowAt(same), same); assert.ok(known(same), same) }
   assert.equal(known('/nope'), false)
 })
 
@@ -59,13 +59,13 @@ test('старые ссылки в браузере открывают нужн�
   const p = await open('maxim')
   const at = async (from: string, to: RegExp, what: any) => { await p.goto(`${s.base}/#/guide`); await p.goto(`${s.base}/#${from}`); await what.first().waitFor(); assert.match(decodeURIComponent(p.url()), to, from) }
   const head = (t: string) => p.getByRole('heading', { name: t, exact: true })
-  await at('/', /#\/project$/, p.locator('.blk'))
+  await at('/', /#\/proto(\/p-.*)?$/, p.getByRole('heading', { name: 'Всё приложение' }))
   await at('/plan', /#\/project$/, p.locator('.blk'))
   await at(`/plan/${stage}`, new RegExp(`#/project/b-${stage}$`), p.locator('.pside').getByText('Выдача'))
   await at('/progress', /#\/project$/, p.locator('.blk'))
   await at('/progress/board', /#\/project\/board$/, p.locator('.board'))
   await at('/issues', /#\/talk\/issues$/, p.locator('.irow', { hasText: 'Не печатает чек' }))
-  for (const x of ['/flow', '/flow/all', '/flow/g-3']) await at(x, /#\/screens$/, head('Экраны'))
+  for (const x of ['/flow', '/flow/all', '/flow/g-3']) await at(x, /#\/screens$/, head('Все экраны'))
   await at('/flow/s-34', /#\/s\/34$/, p.getByRole('heading', { name: '№34. Выдача и оплата' }))
   await at('/flow/p-32,34', /#\/screens\/i-32,34$/, p.getByText('Выбраны: №32, №34'))
   assert.equal(await p.locator('.card').count(), 2)
@@ -73,23 +73,42 @@ test('старые ссылки в браузере открывают нужн�
   await at(`/t/${theme}`, new RegExp(`#/t/${theme}$`), p.getByText('Как называть резерв'))
   await at('/news', /#\/news$/, head('Что нового'))
   await at('/tables', /#\/tables$/, head('Таблицы'))
-  await at('/s/ui-kit', /#\/s\/ui-kit$/, head('Прототип'))
-  await at('/proto', /#\/proto$/, head('Прототип'))
+  await at('/s/ui-kit', /#\/s\/ui-kit$/, p.getByRole('heading', { name: /UI kit/ }))
+  await at('/proto', /#\/proto(\/p-.*)?$/, head('Всё приложение'))
   await at('/review', /#\/review$/, head('Согласование'))
   await at('/settings', /#\/settings$/, head('Профиль и уведомления'))
   await at('/new', /#\/new$/, head('Новый экран'))
   await at('/schemes/П1', /#\/schemes\/П1$/, p.locator('#scheme text'))
   await p.goto(`${s.base}/#/nope`)
-  await p.getByText('Такой страницы нет, открыли проект').waitFor()
-  assert.match(p.url(), /#\/project$/)
+  await p.getByText('Такой страницы нет, открыли прототип').waitFor()
+  assert.match(p.url(), /#\/proto(\/p-.*)?$/)
   await p.context().close()
 })
 
-test('меню: пять пунктов, колокольчик, поиск; карты-схемы и «Хода работ» нет', { skip }, async () => {
+test('меню: прототип, обсуждение и материалы, процессы из данных, колокольчик, поиск', { skip }, async () => {
   const p = await open('maxim'), nav = p.getByRole('navigation', { name: 'Разделы' })
   await p.goto(`${s.base}/`)
-  await p.locator('.blk').first().waitFor()
-  assert.deepEqual(await nav.locator('a > span:not(.num)').allInnerTexts(), ['Проект', 'Процессы', 'Прототип', 'Обсуждения', 'Согласование'])
+  await p.getByRole('heading', { name: 'Всё приложение' }).waitFor()
+  assert.deepEqual(await nav.locator('.nhead span').allInnerTexts(), ['Прототип', 'Обсуждение', 'Материалы'])
+  assert.deepEqual(await nav.locator('a > span').allInnerTexts(), ['Всё приложение', 'Заказ', 'Касса', 'Согласование', 'Обсуждения', 'Схемы процессов', 'Все экраны', 'Проект', 'Таблицы', 'UI kit'])
+  assert.deepEqual(await nav.locator('.pcode').allInnerTexts(), ['П1', 'П3'])
+  assert.deepEqual(await nav.locator('.ncount').allInnerTexts(), ['4', '2', String((await s.call('maxim', 'GET', '/api/overview')).body.live.length)])
+  // процесс ждёт голоса: точка; группа сворачивается и помнит это, открытый пункт остаётся на виду
+  assert.equal(await nav.getByRole('link', { name: 'П1. Заказ, экранов: 4, ждёт вашего голоса' }).locator('.ndot').count(), 1)
+  await nav.getByRole('button', { name: 'Раздел «Прототип»' }).click()
+  assert.equal(await nav.locator('.pcode:visible').count(), 0)
+  assert.equal(await nav.getByRole('link', { name: 'Всё приложение' }).getAttribute('aria-current'), 'page')
+  await p.reload()
+  await p.getByRole('heading', { name: 'Всё приложение' }).waitFor()
+  assert.equal(await nav.locator('.pcode:visible').count(), 0)
+  await nav.getByRole('button', { name: 'Раздел «Прототип»' }).click()
+  // один щелчок до процесса, меню показывает, где мы; «Схемы процессов» помнят процесс
+  await nav.getByRole('link', { name: /^П3/ }).click()
+  await p.waitForFunction(() => document.querySelector('.nmain [aria-current]')?.textContent?.includes('Касса'))
+  await nav.getByRole('link', { name: 'Схемы процессов' }).click()
+  await p.locator('#scheme text').first().waitFor()
+  assert.match(await p.locator('.ptop').innerText(), /Схема/)
+  assert.equal(await p.locator('.pchoice input,.pchoice button').first().evaluate((e: any) => (e.value || e.textContent).includes('Касса')), true)
   await p.getByRole('link', { name: 'Найти экран' }).click()
   await p.getByRole('searchbox', { name: 'Поиск' }).waitFor()
   assert.equal(await p.evaluate(() => (document.activeElement as any).dataset.draft), 'search')
@@ -99,7 +118,7 @@ test('меню: пять пунктов, колокольчик, поиск; к�
   await p.getByRole('link', { name: /^Новое/ }).click()
   await p.getByRole('heading', { name: 'Что нового' }).waitFor()
   await p.getByRole('button', { name: /^Меню, / }).click()
-  assert.deepEqual((await p.locator('.user [role=menuitem]:visible').allInnerTexts()).slice(0, 3), ['Экраны', 'Таблицы', 'Добавить экран'])
+  assert.deepEqual((await p.locator('.user [role=menuitem]:visible').allInnerTexts()).slice(0, 2), ['Скачать ТЗ и снимки, ZIP', 'Скачать ТЗ текстом'])
   for (const x of ['/screens', '/project', '/s/34', `/t/${theme}`]) { await p.goto(`${s.base}/#${x}`); await p.waitForTimeout(250); assert.equal(await p.locator('a[href*="#/flow"], a[href*="#/progress"], a[href="#/issues"]').count(), 0, x) }
   await p.context().close()
 })
@@ -188,14 +207,23 @@ test('телефон: внизу пять пунктов, вверху коло�
   const p = await open('vitaly', 390, 844, { hasTouch: true, isMobile: true })
   await p.goto(`${s.base}/#/project`)
   await p.locator('#splash').waitFor({ state: 'detached' })
-  const tabs = p.locator('.side nav .tab'), size = await tabs.evaluateAll((l: any[]) => l.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.height) >= 44, r.right <= innerWidth + 1, e.querySelector('span').scrollWidth <= e.querySelector('span').clientWidth + 1] }))
+  const tabs = p.locator('.side .nfoot .tab'), size = await tabs.evaluateAll((l: any[]) => l.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.height) >= 44, r.right <= innerWidth + 1, e.querySelector('span').scrollWidth <= e.querySelector('span').clientWidth + 1] }))
   assert.deepEqual(size, Array(5).fill([true, true, true]))
+  assert.deepEqual(await tabs.locator('span').allInnerTexts(), ['Прототип', 'Согласование', 'Обсуждения', 'Схемы', 'Ещё'])
+  // «Прототип» и «Ещё» раскрывают списки
+  await p.locator('#splash').waitFor({ state: 'detached' })
+  await p.getByRole('button', { name: 'Прототип', exact: true }).tap()
+  assert.deepEqual(await p.locator('[role=menu]:popover-open [role=menuitem]').allInnerTexts(), ['Всё приложение', 'П1. Заказ', 'П3. Касса'])
+  await p.keyboard.press('Escape')
+  await p.getByRole('button', { name: 'Ещё', exact: true }).tap()
+  assert.deepEqual(await p.locator('[role=menu]:popover-open [role=menuitem]').allInnerTexts(), ['Все экраны', 'Проект', 'Таблицы', 'UI kit'])
+  await p.keyboard.press('Escape')
   for (const x of ['screens', 'talk', 'talk/issues', 'review', 'proto', 's/ui-kit', 's/34', 'news']) { await p.goto(`${s.base}/#/${x}`); await p.waitForTimeout(300); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, x) }
   await p.getByRole('link', { name: 'Найти экран' }).tap()
-  await p.getByRole('heading', { name: 'Экраны', exact: true }).waitFor()
+  await p.getByRole('heading', { name: 'Все экраны', exact: true }).waitFor()
   // с клавиатуры: меню пользователя
   await p.getByRole('button', { name: /^Меню, / }).focus(); await p.keyboard.press('Enter')
-  await p.getByRole('menuitem', { name: 'Таблицы' }).waitFor()
+  await p.getByRole('menuitem', { name: 'Профиль и уведомления' }).waitFor()
   assert.deepEqual(errors, [])
   await p.context().close()
 })

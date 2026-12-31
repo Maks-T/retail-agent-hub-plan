@@ -1,11 +1,11 @@
 import { isScreen } from './refs.js'
 /** Общие темы: одно обсуждение и одно решение на несколько экранов. Грузится, когда открыли тему или начинают новую. */
 export default function themes(K) {
-  const { S, h, ic, api, act, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, name, when, avatar, noteView, noteForm, pollView, specView, fieldsOf, copyText, withNames, draft, spotCrop, SPEC, KIT, mine } = K
+  const { S, h, ic, api, act, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, name, when, avatar, noteView, noteForm, pollView, specView, fieldsOf, copyText, withNames, draft, spotCrop, SPEC, KIT, mine , picOf } = K
   const FIELDS = ['rules', 'screen', 'access', 'accept']
   const no = (s) => (isScreen(s.id) ? `№${s.id}` : `«${s.title}»`)
   const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} и ${xs.at(-1)}` : xs.join(''))
-  const pic = (s) => { const sha = s.phone_sha ?? s.tablet_sha; return sha ? h('img', { src: `/files/${sha}`, alt: '', loading: 'lazy' }) : h('span', { cls: 'nopic' }, ic('image')) }
+  const pic = (s) => { const sha = picOf(S.list.find((x) => x.id === s.id) ?? s); return sha ? h('img', { src: `/files/${sha}`, alt: '', loading: 'lazy' }) : h('span', { cls: 'nopic' }, ic('image')) }
   const count = (n) => plural(n, 'экран', 'экрана', 'экранов')
   const close = (d) => h('button', { cls: 'btn', type: 'button', onclick: () => d().close() }, 'Отмена')
   const open = (cls, ...kids) => { const d = h('dialog', { cls, onclose: () => d.remove() }, ...kids); document.body.append(d); openDialog(d); return d }

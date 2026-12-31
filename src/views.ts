@@ -3,7 +3,7 @@ import type { Core } from './core.ts'
 import type { Files } from './files.ts'
 import type { Pieces } from './pieces.ts'
 import { AppError, isGuest, isScreen, type User } from './types.ts'
-import { unzip } from './zip.ts'
+import { unzip, zip } from './zip.ts'
 
 /** Снимки кусочка по состояниям: «было и стало». Делает их агент командой shots.mjs, платформа принимает и показывает. */
 export type View = { state: string; side: 'phone' | 'tablet'; theme: 'light' | 'dark'; sha: string; at: string }
@@ -26,6 +26,11 @@ export class Views {
   }
   private of(piece: string | null | undefined): View[] {
     return piece ? (this.db.prepare('SELECT state, side, theme, sha, at FROM views WHERE piece = ? ORDER BY side, theme DESC').all(piece) as Row[]).map((r) => ({ ...r }) as View) : []
+  }
+  /** Картинка карточки: первое состояние, телефон, светлая тема. Нет такого: любой снимок этого кусочка. */
+  cover(sha: string): string | null {
+    const l = this.of(sha), first = Object.keys(this.pieces.contract(sha)?.states ?? {})[0]
+    return (l.find((v) => v.state === first && v.side === 'phone' && v.theme === 'light') ?? l.find((v) => v.side === 'phone') ?? l[0])?.sha ?? null
   }
   /** Пары по состояниям. Было: действующая редакция, стало: предложение. */
   pairs(id: string) {
@@ -70,6 +75,16 @@ export class Views {
       this.core.log(me, 'views', id, { n: part.n, count: list.length })
     })
     return { ok: true, saved: list.length, screen: id, n: part.n }
+  }
+  /** Картинки карточек одним архивом: экран/состояние.phone.light.jpg. Кусочек успел измениться: экран пропускаем. */
+  takeAll(me: User, n: number, archive: Buffer) {
+    const by = new Map<string, { name: string; data: Buffer }[]>()
+    for (const [name, data] of unzip(archive, { files: 400, bytes: 40 << 20 })) { const m = name.match(/^([^/]{1,20})\/([^/]+)$/); if (!m) throw new AppError(400, `«${name}»: нужно имя вида 34/default.phone.light.jpg`); by.set(m[1], [...(by.get(m[1]) ?? []), { name: m[2], data }]) }
+    if (!by.size) throw new AppError(400, 'В архиве нет снимков')
+    let saved = 0
+    const late: string[] = []
+    for (const [id, list] of by) try { saved += this.take(me, n, id, zip(list, null)).saved } catch (e: any) { if (e.status !== 409) throw e; late.push(id) }
+    return { ok: true, saved, late }
   }
   /** Храним снимки только действующего и предложенного кусочка: остальные агент сделает заново. */
   private tidy(id: string) {

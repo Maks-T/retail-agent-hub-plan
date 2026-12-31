@@ -15,11 +15,11 @@ export const hide = () => { if (now) { now.el.hidden = true; now.box = null } }
 /** Запускает сборку для процесса. on: at, mark, ready. Изоляция прежняя: прототип сообщает только экран, состояние и точку. */
 export function start(h, { process, build, first, state, other, later, side, on }) {
   stop()
-  const frame = h('iframe', { src: `/builds/${build.n}#/s/${encodeURIComponent(first)}${state ? `?state=${encodeURIComponent(state)}` : ''}`, title: 'Прототип процесса', sandbox: 'allow-scripts allow-forms allow-modals', referrerpolicy: 'no-referrer' })
+  const frame = h('iframe', { src: `/builds/${build.n}${first ? `#/s/${encodeURIComponent(first)}${state ? `?state=${encodeURIComponent(state)}` : ''}` : ''}`, title: 'Прототип процесса', sandbox: 'allow-scripts allow-forms allow-modals', referrerpolicy: 'no-referrer' })
   const cover = h('div', { cls: 'rcover', hidden: true })
   const hold = h('div', { cls: 'rhold' }, frame, cover), el = h('div', { id: 'run' }, hold)
   const me = now = {
-    process, build, frame, cover, el, side, box: null, at: { id: first, state: state ?? '' }, past: [], pin: null, marking: false, on,
+    process, build, frame, cover, el, side, box: null, at: { id: first ?? '', state: state ?? '' }, past: [], pin: null, marking: false, on,
     send: (m) => frame.contentWindow?.postMessage(m, '*'),
     go: (id, to) => { if (id !== me.at.id || (to && to !== me.at.state)) me.send({ go: { id, state: to } }) },
     back: () => { const was = me.at.id, to = me.past.at(-1); me.send({ back: true }); setTimeout(() => { if (now === me && me.at.id === was && to) me.go(to.id, to.state) }, 400) },
@@ -44,7 +44,7 @@ export function start(h, { process, build, first, state, other, later, side, on 
       if (d.ready) { me.send({ other: Object.keys(other), later: later ?? [] }); on.ready?.() }
       if (typeof d.at?.id === 'string') {
         const at = { id: d.at.id, state: String(d.at.state ?? '') }
-        if (at.id !== me.at.id) { if (me.past.at(-1)?.id === at.id) me.past.pop(); else me.past.push(me.at) }
+        if (at.id !== me.at.id && me.at.id) { if (me.past.at(-1)?.id === at.id) me.past.pop(); else me.past.push(me.at) }
         me.at = at
         if (me.pin?.id === at.id) { const p = me.pin; me.pin = null; setTimeout(() => me.send({ pin: { x: p.x, y: p.y } }), 60) }
         on.at?.(at)

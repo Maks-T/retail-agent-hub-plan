@@ -29,14 +29,17 @@ addEventListener('keydown', (e) => {
 const flat = (s) => s.replace(/\s+/g, ' ').trim()
 
 export async function schemesPage(K, path) {
-  const { S, h, ic, api, act, shell, full: title, url, menu, combo, toast, threadView, noteForm, gripOf, plural, refresh, agreeSet, canAgree, specView, fieldsOf, objectDialog, name: who } = K
-  const [, , id, at] = path.split('/').map(decodeURIComponent)
-  const [list, cb] = await Promise.all([api('GET', '/processes'), library()])
-  if (!list.length) { leave(); return () => shell('schemes', h('h1', null, 'Процессы'), h('div', { cls: 'empty' }, ic('flow'), 'Схем пока нет. Их заносит владелец сервера командой plan processes')) }
-  const pid = encodeURIComponent(id || list[0].id)
-  const [s, talk] = await Promise.all([api('GET', `/processes/${pid}`), api('GET', `/processes/${pid}/notes`)])
+  const { S, h, ic, api, act, shell, full: title, url, menu, combo, toast, threadView, noteForm, gripOf, plural, refresh, agreeSet, canAgree, specView, fieldsOf, objectDialog, name: who, prefs, phoneMenu, protoMore } = K
+  // «Всё приложение»: та же страница без схемы, с экранами всех процессов
+  const app = path.startsWith('/proto'), part = path.split('/').map(decodeURIComponent), id = app ? null : part[2], at = app ? part[2] : part[3]
+  const [list, cb, whole_] = await Promise.all(app ? [[], null, api('GET', '/app')] : [api('GET', '/processes'), library()])
+  if (!app && !list.length) { leave(); return () => shell('schemes', h('h1', null, 'Процессы'), h('div', { cls: 'empty' }, ic('flow'), 'Схем пока нет. Их заносит владелец сервера командой plan processes')) }
+  // без номера открываем тот процесс, где человек был в прошлый раз
+  const last = app ? null : prefs.get('process', null), pid = app ? null : encodeURIComponent(id || (list.some((q) => q.id === last) ? last : list[0].id))
+  const [s, talk] = app ? [{ id: 'Всё', title: 'Всё приложение', about: '', notes: [], sheets: [{ title: 'Прототип', nodes: [], edges: [], w: 1, h: 1 }] }, whole_.talk] : await Promise.all([api('GET', `/processes/${pid}`), api('GET', `/processes/${pid}/notes`)])
+  if (!app) prefs.set('process', s.id)
   const whole = s.id === 'Общая'
-  const play = whole ? null : await api('GET', `/processes/${pid}/run`)
+  const play = app ? whole_ : whole ? null : await api('GET', `/processes/${pid}/run`)
   const piece = new Set(play?.screens.filter((x) => x.piece).map((x) => x.id)), own = new Set(play?.screens.map((x) => x.id))
   const roots = talk.notes.filter((n) => !n.parent_id)
   /** Один список: схема, места в прототипе и общие темы. Записи прежние, здесь только собраны. */
@@ -54,11 +57,12 @@ export async function schemesPage(K, path) {
   st.of = s.id
   // адрес применяем один раз: дальше человек сам решает, что открыто
   // адрес без экрана и блока: это схема
-  if (!at && st.at && st.at !== path) st.view = 'scheme'
+  if (!app && !at && st.at && st.at !== path) st.view = 'scheme'
+  if (app) { if (st.view !== 'proto' || !st.at) { st.tab = 'spec'; st.shut = phone() } st.view = 'proto' }
   if (at && st.at !== path) {
     const note = at.match(/^note-(\d+)$/), tab = at.match(/^l-(.+)$/), pro = at.match(/^p-([^?]*)(?:\?(.*))?$/)
     const spot = note && talk.cards.map((card) => ({ card, n: card.notes.find((q) => q.id === Number(note[1])) })).find((o) => o.n)
-    if (pro) { if (!whole) { st.view = 'proto'; const q = new URLSearchParams(pro[2]); st.want = { id: pro[1], state: q.get('state') ?? '' }; if (q.has('spec')) { st.tab = 'spec'; st.shut = false } } }
+    if (pro) { if (!whole) { st.view = 'proto'; const q = new URLSearchParams(pro[2]); st.want = { id: pro[1], state: q.get('state') ?? '' }; if (q.has('spec')) { st.tab = 'spec'; st.shut = false } else if (!pro[1]) { st.tab = 'spec'; st.shut = phone(); if (run.running()?.process === s.id) st.want = null } } }
     else if (spot) { const r = spot.card.notes.find((q) => q.id === (spot.n.parent_id ?? spot.n.id)); st.view = 'proto'; st.want = { ...r.place, id: spot.card.id, note: spot.n.id }; show_spot = spot.n.id; st.tab = 'talk'; st.shut = phone(); if (r.resolved_at) { S.open.add(r.id); st.filter = 'done' } }
     else if (note) {
       const n = talk.notes.find((x) => x.id === Number(note[1])), r = n && (roots.find((x) => x.id === (n.parent_id ?? n.id)))
@@ -70,7 +74,7 @@ export async function schemesPage(K, path) {
     else { st.view = 'scheme'; const f = find(at); if (f) { sheet = f.i; node = f.n.id; st.tab = 'step'; st.shut = false } else toast('Этого блока больше нет на схеме') }
   }
   st.at = path
-  const move = (to, raw = '') => { const p = `#/schemes/${encodeURIComponent(s.id)}${to ? `/${encodeURIComponent(to)}` : ''}${raw}`; if (location.hash === p) return; history.replaceState(null, '', p); st.at = p.slice(1); K.moved() }
+  const move = (to, raw = '') => { const p = `${app ? '#/proto' : `#/schemes/${encodeURIComponent(s.id)}`}${to && !(app && to === 'p-') ? `/${encodeURIComponent(to)}` : ''}${raw}`; if (location.hash === p) return; history.replaceState(null, '', p); st.at = p.slice(1); K.moved() }
 
   return () => {
     const x = () => s.sheets[sheet]
@@ -144,22 +148,23 @@ export async function schemesPage(K, path) {
         n.place.side && h('span', { cls: 'tag' }, 'Планшет'), old && h('small', { cls: 'mute' }, `писали к сборке ${n.place.build}`), h('a', { cls: 'small', href: `${url(card.id)}/note-${n.id}` }, 'В карточке')), threadView(card, n)) }
     const stateName = (id, k) => { const all = play.build?.screens.find((q) => q.id === id)?.states ?? {}; return k && Object.keys(all).length > 1 && all[k] ? `, ${all[k]}` : '' }
     /** Одна форма на оба вида: набранный текст не теряется, меняется только то, к чему он относится. */
-    const target = () => (st.place ? { id: st.place.id, place: { build: run.running()?.build.n ?? play.build.n, state: st.place.state, x: st.place.x, y: st.place.y, side: st.place.side } } : null)
+    const target = () => (st.place ? { id: st.place.id, place: { build: run.running()?.build.n ?? play.build.n, state: st.place.state, x: st.place.x, y: st.place.y, side: st.place.side } } : app && run.running()?.at.id ? { id: run.running().at.id } : null)
     const form = (key, p) => noteForm({ ...talk, draft: `scheme:${s.id}:${key}`, place: () => place(p()), target: () => key === 'all' && target(), sent: () => { st.spot = st.place = null; run.running()?.mark(false) } })
     const themes = (all) => all.map((t) => h('a', { cls: 'topic', href: `#/t/${t.id}` }, ic('layers'), h('span', { cls: 'grow' }, h('b', null, t.title), h('small', { cls: 'mute' }, ` Общая тема${t.scheme?.title ? `, ${t.scheme.title}` : ''}`)), h('span', { cls: 'tag' }, plural(t.screens.length, 'экран', 'экрана', 'экранов'))))
     const card = () => {
       const n = proto() ? null : node && x().nodes.find((q) => q.id === node)
       if (st.tab === 'spec' && !proto()) st.tab = 'step'
-      const seg = h('div', { cls: 'row ptabs' }, h('div', { cls: 'seg grow', role: 'group', 'aria-label': 'Панель' }, [['talk', `Обсуждение${live.length ? ` ${live.length}` : ''}`], proto() && ['spec', 'ТЗ'], ['step', s.id === 'Общая' ? 'Часть' : 'Шаг'], ['notes', 'Пояснения']].filter(Boolean).map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(st.tab === k), onclick: () => { st.tab = k; st.scroll = 0; card() } }, l))), h('button', { cls: 'icon', type: 'button', 'aria-label': 'Свернуть обсуждение', onclick: () => { fold(true); talkBtn.focus() } }, ic('x')))
+      if (app && !['talk', 'spec'].includes(st.tab)) st.tab = 'spec'
+      const seg = h('div', { cls: 'row ptabs' }, h('div', { cls: 'seg grow', role: 'group', 'aria-label': 'Панель' }, [proto() && ['spec', 'ТЗ'], ['talk', `Обсуждение${live.length ? ` ${live.length}` : ''}`], !app && ['step', s.id === 'Общая' ? 'Часть' : 'Шаг'], !app && ['notes', 'Пояснения']].filter(Boolean).map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(st.tab === k), onclick: () => { st.tab = k; st.scroll = 0; card() } }, l))), h('button', { cls: 'icon', type: 'button', 'aria-label': 'Свернуть обсуждение', onclick: () => { fold(true); talkBtn.focus() } }, ic('x')))
       let c
       if (st.tab === 'talk') {
         const every = [...all, ...topics], by = { open: (o) => !shut(o), me: (o) => !shut(o) && mine(o), done: shut }, list = every.filter(by[st.filter])
-        const empty = { open: every.length ? 'Открытых веток нет.' : 'Пока никто не писал. Напишите о процессе целиком, о шаге или о месте на схеме и в прототипе.', me: 'Ваш ответ нигде не нужен.', done: 'Решённых веток ещё нет.' }
+        const empty = { open: every.length ? 'Открытых веток нет.' : app ? 'Пока никто не писал о местах в прототипе.' : 'Пока никто не писал. Напишите о процессе целиком, о шаге или о месте на схеме и в прототипе.', me: 'Ваш ответ нигде не нужен.', done: 'Решённых веток ещё нет.' }
         c = [h('div', { cls: 'chips', role: 'group', 'aria-label': 'Какие ветки показать' }, [['open', 'Открытые'], ['me', 'Ждут меня'], ['done', 'Решённые']].map(([k, l]) => h('button', { cls: 'chip', type: 'button', 'aria-pressed': String(st.filter === k), onclick: () => { st.filter = k; card(); panel.querySelector('.chip[aria-pressed=true]')?.focus() } }, `${l} ${every.filter(by[k]).length}`))),
           list.length ? list.map((o) => (o.t ? themes([o.t]) : threads([o.card === talk ? o.n : o]))) : h('p', { cls: 'mute' }, empty[st.filter]),
           talk.more > 0 && h('p', { cls: 'small mute' }, menu(h('button', { cls: 'link', type: 'button' }, `Ещё ${talk.more} в карточках экранов`), play.screens.filter((q) => S.list.some((y) => y.id === q.id && y.talks > y.talks_done)).map((q) => ['talk', `№${q.id}. ${q.title}`, url(q.id)]))),
           h('div', { cls: 'row' }, st.place ? [h('span', { cls: 'tag new' }, ic('pin'), `№${st.place.id}${stateName(st.place.id, st.place.state)}: место выбрано`), h('button', { cls: 'btn ghost sm', type: 'button', onclick: () => { st.place = null; run.running()?.mark(false); card() } }, 'Убрать')]
-            : proto() ? [run.running() && h('button', { cls: 'btn sm', type: 'button', onclick: markSpot }, ic('pin'), 'Указать место на экране'), h('small', { cls: 'mute' }, 'Без места комментарий будет о процессе целиком')] : st.spot ? [h('span', { cls: 'tag new' }, ic('pin'), 'Место выбрано'), h('button', { cls: 'btn ghost sm', type: 'button', onclick: () => { st.spot = null; card(); pins() } }, 'Убрать')] : h('button', { cls: 'btn sm', type: 'button', onclick: () => start({ spot: true }, 'Нажмите место на схеме. Отменить: Esc') }, ic('pin'), 'Указать место')),
+            : proto() ? [run.running() && h('button', { cls: 'btn sm', type: 'button', onclick: markSpot }, ic('pin'), 'Указать место на экране'), h('small', { cls: 'mute' }, app ? 'Без места комментарий будет об открытом экране' : 'Без места комментарий будет о процессе целиком')] : st.spot ? [h('span', { cls: 'tag new' }, ic('pin'), 'Место выбрано'), h('button', { cls: 'btn ghost sm', type: 'button', onclick: () => { st.spot = null; card(); pins() } }, 'Убрать')] : h('button', { cls: 'btn sm', type: 'button', onclick: () => start({ spot: true }, 'Нажмите место на схеме. Отменить: Esc') }, ic('pin'), 'Указать место')),
           form('all', () => st.spot ?? { sheet: x().title })]
       } else if (st.tab === 'spec') c = specSide()
       else if (st.tab === 'step' && proto()) c = screenView()
@@ -209,7 +214,7 @@ export async function schemesPage(K, path) {
     const jumpTo = (id) => { if (run.running()) return run.running().go(id); st.want = { id, state: '' }; view() }
     const specSide = () => {
       // прототипа ещё нет или сборка не удалась: читать и согласовывать ТЗ всё равно можно
-      const id = run.running()?.at.id ?? st.want?.id ?? play.screens[0]?.id, box = h('div', { cls: 'pspec' }), known = S.list.find((q) => q.id === id)
+      const id = run.running() ? run.running().at.id : st.want?.id || (app ? null : play.screens[0]?.id), box = h('div', { cls: 'pspec' }), known = S.list.find((q) => q.id === id)
       if (!known) return h('p', { cls: 'mute' }, 'Здесь будет ТЗ того экрана, который открыт в прототипе.')
       const fill = (c) => {
         const p = c.proposal ?? c.actual, votes = c.proposal?.votes ?? [], left = mineLeft(), at = left.findIndex((y) => y.id === id), next = left[at + 1] ?? left.find((y) => y.id !== id), people = Object.values(S.users).filter((u) => u.canVote)
@@ -220,7 +225,7 @@ export async function schemesPage(K, path) {
           c.proposal && known.has_spec && h('p', { cls: 'small mute' }, [names('yes') && `Согласны: ${names('yes')}`, names('no') && `Против: ${names('no')}`, wait && `Ждём: ${wait}`].filter(Boolean).join('. ')),
           h('div', { cls: 'pvote' }, S.me.canVote && c.proposal && known.waits_me && (known.questions ? h('a', { cls: 'btn', href: url(id) }, ic('help'), 'Сначала ответьте на вопросы') : known.has_spec && [h('button', { cls: 'btn pri', type: 'button', onclick: yes }, ic('check'), next ? `Согласен, дальше №${next.id}` : 'Согласен'), h('button', { cls: 'btn', type: 'button', onclick: () => objectDialog(c, c.proposal) }, 'Не согласен')]),
             !known.waits_me && next && h('button', { cls: 'btn pri', type: 'button', onclick: () => jumpTo(next.id) }, `Дальше: №${next.id}`), h('a', { cls: 'btn ghost', href: url(id) }, 'Карточка экрана')),
-          S.me.canVote && h('p', { cls: 'small mute' }, left.length ? `В этом процессе ждут вас: ${left.length}` : 'В этом процессе вашего ответа ничего не ждёт.')].flat(9).filter(Boolean))
+          S.me.canVote && h('p', { cls: 'small mute' }, left.length ? `${app ? 'В прототипе' : 'В этом процессе'} ждут вас: ${left.length}` : `${app ? 'В прототипе' : 'В этом процессе'} вашего ответа ничего не ждёт.`)].flat(9).filter(Boolean))
       }
       const key = `${id}:${JSON.stringify(known.open ?? '')}:${known.state}`
       if (specs.has(key)) fill(specs.get(key))
@@ -228,17 +233,19 @@ export async function schemesPage(K, path) {
       return box
     }
     const bar = h('div', { cls: 'rbar' }), say = (...c) => stage.replaceChildren(h('div', { cls: 'rsay' }, c))
+    const again = () => { st.want = { id: app ? '' : play.screens.find((q) => q.piece)?.id, state: '' }; run.stop(); launch() }
     const drawBar = () => {
       const r = run.running(), n = play.screens.length, here = r?.build.screens.find((q) => q.id === r.at.id), all = Object.entries(here?.states ?? {})
       const got = h('button', { cls: 'btn ghost sm', type: 'button' }, `В прототипе ${piece.size} из ${n}`)
       bar.replaceChildren(...[
-        h('button', { cls: 'btn sm sq rback', type: 'button', 'aria-label': 'Схема', onclick: show_scheme }, ic('left')),
-        r && h('b', { cls: 'cut grow', 'aria-live': 'polite' }, `№${r.at.id}. ${S.list.find((q) => q.id === r.at.id)?.title ?? ''}`), !r && h('span', { cls: 'grow' }),
+        phone() && menu(h('button', { cls: 'btn sm sq rback', type: 'button', 'aria-label': 'Меню' }, ic('list')), phoneMenu()),
+        r && h('b', { cls: 'cut grow', 'aria-live': 'polite' }, r.at.id ? `№${r.at.id}. ${S.list.find((q) => q.id === r.at.id)?.title ?? ''}` : 'Открываю прототип…'), !r && h('span', { cls: 'grow' }),
         r && all.length > 1 && h('select', { 'aria-label': 'Состояние экрана', onchange: (e) => r.go(r.at.id, e.target.value) }, all.map(([k, v]) => h('option', { value: k, selected: k === r.at.state }, v))),
-        piece.size < n && n ? menu(got, play.missing.map((q) => ['file', `№${q}. ${play.screens.find((y) => y.id === q).title}`, url(q)])) : n > 0 && h('span', { cls: 'small mute' }, `В прототипе все ${n}`),
+        app && piece.size < n ? h('a', { cls: 'btn ghost sm', href: '#/screens/f-todo' }, `В прототипе ${piece.size} из ${n}`) : piece.size < n && n ? menu(got, play.missing.map((q) => ['file', `№${q}. ${play.screens.find((y) => y.id === q).title}`, url(q)])) : n > 0 && h('span', { cls: 'small mute' }, `В прототипе все ${n}`),
         r && h('div', { cls: 'seg wideonly', role: 'group', 'aria-label': 'Ширина' }, [['phone', 'Телефон'], ['tablet', 'Планшет']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(st.side === k), onclick: () => { st.side = k; r.turn(k); drawBar() } }, l))),
-        r && h('button', { cls: 'btn sm', type: 'button', 'aria-label': 'Начать заново', onclick: () => { const go = play.screens.find((q) => q.piece)?.id; st.want = { id: go, state: '' }; run.stop(); launch() } }, ic('undo'), h('span', { cls: 'wideonly' }, 'Начать заново')),
+        r && !phone() && h('button', { cls: 'btn sm', type: 'button', 'aria-label': 'Начать заново', onclick: again }, ic('undo'), h('span', { cls: 'wideonly' }, 'Начать заново')),
         here && !here.accepted && h('span', { cls: 'tag ask wideonly' }, 'Не согласовано'),
+        phone() && !whole && menu(h('button', { cls: 'btn sm sq rmore', type: 'button', 'aria-label': 'Ещё действия' }, ic('more')), [!app && ['schemes', 'Схема процесса', show_scheme], r && ['spot', 'Указать место на экране', markSpot], r && ['undo', 'Начать заново', again], ...(app ? protoMore(play) : [])]),
         phone() && h('button', { cls: 'btn sm rtalk', type: 'button', 'aria-label': 'Обсуждение', onclick: () => fold(!st.shut) }, ic('talk'), live.length ? String(live.length) : '')].flat().filter(Boolean))
     }
     /** Кнопка привела на экран другого процесса: прототип стоит, выбирает человек. */
@@ -261,10 +268,10 @@ export async function schemesPage(K, path) {
       // страница перерисована: ответы прототипа идут в новую
       if (r) Object.assign(r.on, { at: moved, mark: marked })
       if (r && !st.want?.build) { stage.replaceChildren(); r.place(stage); if (st.want) use(r); drawBar(); return note() }
-      if (!piece.size) { drawBar(); return say(h('h2', null, 'Прототипа этого процесса ещё нет'), h('p', { cls: 'mute' }, play.screens.length ? 'Экраны процесса:' : 'На схеме не названо ни одного экрана.'), listAll(), h('div', { cls: 'row' }, old())) }
+      if (!piece.size) { drawBar(); return say(h('h2', null, app ? 'Прототип ещё не собрали' : 'Прототипа этого процесса ещё нет'), h('p', { cls: 'mute' }, app ? 'Кусочки экранов присылают агенты.' : play.screens.length ? 'Экраны процесса:' : 'На схеме не названо ни одного экрана.'), !app && listAll(), h('div', { cls: 'row' }, old())) }
       if (play.stale && play.ready && !play.guest && !st.failed) {
         drawBar(); say(h('p', { role: 'status' }, ic('proto'), ' Собираю прототип, это несколько секунд…'))
-        st.making ??= api('POST', '/builds', { process: s.id }).then(() => (st.failed = null), (e) => { st.failed = e.message }).finally(() => { st.making = null })
+        st.making ??= api('POST', '/builds', app ? { quiet: true } : { process: s.id }).then(() => (st.failed = null), (e) => { st.failed = e.message }).finally(() => { st.making = null })
         await st.making
         if (st.of === s.id) await refresh()
         return
@@ -274,7 +281,7 @@ export async function schemesPage(K, path) {
       mount(b)
     }
     const mount = (b, w = st.want) => {
-      const has = (id) => b.screens.some((q) => q.id === id), begin = play.screens.find((q) => has(q.id))?.id
+      const has = (id) => b.screens.some((q) => q.id === id), begin = app ? '' : play.screens.find((q) => has(q.id))?.id
       const id = w?.id || begin, on = { at: moved, mark: marked }
       stage.replaceChildren()
       if (w?.side) st.side = w.side; else if (w?.note || w?.build) st.side = 'phone'
@@ -339,9 +346,12 @@ export async function schemesPage(K, path) {
     const grip = gripOf({ label: 'Ширина обсуждения', name: 'panel', min: 300, max: 760, start: 400, side: 'right', fold: () => fold(true) })
     body.append(h('div', { cls: 'pmain' }, bar, wrap, stage), grip, panel)
     const tools = [zoom('minus', 'Уменьшить', 1 / 1.3), badge, zoom('plus', 'Увеличить', 1.3), h('button', { cls: 'btn sm wideonly', type: 'button', onclick: () => now.shown.viewer.fitToView() }, 'Целиком'), s.sheets.length > 1 && seg].filter(Boolean)
-    const vote = play && agreeSet({ title: `${s.id}. ${s.title}`, what: 'процесс', screens: play.screens, talks: live.length })
-    shell('schemes', h('div', { cls: 'ptop' }, h('h1', null, 'Процессы'), h('div', { cls: 'pchoice' }, combo(list.map((q) => [q.id, name(q)]), s.id, 'Процесс', (v) => { if (v && v !== s.id) location.hash = `#/schemes/${encodeURIComponent(v)}` }).el), whole ? h('a', { cls: 'btn sm', href: '#/proto' }, ic('proto'), 'Весь прототип') : sides, s.sheets.length > 1 && seg, h('span', { cls: 'grow' }), vote, tools.filter((q) => q !== seg),
-      h('button', { cls: 'btn sm', type: 'button', title: 'Клавиша F, выход Esc', onclick: () => full(!root.classList.contains('full')) }, h('span', { cls: 'notfull' }, 'Весь экран'), h('span', { cls: 'isfull' }, 'Свернуть')), talkBtn), body)
+    const vote = play && !app && agreeSet({ title: `${s.id}. ${s.title}`, what: 'процесс', screens: play.screens, talks: live.length })
+    const wide = h('button', { cls: 'btn sm', type: 'button', title: 'Клавиша F, выход Esc', onclick: () => full(!root.classList.contains('full')) }, h('span', { cls: 'notfull' }, 'Весь экран'), h('span', { cls: 'isfull' }, 'Свернуть'))
+    // на телефоне сверху две строки: процесс и вид, остальное в «⋯»
+    const more = app ? protoMore(play) : phone() ? [vote && ['review', 'Согласовать процесс', () => vote.querySelector('button')?.click()], ...(s.sheets.length > 1 ? s.sheets.map((q, i) => ['flow', q.title, () => seg.children[i].click()]) : []), ['fit', 'Весь экран', () => full(!root.classList.contains('full'))]].filter((q) => q && (q[1] !== 'Согласовать процесс' || vote.querySelector('button'))) : []
+    const dots = more.length > 0 && menu(h('button', { cls: 'btn sm sq', type: 'button', 'aria-label': 'Ещё действия' }, ic('more')), more)
+    shell('schemes', h('div', { cls: 'ptop' }, h('h1', { cls: app ? 'keep' : null }, app ? 'Всё приложение' : 'Процессы'), !app && h('div', { cls: 'pchoice' }, combo(list.map((q) => [q.id, name(q)]), s.id, 'Процесс', (v) => { if (v && v !== s.id) location.hash = `#/schemes/${encodeURIComponent(v)}${proto() ? '/p-' : ''}` }).el), app ? null : whole ? h('a', { cls: 'btn sm', href: '#/proto' }, ic('proto'), 'Весь прототип') : sides, !phone() && s.sheets.length > 1 && seg, h('span', { cls: 'grow' }), !phone() && vote, !app && tools.filter((q) => q !== seg), !phone() && wide, talkBtn, dots), body)
     fold(st.shut)
     if (!proto()) paint()
     view()

@@ -174,6 +174,12 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     const states = Object.keys(pieces.contract(b.parts.find((p) => p.id === id)!.sha)?.states ?? {}).join(',')
     return `curl -fsSo shots.mjs ${cfg.publicUrl}/shots.mjs && node shots.mjs ${link(`/builds/${b.n}/raw`, 'GET')} ${link(`/api/views?build=${b.n}&screen=${encodeURIComponent(id)}`, 'PUT')} ${id} ${states}`
   }
+  /** Картинки карточек: первое состояние каждого экрана, у которого снимка ещё нет. */
+  const coversCommand = (b: Build, me: User) => {
+    const list = b.parts.filter((p) => isScreen(p.id) && !views.cover(p.sha)).map((p) => `${p.id}:${Object.keys(pieces.contract(p.sha)?.states ?? {})[0] ?? 'default'}`)
+    if (!list.length) return 'Снимки есть у всех экранов этой сборки'
+    return `curl -fsSo shots.mjs ${cfg.publicUrl}/shots.mjs && node shots.mjs '${cfg.publicUrl}${auth.sign('GET', `/builds/${b.n}/raw`, me)}' '${cfg.publicUrl}${auth.sign('PUT', `/api/views?build=${b.n}&all=1`, me)}' --covers ${list.join(',')}`
+  }
   /** Запуск процесса: его экраны, какие есть в прототипе и куда ведут чужие. */
   const runOf = (id: string) => {
     const mine = processes.screensIn(id), titles = new Map(core.listScreens().map((s) => [s.id, s.title]))
@@ -182,6 +188,16 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     for (const p of processes.list()) if (p.id !== 'Общая' && p.id !== id) for (const x of processes.screensIn(p.id)) if (!own.has(x.id)) (other[x.id] ??= []).push({ id: p.id, title: p.title })
     return { id, screens, missing: screens.filter((x) => !x.piece).map((x) => x.id), other }
   }
+  /** Всё приложение: сначала экраны по процессам, потом остальные. */
+  const wholeRun = () => {
+    const live = core.listScreens().filter((s) => isScreen(s.id) && !s.skip), by = new Map(live.map((s) => [s.id, s.title]))
+    const order = [...new Set([...processes.list().filter((p) => p.id !== 'Общая').flatMap((p) => processes.screensIn(p.id).map((x) => x.id)), ...by.keys()])].filter((id) => by.has(id))
+    const screens = order.map((id) => ({ id, title: by.get(id)!, piece: !!pieces.current(id) }))
+    return { id: 'Всё', screens, missing: screens.filter((x) => !x.piece).map((x) => x.id), other: {} }
+  }
+  const runInfo = async (me: User, via: string) => { const b = builds.last(); return { ready: await builds.ready(), guest: isGuest(me), stale: await builds.stale(), build: b && buildView(b, me, via), before: !!db.prepare('SELECT 1 FROM prototypes LIMIT 1').get() } }
+  /** Есть ли экран в новом прототипе и какая у него картинка. Только для страниц: агентам список прежний. */
+  const inProto = <T extends { id: string }>(s: T) => { const p = isScreen(s.id) ? pieces.current(s.id) : null; return { ...s, piece: !!p, cover: p ? views.cover(p.sha) : null } }
   /** Что где собрано: процессы с экранами, блоки и всё, что не попало никуда. Для «Экранов» и «Согласования». */
   const overview = () => {
     const live = core.listScreens().filter((s) => isScreen(s.id) && !s.skip && !s.backlog).map((s) => s.id), list = processes.list().filter((p) => p.id !== 'Общая')
@@ -281,7 +297,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       if (q.get('q')) { const ids = new Set(core.search(q.get('q')!)); list = list.filter((s) => ids.has(s.id)) }
       if (q.get('state')) list = list.filter((s) => s.state === q.get('state'))
       if (q.get('priority')) list = list.filter((s) => s.priority === int(q.get('priority'), 'priority'))
-      return json(res, 200, list)
+      return json(res, 200, via === 'token' ? list : list.map(inProto))
     }
     if (key === 'POST /screens') { const r = core.createScreen(me, await body(req)); return json(res, 201, { ...r, link: linkTo(r.id) }) }
     if (key === 'GET /events') return json(res, 200, q.get('since') ? core.eventsSince(q.get('since')!) : q.get('view') ? core.news({ before: q.get('before') ? int(q.get('before'), 'before') : undefined, limit: q.get('limit') ? int(q.get('limit'), 'limit') : undefined, kind: q.get('kind') || undefined, who: q.get('who') || undefined, q: q.get('q') || undefined }) : core.events(int(q.get('after') ?? 0, 'after')))
@@ -316,19 +332,24 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (key === 'GET /builds') { const b = builds.last(); return json(res, 200, { ready: await builds.ready(), guest: isGuest(me), last: b && buildView(b, me, via), list: builds.list(), later: core.plan.afterLaunch() }) }
     if (key === 'POST /builds') { const b = await body(req); if (b.check !== undefined) return json(res, 200, await builds.check(me, String(b.check))); 
       const run = b.process === undefined ? null : processes.raw(String(b.process)).id
-      const r = await builds.make(me, b.draft === undefined ? undefined : String(b.draft), !!run)
+      if (b.quiet !== undefined && typeof b.quiet !== 'boolean') throw new AppError(400, 'quiet: true или false')
+      const r = await builds.make(me, b.draft === undefined ? undefined : String(b.draft), !!run || b.quiet === true)
       return json(res, 200, { fresh: r.fresh, build: buildView(r.build, me, via), ...(run ? { process: { ...runOf(run), url: `${cfg.publicUrl}/#/schemes/${encodeURIComponent(run)}/p-` } } : {}) }) }
     const bm = p.match(/^\/builds\/(\d+)(\/publish)?$/)
     const bs = p.match(/^\/builds\/(\d+)\/shots$/)
+    // без screen: снимки для картинок карточек, сразу всех экранов сборки
+    if (bs && req.method === 'GET' && !q.get('screen')) { const b = builds.get(Number(bs[1])); return json(res, 200, { command: coversCommand(b, me), minutes: 60 }) }
     if (bs && req.method === 'GET') { const b = builds.get(Number(bs[1])), id = q.get('screen') ?? ''; if (!b.parts.some((x) => x.id === id && isScreen(id))) throw new AppError(404, `В сборке ${b.n} нет экрана №${id}`); return json(res, 200, { command: shotsCommand(b, id, me), minutes: 60 }) }
     if (bm && req.method === 'GET' && !bm[2]) return json(res, 200, buildView(builds.get(Number(bm[1])), me, via))
     if (bm?.[2] && req.method === 'POST') return json(res, 200, buildView(builds.publish(me, Number(bm[1]), (await body(req)).on !== false), me, via))
+    if (key === 'PUT /views' && q.get('all')) return json(res, 201, views.takeAll(me, int(q.get('build'), 'build'), await raw(req, 41 << 20)))
     if (key === 'PUT /views') return json(res, 201, views.take(me, int(q.get('build'), 'build'), q.get('screen') ?? '', await raw(req, 41 << 20)))
     if (key === 'GET /processes/missing') return json(res, 200, processes.missing())
     if (key === 'GET /processes') return json(res, 200, processes.list())
     const pm = p.match(/^\/processes\/([^/]{1,40})$/)
     const pr = p.match(/^\/processes\/([^/]{1,40})\/run$/)
-    if (pr && req.method === 'GET') { const b = builds.last(); return json(res, 200, { ...runOf(processes.raw(decodeURIComponent(pr[1])).id), ready: await builds.ready(), guest: isGuest(me), stale: await builds.stale(), build: b && buildView(b, me, via), before: !!db.prepare('SELECT 1 FROM prototypes LIMIT 1').get() }) }
+    if (pr && req.method === 'GET') return json(res, 200, { ...runOf(processes.raw(decodeURIComponent(pr[1])).id), ...(await runInfo(me, via)) })
+    if (key === 'GET /app') { const w = wholeRun(); return json(res, 200, { ...w, ...(await runInfo(me, via)), talk: talks.whole(w.screens.map((x) => x.id)) }) }
     const pt = p.match(/^\/processes\/([^/]{1,40})\/(notes|text)$/)
     if (pt && req.method === 'GET') { const id = decodeURIComponent(pt[1]); return json(res, 200, pt[2] === 'notes' ? talks.of(id) : { text: talks.text(id) }) }
     if (pm && req.method === 'GET') return json(res, 200, processes.get(decodeURIComponent(pm[1])))

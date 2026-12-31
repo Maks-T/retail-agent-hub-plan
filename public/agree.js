@@ -1,7 +1,7 @@
 // Страница «Согласование»: процессы, внутри экраны и что мешает. Отдельного голоса за процесс нет.
 const opened = new Set()
 export async function agreePage(K) {
-  const { S, h, ic, api, act, ask, shell, toast, plural, full, url, refresh, zoom, badge, specView, fieldsOf, openMarks, agreeSet, canAgree: can, name } = K
+  const { S, h, ic, api, act, ask, shell, toast, plural, full, url, refresh, zoom, badge, specView, fieldsOf, openMarks, agreeSet, canAgree: can, name, picOf } = K
   const over = await api('GET', '/overview'), by = new Map(S.list.map((s) => [s.id, s])), voters = Object.values(S.users).filter((u) => u.canVote)
   const good = (s) => s.state === 'accepted'
   /** Почему экран нельзя согласовать, или кого ещё ждём. */
@@ -27,7 +27,7 @@ export async function agreePage(K) {
         if (!det.open || det.children.length > 1) return
         try { const f = await api('GET', `/screens/${encodeURIComponent(s.id)}`); if (f.proposal && det.children.length < 2) det.append(h('div', null, f.proposal.why && h('p', null, 'Почему: ', f.proposal.why), specView(f.proposal.spec, f.actual?.spec, fieldsOf(s.id)))) } catch (e) { toast(e.message) }
       })
-      const sha = s.phone_sha ?? s.tablet_sha, bad = stops(s), rest = wait(s)
+      const sha = picOf(s), bad = stops(s), rest = wait(s)
       return h('div', { cls: 'rev' }, h('label', { cls: 'check' }, h('input', { type: 'checkbox', 'aria-label': `Выбрать №${s.id}`, 'data-pick': s.open ? String(s.open.id) : null, disabled: !can(s), checked: !!s.open && S.picked.has(s.open.id), onchange: (e) => { e.target.checked ? S.picked.add(s.open.id) : S.picked.delete(s.open.id); count() } })),
         sha && h('img', { cls: 'pic', src: `/files/${sha}`, alt: '', loading: 'lazy', onclick: () => zoom(`/files/${sha}`, s.title) }),
         h('div', { cls: 'grow' }, h('a', { href: url(s.id) }, h('b', null, full(s))),

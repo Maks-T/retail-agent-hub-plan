@@ -32,7 +32,14 @@ test('plan load: кусочки из inbox/pieces, общие раньше эк�
     try { git(hub, 'remote', 'add', 'origin', far) } catch {}
     git(hub, 'commit', '-q', '--allow-empty', '-m', 'x'); git(hub, 'branch', '-M', 'main')
     const log: string[] = [], cfg = { hubDir: hub, publicUrl: s.base, port: Number(new URL(s.base).port) } as any
-    const go = () => { log.length = 0; return load(cfg, s.app.core.db, s.app.auth, (x) => log.push(x)) }
+    const go = (yes = true) => { log.length = 0; return load(cfg, s.app.core.db, s.app.auth, (x) => log.push(x), yes) }
+    // без yes: чьё предложение уйдёт и чьи голоса сбросятся, на платформе ничего не меняется
+    await s.call('vitaly', 'POST', `/api/editions/${s.app.core.getScreen('32').proposal!.id}/vote`, { vote: 'yes' })
+    const same = () => JSON.stringify([s.app.core.db.prepare('SELECT count(*) c FROM editions').get(), s.app.core.db.prepare('SELECT count(*) c FROM votes').get(), s.app.core.db.prepare('SELECT count(*) c FROM files').get()]), was = same()
+    await go(false)
+    assert.equal(same(), was)
+    assert.match(log.join('\n'), /32: кусочек и ТЗ, будет предложена новая редакция\. Заменит предложение: Андрей, редакция \d+\. Сбросит голоса: Виталий/)
+    assert.match(log.join('\n'), /Сбросятся голоса: 1, экранов: 1 \(№32\)[\s\S]*Ничего не записано\. Занести: plan load yes/)
     await assert.rejects(go(), /Не загружено файлов: 1/)
     assert.deepEqual(log.slice(0, 3).map((x) => x.split(':')[0]), ['ui-kit', 'data', 'app'])
     assert.match(log.join('\n'), /999: не загружено/)
@@ -42,6 +49,9 @@ test('plan load: кусочки из inbox/pieces, общие раньше эк�
     assert.deepEqual([goal('32'), goal('41'), goal('129')], ['Новая цель 32', 'Новая цель 41', 'Цель 129'])
     // ТЗ и кусочек одной редакцией: голосовать один раз
     assert.deepEqual([s.app.core.getScreen('32').latest_n - before['32'], s.app.core.getScreen('41').latest_n - before['41']], [1, 1])
+    // автор агент, временный токен команда за собой убрала
+    assert.equal(s.app.core.getScreen('32').proposal!.author, 'agent-maxim')
+    assert.equal(s.app.auth.tokens().filter((x) => x.user_id === 'agent-maxim').length, 1)
     assert.match(s.app.core.getScreen('32').proposal!.why, /По схеме П1, 32\. Кусочек прототипа/)
     assert.match(log.join('\n'), /Кусочков: 6, ТЗ: 2, без изменений: 0[\s\S]*поменяли после черновика, их не трогал: №129/)
     // после загрузки человек поправил и ТЗ: повтор не возвращает черновик

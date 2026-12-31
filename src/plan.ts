@@ -139,8 +139,13 @@ export class Plan {
     const rows = this.rows()
     return new Map(rows.flatMap((r, i) => (this.block(r.id)?.launch ? [[r.id as number, { title: r.title as string, before: rows.slice(0, i).map((x) => x.id).sort().join() }] as const] : [])))
   }
+  /** Блоки «до запуска», которые уже ждут блок «после запуска»: из прежних правок. */
+  private late() {
+    const by = new Map(this.blocks().map((b) => [b.stage_id, b]))
+    return new Set([...by.values()].flatMap((b) => (b.launch ? b.depends.filter((d) => by.get(d)?.launch === false).map((d) => `${b.stage_id}:${d}`) : [])))
+  }
   /** Зависимости: блок стоит после тех, от кого зависит. Проверяем итог, а не каждую правку. */
-  private checkBlocks() {
+  private checkBlocks(was = new Set<string>()) {
     const rows = new Map(this.rows().map((r) => [r.id as number, r]))
     const list = this.blocks()
     const by = new Map(list.map((b) => [b.stage_id, b]))
@@ -151,6 +156,7 @@ export class Plan {
         if (!x) throw new AppError(409, `«${me.title}» зависит от приоритета, который вы убираете. Сначала уберите зависимость`)
         const seen = new Set<number>(), go = [d]
         while (go.length) { const y = go.pop()!; if (y === b.stage_id) throw new AppError(409, `Круг зависимостей: «${me.title}» и «${x.title}» ждут друг друга`); if (!seen.has(y)) { seen.add(y); go.push(...(by.get(y)?.depends ?? [])) } }
+        if (b.launch && !x.done_at && by.get(d)?.launch === false && !was.has(`${b.stage_id}:${d}`)) throw new AppError(409, `«${me.title}» нужен до запуска, а «${x.title}» после запуска. Такую зависимость не выполнить: перенесите «${x.title}» до запуска или уберите зависимость`)
         if (!x.done_at && x.n > me.n) throw new AppError(409, `«${me.title}» нельзя поставить раньше, чем «${x.title}»: без него этот блок не заработает`)
       }
     }
@@ -216,10 +222,10 @@ export class Plan {
     let out: ReturnType<Plan['view']> | undefined
     try {
       this.core.tx(() => {
-        const was = this.customer(me) ? this.fixed() : null
+        const was = this.customer(me) ? this.fixed() : null, late = this.late()
         for (const op of ops) changes.push(...this.apply(me, op as PlanOp))
         this.renumber()
-        this.checkBlocks()
+        this.checkBlocks(late)
         if (was) { const now = this.fixed(); for (const [id, x] of was) if (now.get(id)?.before !== x.before) throw new AppError(403, `«${x.title}» нужен до запуска, его место в плане решают Андрей и Максим. Вы можете менять порядок блоков «после запуска»`) }
         out = this.view(me)
         if (out.project) moved = this.project.shift(before)

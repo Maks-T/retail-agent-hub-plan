@@ -147,7 +147,7 @@ try {
     if (arg === 'yes') processes.save(schemes)
     console.log(arg === 'yes' ? '\nСхемы записаны' : '\nЭто проверка, ничего не записано. Записать: та же команда и слово yes в конце')
   } else if (cmd === 'load') {
-    await load(config, db, auth)
+    await load(config, db, auth, console.log, arg === 'yes' || sub === 'yes')
   } else if (cmd === 'guide' && sub) {
     print(sub)
   } else if (cmd === 'token' && sub === 'list') {
@@ -167,7 +167,7 @@ try {
   npm run cli -- processes <файл.penpot>   схемы процессов из Penpot: проверить, с yes в конце записать
   npm run cli -- blocks                    блоки из «Ведомости» и «Спринтов» в план: показать, с yes перенести
   npm run cli -- processes clean           убрать листы «Как в прототипе» и комментарии на них: показать, с yes убрать
-  npm run cli -- load                      занести в платформу файлы из папки inbox хаба: таблицы, ui-kit.html, кусочки pieces/34/…, ТЗ specs/34.json
+  npm run cli -- load [yes]                показать, чьи предложения и голоса заменит папка inbox; с yes занести в платформу файлы из папки inbox хаба: таблицы, ui-kit.html, кусочки pieces/34/…, ТЗ specs/34.json
   npm run cli -- screen delete <номер>     удалить тестовый экран со всем содержимым
   npm run cli -- clean <номер>             очистить обсуждения экрана, ТЗ останется
   npm run cli -- token list                список токенов

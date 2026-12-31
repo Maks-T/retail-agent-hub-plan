@@ -1,13 +1,14 @@
 // Собранный прототип во весь экран: рамка без доступа к платформе и панель над ней.
 export default function play(K) {
   const { S, h, ic, api, act, toast, full, url, name } = K
-  let now = null
+  let now = null, from = '#/proto'
   const small = () => matchMedia('(max-width: 760px)').matches
   const parse = (path) => { const [p, q] = path.split('?'); const u = new URLSearchParams(q); return { id: decodeURIComponent(p.split('/')[2] ?? ''), state: u.get('state') ?? '', build: Number(u.get('build')) || null, note: Number(u.get('note')) || null } }
   const close = () => { if (!now) return; removeEventListener('message', now.said); now.el.remove(); document.documentElement.classList.remove('playing'); now = null }
 
   async function open(path) {
     const want = parse(path)
+    if (!now) from = K.back()
     // прототип сам сообщил, где он: рамку не трогаем
     if (now && !want.note && (!want.build || want.build === now.build.n)) { if (want.id && (want.id !== now.at.id || (want.state && want.state !== now.at.state))) now.send({ go: { id: want.id, state: want.state } }); return }
     close()
@@ -20,7 +21,7 @@ export default function play(K) {
     const pick = h('select', { 'aria-label': 'Экран', onchange: () => me.send({ go: { id: pick.value } }) }, build.screens.map((s) => h('option', { value: s.id }, `№${s.id}. ${s.title}`)))
     const tools = h('div', { cls: 'row ptools' })
     const bar = h('div', { cls: 'pbar', role: 'toolbar', 'aria-label': 'Прототип' },
-      h('div', { cls: 'row' }, h('a', { cls: 'btn sq sm', href: '#/proto', 'aria-label': 'Закрыть прототип' }, ic('x')), h('span', { cls: 'grow' }, title, h('small', { cls: 'mute' }, `Сборка ${build.n}${build.kind === 'draft' ? `, предложение по №${build.screen}` : ''}`)), mark, h('button', { cls: 'btn sq sm', type: 'button', 'aria-label': 'Свернуть панель', onclick: () => fold(true) }, ic('up'))),
+      h('div', { cls: 'row' }, h('a', { cls: 'btn sq sm', href: from, 'aria-label': 'Закрыть прототип' }, ic('x')), h('span', { cls: 'grow' }, title, h('small', { cls: 'mute' }, `Сборка ${build.n}${build.kind === 'draft' ? `, предложение по №${build.screen}` : ''}`)), mark, h('button', { cls: 'btn sq sm', type: 'button', 'aria-label': 'Свернуть панель', onclick: () => fold(true) }, ic('up'))),
       h('div', { cls: 'row' }, pick, states, card, tools))
     const pull = h('button', { cls: 'ppull', type: 'button', 'aria-label': 'Показать панель', onclick: () => fold(false) }, ic('left'))
     const fold = (on) => { me.el.classList.toggle('folded', on); (on ? pull : pick).focus?.({ preventScroll: true }) }

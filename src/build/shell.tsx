@@ -78,6 +78,8 @@ export function start({ screens, order, titles, app, build }: Input) {
       tell({ ready: true })
       return () => { removeEventListener('hashchange', hash); removeEventListener('message', said) }
     }, [])
+    // на платформе метка стоит над рамкой, в отдельном файле в названии вкладки: сам экран она не закрывает
+    useEffect(() => { document.title = `${s?.view && !s.accepted ? 'Не согласовано · ' : ''}№${at.id}. ${titles[at.id] ?? ''}` }, [at.id])
     useEffect(() => { if (!lost) return; const t = setTimeout(() => setLost(''), 4000); return () => clearTimeout(t) }, [lost])
     // точку храним долями страницы: у другого телефона ширина своя
     const point = (e: React.MouseEvent) => { const d = document.documentElement, p = { x: e.clientX / innerWidth, y: (scrollY + e.clientY) / Math.max(d.scrollHeight, innerHeight) }; setMark(false); setPin(p); tell({ mark: { ...at, ...p } }) }
@@ -99,7 +101,7 @@ export function start({ screens, order, titles, app, build }: Input) {
         </Guard>
         {pin && <div style={{ ...css.pin, left: `calc(${pin.x * 100}% - 14px)`, top: `calc(${pin.y} * ${Math.max(document.documentElement.scrollHeight, innerHeight)}px - 14px)` }} />}
         {mark && <div style={css.veil} onClick={point} />}
-        {!open.bare && (lost || (s?.view && !s.accepted)) && <div style={css.mark} role="status">{lost || 'Не согласовано'}</div>}
+        {!open.bare && lost && <div style={css.mark} role="status">{lost}</div>}
       </div>
     )
   }

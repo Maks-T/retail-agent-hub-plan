@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Снимки экрана собранного прототипа по состояниям. Команду целиком отдаёт build_prototype.
 // node shots.mjs <ссылка на сборку> <ссылка для отправки> <экран> <состояния через запятую> [--tablet] [--dark]
+// Картинки всех карточек сразу: вместо экрана и состояний --covers и список 34:default,38:order
 // Нужен Node 22 и Playwright с Chromium: npm i playwright && npx playwright install chromium
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -10,7 +11,10 @@ import { pathToFileURL } from 'node:url'
 import { crc32 } from 'node:zlib'
 
 const args = process.argv.slice(2), on = (f) => args.includes(f)
-const [from, to, screen, list] = args.filter((x) => !x.startsWith('--'))
+const covers = on('--covers'), [from, to, ...rest] = args.filter((x) => !x.startsWith('--'))
+// --covers 34:default,38:order: по одному снимку на экран, для картинок карточек
+const [screen, list] = covers ? [null, rest[0]] : rest
+const want = covers ? (list ?? '').split(',').map((x) => x.split(':')) : null
 if (!list) { console.error('Нужны: ссылка на сборку, ссылка для отправки, номер экрана, состояния через запятую'); process.exit(1) }
 const find = () => { for (const at of [join(process.cwd(), 'x.js'), import.meta.url]) try { return createRequire(at)('playwright') } catch {} console.error('Нет Playwright. Установите: npm i playwright && npx playwright install chromium'); process.exit(1) }
 const { chromium } = find()
@@ -44,15 +48,15 @@ try {
   try {
     for (const [side, width, height] of [['phone', 390, 844], ...(on('--tablet') ? [['tablet', 820, 1180]] : [])]) for (const theme of ['light', ...(on('--dark') ? ['dark'] : [])]) {
       const c = await browser.newContext({ viewport: { width, height }, colorScheme: theme, reducedMotion: 'reduce', deviceScaleFactor: 1.5, offline: true })
-      for (const state of list.split(',')) {
+      for (const [id, state] of want ?? list.split(',').map((x) => [screen, x])) {
         const page = await c.newPage()
-        await page.goto(`${pathToFileURL(file)}#/s/${encodeURIComponent(screen)}?state=${state}&theme=${theme}&bare=1`)
+        await page.goto(`${pathToFileURL(file)}#/s/${encodeURIComponent(id)}?state=${state}&theme=${theme}&bare=1`)
         await page.waitForFunction(() => document.getElementById('root')?.childElementCount > 0)
         await page.evaluate(() => document.fonts.ready)
         await page.waitForTimeout(150)
         const h = Math.min(3000, await page.evaluate(() => document.documentElement.scrollHeight))
-        if (h > height) await page.setViewportSize({ width, height: h })
-        out.push({ name: `${state}.${side}.${theme}.jpg`, data: await page.screenshot({ type: 'jpeg', quality: 80 }) })
+        if (h > height && !covers) await page.setViewportSize({ width, height: h })
+        out.push({ name: `${covers ? `${id}/` : ''}${state}.${side}.${theme}.jpg`, data: await page.screenshot({ type: 'jpeg', quality: 80 }) })
         await page.close()
       }
       await c.close()
@@ -61,6 +65,6 @@ try {
   const u = await fetch(to, { method: 'PUT', body: zip(out) })
   const said = await u.json().catch(() => ({}))
   if (!u.ok) throw new Error(said.error ?? `Не отправилось: ${u.status}`)
-  console.log(`Экран №${screen}: снимков отправлено ${said.saved}`)
+  console.log(covers ? `Картинок отправлено: ${said.saved}${said.late?.length ? `. Успели измениться: ${said.late.join(', ')}` : ''}` : `Экран №${screen}: снимков отправлено ${said.saved}`)
 } catch (e) { console.error(e.message); code = 1 } finally { rmSync(tmp, { recursive: true, force: true }) }
 process.exit(code)

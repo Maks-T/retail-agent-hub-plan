@@ -9,7 +9,7 @@ export async function screensPage(K, path) {
   const [, , at] = path.split('/'), only = at?.startsWith('i-') ? new Set(decodeURIComponent(at.slice(2)).split(',')) : null
   const FILTERS = [
     ['all', 'Все', 'map', () => true], ['me', 'Ждут меня', 'user', (s) => s.waits_me], ['ok', 'Согласованы', 'review', (s) => s.state === 'accepted' || s.state === 'changing'], ['chg', 'Есть изменение', 'branch', (s) => s.state === 'changing'],
-    ['ask', 'Есть вопросы', 'help', (s) => s.questions + s.marks.ask + s.marks.fix + s.marks.gap > 0], ['nospec', 'Без ТЗ', 'nofile', (s) => !s.has_spec && !s.skip && !s.backlog],
+    ['made', 'Есть в прототипе', 'proto', (s) => s.piece], ['todo', 'Ещё не сделан', 'clock', (s) => !s.piece && isScreen(s.id) && !s.skip && !s.backlog], ['ask', 'Есть вопросы', 'help', (s) => s.questions + s.marks.ask + s.marks.fix + s.marks.gap > 0], ['nospec', 'Без ТЗ', 'nofile', (s) => !s.has_spec && !s.skip && !s.backlog],
     ['gap', 'Экран не указан', 'link', (s) => gaps.has(s.id) || s.marks.gap > 0], ['off', 'Нет на схемах', 'schemes', (s) => off.has(s.id)],
     ['poll', 'Опросы', 'poll', (s) => s.polls > 0], ['dev', 'В разработке', 'code', (s) => s.dev === 'doing' || s.dev === 'review'], ['later', LATER, 'archive', (s) => !!s.backlog],
   ]
@@ -59,7 +59,7 @@ export async function screensPage(K, path) {
     if (sel.value !== S.prio) S.prio = sel.value = ''
     const size = h('div', { cls: 'seg', role: 'group', 'aria-label': 'Размер экранов' }, [[true, 'big', 'Крупно'], [false, 'small', 'Мелко']].map(([v, i, l]) => h('button', { type: 'button', 'aria-pressed': String(S.big === v), 'aria-label': l, 'data-tip': l, onclick: () => { S.big = v; prefs.big(v); for (const [k, b] of [...size.children].entries()) b.setAttribute('aria-pressed', String((k === 0) === v)); draw() } }, ic(i))))
     draw()
-    shell('map', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Экраны'), S.me.canVote && h('a', { cls: 'btn pri addbtn', href: '#/new' }, ic('plus'), 'Добавить экран')),
+    shell('map', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Все экраны'), S.me.canVote && h('a', { cls: 'btn pri addbtn', href: '#/new' }, ic('plus'), 'Добавить экран')),
       h('div', { cls: 'tools' }, h('div', { cls: 'find' }, ic('search'), search), sel, size),
       only && h('p', { cls: 'row' }, h('span', { cls: 'tag new' }, `Выбраны: ${[...only].map((x) => `№${x}`).join(', ')}`), h('a', { href: '#/screens' }, 'Показать все')),
       h('div', { cls: 'row filters' }, chips, all), box)
