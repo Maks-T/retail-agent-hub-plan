@@ -27,8 +27,17 @@ export const txt = (name: string, text: string, x: number, y: number, size = 14,
 export const step = (name: string, title: string, code: string, screen: string, x: number, y: number) => ({ type: 'frame', name, box: [x, y, 260, 130], fills: paint('#fffbe8'), strokes: line('#d9a400'), kids: [txt('Пояснение', `Что делает ${title}`, x + 14, y + 57), txt('Название', title, x + 14, y + 31, 17), { type: 'frame', name: 'Верх', box: [x + 14, y + 12, 232, 16], kids: [txt('Экран', screen, x + 80, y + 12), txt('Код', code, x + 20, y + 12)] }] })
 const arrow = (d: string, cap = true) => ({ type: 'path', name: 'Стрелка', box: [0, 0, 1, 1], content: d, strokes: line('#556173', cap) })
 const mark = (code: string, x: number, y: number) => ({ type: 'frame', name: 'Номер пометки', box: [x, y, 28, 28], fills: paint('#4d7c0f'), kids: [txt('Текст', code, x + 5, y + 6)] })
+/** Лист старого прототипа: два шага, непонятая стрелка и пояснение П1-Н1. */
+const oldSheet = () => [
+  txt('Пояснение', 'Вверху: как в прототипе. Ниже: как будет, решения владельца от 31.12.2026. С заказчиком ещё не согласовано.', 0, 84, 14, 2400),
+  { type: 'frame', name: 'Заказ: как в прототипе', box: [0, 160, 2000, 700], kids: [
+    txt('Как в прототипе', 'Как в прототипе', 60, 196, 32),
+    step('П1.1.1 Резерв', 'Резерв', 'П1.1.1', '№33', 100, 300), step('П1.1.2 Старая отмена', 'Старая отмена', 'П1.1.2', '№41', 600, 300),
+    arrow('M360,365L592,365'), arrow('M100,700L200,700'), txt('Н1', 'П1-Н1 Четыре вида заказа', 1200, 300, 14, 400), txt('Текст', 'Продавец путается', 1200, 324, 13, 400)] },
+]
 /** Процесс с шагами «Заказы», «Выдача и оплата», «Отмена». drop убирает блок, как если бы его удалили в Penpot. */
-export const process1 = (drop = '') => [
+export const process1 = (drop = '', old = false) => [
+  ...(old ? oldSheet() : []),
   { type: 'frame', name: 'Заказ: обозначения', box: [3000, 0, 500, 500], kids: [arrow('M3000,10L3100,10'), arrow('M3000,20L3100,20')] },
   { type: 'frame', name: 'Заказ: как будет', box: [0, 1000, 2000, 600], kids: ([
     txt('Как будет', 'Как будет', 60, 1010, 32),

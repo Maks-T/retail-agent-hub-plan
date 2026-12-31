@@ -892,7 +892,8 @@ async function screenPage(id) {
       id === KIT ? h('p', { cls: 'mute' }, 'Единые правила оформления. Все экраны рисуют только по ним.') : h('p', { cls: 'mute' }, meta, ' ', S.me.canVote && h('button', { cls: 'link small', onclick: () => metaDialog(s) }, 'Изменить'), S.me.canVote && isScreen(id) && !s.backlog && s.dev !== 'done' && [' · ', h('button', { cls: 'link small', onclick: () => laterDialog([id]) }, 'В бэклог')]),
       s.backlog && h('section', { cls: 'panel laterbar' }, ic('archive'), h('div', { cls: 'grow' }, h('b', null, 'В бэклоге: сейчас не делаем'), h('p', null, s.backlog.why), h('p', { cls: 'mute small' }, [s.backlog.back && `Вернуться: ${s.backlog.back}`, `${name(s.backlog.by)}, ${when(s.backlog.at)}`].filter(Boolean).join('. '))), S.me.canVote && h('button', { cls: 'btn', onclick: () => backDialog([id]) }, ic('undo'), 'Вернуть в план')),
       s.plan.length > 0 && h('p', { cls: 'small' }, 'План: ', s.plan.map((p, i) => [i > 0 && '; ', h('a', { href: `#/project/b-${p.stage_id}` }, `${p.n}. ${p.title}`), p.done_at ? ', готово' : p.due ? `, до ${day(p.due)}` : ''])),
-      s.steps?.length > 0 && h('p', { cls: 'small' }, 'Шаги процессов: ', s.steps.map((x, i) => [i > 0 && '; ', h('a', { href: `#/schemes/${encodeURIComponent(x.process)}/${x.node}` }, `${x.codes.join(', ') || x.process} ${x.title}`), !x.next && ' (как в прототипе)'])),
+      s.steps?.length > 0 && h('p', { cls: 'small' }, 'Шаги процессов: ', s.steps.map((x, i) => [i > 0 && '; ', h('a', { href: `#/schemes/${encodeURIComponent(x.process)}/${x.node}` }, x.kind === 'group' ? `Общая схема, «${x.title}»` : `${x.codes.join(', ') || x.process} ${x.title}`)])),
+      s.off_schemes && h('p', { cls: 'small mute' }, 'На схемах этого экрана нет'),
       live && [choice, live],
       h('div', { cls: `screen ${live ? 'kit' : ''}` },
         !live && pinned(h('div', { cls: 'shotcol' }, choice,
@@ -1639,7 +1640,7 @@ const EV = {
   poll_edit: (d) => `опрос исправлен: ${d.question}`,
   poll_deleted: () => 'опрос удалён',
   screen_deleted: (d) => `удалён экран №${d.id} «${d.title}»`,
-  talk_deleted: () => 'обсуждения экрана очищены',
+  talk_deleted: (d) => (d.old_sheets ? `убраны комментарии листов «Как в прототипе»: ${d.notes}` : 'обсуждения экрана очищены'),
   meta: () => 'изменены название, группа или приоритет',
 }
 const EVI = { theme: 'layers', theme_set: 'layers', theme_draft: 'ai', theme_decided: 'check', theme_closed: 'check', groups: 'flow', links: 'branch', shots: 'image', shots_set: 'image', screen_deleted: 'trash', talk_deleted: 'trash', react: 'thumbup', vote_back: 'undo', issue: 'bug', issue_set: 'bug', issue_moved: 'bug', screen: 'plus', table: 'tables', plan: 'plan', proposed: 'file', vote: 'users', accepted: 'review', rejected: 'ban', prototype: 'proto', dev: 'code', note: 'talk', note_resolved: 'check', note_reopened: 'undo', poll: 'poll', poll_vote: 'poll', poll_closed: 'poll', note_deleted: 'trash', poll_deleted: 'trash' }
@@ -1657,7 +1658,8 @@ function evMark(e) {
 }
 // ---------- прототип ----------
 const mb = (n) => `${(n / 1048576).toFixed(1).replace('.', ',')} МБ`
-async function protoPage() {
+/** only: прежний прототип одним файлом. Без сборок он показан сразу. */
+async function protoPage(only = false) {
   const [[last, ...old], built, kit] = await Promise.all([api('GET', '/prototype'), api('GET', '/builds'), playKit()])
   const base_n = last?.n ?? 0
   const links = (p, main) => [h('a', { cls: main ? 'btn pri' : 'btn ghost sm', href: `/files/${p.sha}`, target: '_blank', rel: 'noopener' }, ic('open'), main ? 'Открыть прототип' : 'Открыть'), h('a', { cls: main ? 'btn' : 'btn ghost sm', href: `/files/${p.sha}/raw`, download: `vistegra-prototype-v${p.n}.html` }, ic('download'), main ? `Скачать, ${mb(p.size)}` : 'Скачать')]
@@ -1670,8 +1672,10 @@ async function protoPage() {
     openDialog(d)
   })
   const choose = () => { const i = h('input', { type: 'file', accept: '.html,.htm', onchange: async () => { if (!i.files[0]) return; try { toast('Загружаю файл'); const f = await upload(i.files[0]); if (f.mime !== 'text/html') throw new Error('Прототип: один файл HTML'); await publish(f.sha, `Версия ${base_n + 1}`) } catch (e) { toast(e.message) } } }); i.click() }
-  return () => shell('proto', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Прототип'), S.me.canVote && h('button', { cls: 'btn', onclick: choose }, ic('upload'), 'Загрузить новую версию')),
-    kit.panel(built, refresh), last && built.last && h('h2', { cls: 'sub' }, 'Прежний прототип одним файлом'),
+  const load = () => S.me.canVote && h('button', { cls: 'btn', onclick: choose }, ic('upload'), 'Загрузить новую версию')
+  if (built.last && !only) return () => shell('proto', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Прототип'), last && h('a', { cls: 'btn ghost', href: '#/proto/old' }, ic('history'), 'Прежний')), kit.panel(built, refresh))
+  return () => shell('proto', only ? h('div', { cls: 'row nav' }, h('a', { cls: 'btn ghost back', href: '#/proto' }, ic('left'), 'Прототип'), h('h1', { cls: 'grow' }, 'Прежний прототип'), load()) : h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Прототип'), load()),
+    !only && kit.panel(built, refresh),
     last ? h('section', { cls: 'panel proto' }, h('div', { cls: 'row' }, h('h2', null, `Версия ${last.n}`), h('span', { cls: 'tag ok' }, ic('check'), 'Последняя')), h('div', { cls: 'post' }, avatar(last.author), h('div', { cls: 'row small' }, h('b', null, name(last.author)), h('span', { cls: 'role' }, role(last.author)), h('span', { cls: 'mute' }, when(last.at))), h('p', null, linkify(last.why))),
       h('div', { cls: 'row' }, links(last, true)), h('p', { cls: 'mute small' }, 'Прототип показывает вид и поведение. Разрабатывают по согласованному ТЗ.')) : h('div', { cls: 'empty' }, ic('proto'), 'Прототип ещё не загрузили'),
     old.length > 0 && h('section', { cls: 'panel' }, h('h2', null, ic('history'), 'Прежние версии'), old.map((p) => h('div', { cls: 'post' }, avatar(p.author), h('div', { cls: 'row small' }, h('b', null, `Версия ${p.n}`), h('span', { cls: 'mute' }, `${name(p.author)}, ${when(p.at)}`)), h('p', null, linkify(p.why)),
@@ -1747,7 +1751,7 @@ async function newsPage() {
   S.unread = 0
   const titles = Object.fromEntries(S.list.map((s) => [s.id, s.title]))
   const row = (e) => h('div', { cls: `ev ${e.id > from && e.actor !== S.me.id ? 'un' : ''}` }, h('span', { cls: 'evava' }, avatar(e.actor), ((m) => h('span', { cls: m[1] }, ic(m[0])))(evMark(e))), h('div', { cls: 'grow evbody' },
-    e.kind === 'prototype' && h('a', { href: '#/proto' }, h('b', null, 'Прототип')),
+    e.kind === 'prototype' && h('a', { href: e.data.build ? '#/proto' : '#/proto/old' }, h('b', null, 'Прототип')),
     e.kind === 'plan' && h('a', { href: '#/project' }, h('b', null, 'План')),
     e.kind === 'table' && h('a', { href: `#/tables/${e.data.table_id}` }, h('b', null, e.data.title)),
     e.about?.theme ? h('a', { href: `#/t/${e.about.theme_id}/note-${e.data.note_id}` }, h('b', null, `Общая тема «${e.about.theme}»`)) : e.about?.scheme ? h('a', { href: e.about.scheme.path }, h('b', null, e.about.scheme.title)) : e.screen_id && h('a', { href: url(e.screen_id) + (e.kind.endsWith('_deleted') ? '' : e.data.note_id ? `/note-${e.data.note_id}` : e.data.poll_id ? `/poll-${e.data.poll_id}` : '') }, h('b', null, full({ id: e.screen_id, title: titles[e.screen_id] ?? '' }))),
@@ -2243,7 +2247,7 @@ async function route(keep = false) {
     else if (/^\/flow(\/(all|g-(\d+|none)|s-[^/]+|p-[^/]+))?$/.test(path)) render = await (await import('/flow.js')).flowPage(FLOW, path)
     else if (/^\/play(\/|$)/.test(path)) { await (await playKit()).open(path); render = await protoPage() }
     else if (/^\/schemes(\/[^/]+){0,2}$/.test(path)) render = await (await schemesKit()).schemesPage({ S, h, ic, api, act, shell, full, url, menu, combo, toast, threadView, noteForm, gripOf, plural, refresh, moved: () => { oldHash = location.hash; if (view) view.key = location.hash.slice(1) } }, path)
-    else if (path === '/proto') render = await protoPage()
+    else if (path === '/proto' || path === '/proto/old') render = await protoPage(path === '/proto/old')
     else if (/^\/t\/\d+(\/(note|poll)-\d+)?$/.test(path)) render = await (await themeKit()).page(path.split('/')[2])
     else if (path === '/talk') render = await talkPage()
     else if (path === '/news') render = await newsPage()

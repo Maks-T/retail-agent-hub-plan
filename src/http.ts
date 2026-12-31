@@ -301,6 +301,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (bm && req.method === 'GET' && !bm[2]) return json(res, 200, buildView(builds.get(Number(bm[1])), me, via))
     if (bm?.[2] && req.method === 'POST') return json(res, 200, buildView(builds.publish(me, Number(bm[1]), (await body(req)).on !== false), me, via))
     if (key === 'PUT /views') return json(res, 201, views.take(me, int(q.get('build'), 'build'), q.get('screen') ?? '', await raw(req, 41 << 20)))
+    if (key === 'GET /processes/missing') return json(res, 200, processes.missing())
     if (key === 'GET /processes') return json(res, 200, processes.list())
     const pm = p.match(/^\/processes\/([^/]{1,40})$/)
     const pt = p.match(/^\/processes\/([^/]{1,40})\/(notes|text)$/)
@@ -314,7 +315,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       let id: string
       try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
       const k = `${req.method} ${m[2] ?? ''}`
-      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id), scheme_talks: talks.forScreen(core.getScreen(id).id).map((x) => ({ ...x, link: noteLink('', x.note_id) })) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), looks: views.pairs(core.getScreen(id).id), steps: processes.stepsOf(core.getScreen(id).id), scheme_talks: talks.forScreen(core.getScreen(id).id), walk: walkTo(id) })
+      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id), scheme_talks: talks.forScreen(core.getScreen(id).id).map((x) => ({ ...x, link: noteLink('', x.note_id) })) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), looks: views.pairs(core.getScreen(id).id), steps: processes.stepsOf(core.getScreen(id).id), off_schemes: processes.missing().includes(core.getScreen(id).id), scheme_talks: talks.forScreen(core.getScreen(id).id), walk: walkTo(id) })
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
       if (k === 'GET /piece') return json(res, 200, { ...pieces.view(id, { file: q.get('file') ?? undefined, part: q.get('part') ? int(q.get('part'), 'part') : undefined, n: q.get('n') ? int(q.get('n'), 'n') : undefined }), link: linkTo(id) })

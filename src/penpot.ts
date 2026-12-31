@@ -1,4 +1,5 @@
 import { isScreen, AppError } from './types.ts'
+import { cleanAbout, isOld } from './old.ts'
 import { unzip } from './zip.ts'
 
 /** Схемы процессов из файла Penpot. Файл это ZIP с JSON: стрелки в нём ни к чему не привязаны, связи восстанавливаются по координатам. */
@@ -18,20 +19,20 @@ const SERVICE = /обозначени|коды подпроцессов/i
 /** Насколько конец стрелки может не доставать до блока. */
 const NEAR = 18
 
-export function readSchemes(file: Buffer): { schemes: Scheme[]; warnings: string[] } {
+export function readSchemes(file: Buffer): { schemes: Scheme[]; warnings: string[]; skipped: number } {
   const heads = unzip(file, LIMIT, (n) => /\/pages\/[^/]+\.json$/.test(n))
   const pages = [...heads].map(([name, d]) => ({ dir: `${name.slice(0, -5)}/`, name: String(JSON.parse(d.toString('utf8')).name).trim() })).filter((p) => PAGE.test(p.name) || p.name === 'Общая схема')
   if (!pages.length) throw new AppError(400, 'В файле нет страниц «Общая схема» и «П1. …»')
   const twice = pages.find((p, i) => pages.findIndex((q) => key(q.name) === key(p.name)) !== i)
   if (twice) throw new AppError(400, `Страница «${twice.name}» встречается дважды`)
   const all = unzip(file, LIMIT, (n) => pages.some((p) => n.startsWith(p.dir) && n.endsWith('.json')))
-  const warnings: string[] = []
+  const warnings: string[] = [], old = { n: 0 }
   const schemes = pages.map((p) => {
     const shapes = new Map<string, Row>()
     for (const [n, d] of all) if (n.startsWith(p.dir)) { const s = JSON.parse(d.toString('utf8')) as Row; shapes.set(s.id, s) }
-    return page(p.name, shapes, warnings)
+    return page(p.name, shapes, warnings, old)
   })
-  return { schemes: schemes.sort((a, b) => order(a.id) - order(b.id)), warnings }
+  return { schemes: schemes.sort((a, b) => order(a.id) - order(b.id)), warnings, skipped: old.n }
 }
 const key = (name: string) => name.match(PAGE)?.[1] ?? 'Общая'
 const order = (id: string) => Number(id.slice(1)) || 0
@@ -54,7 +55,7 @@ const inside = (p: Point, b: Box, gap = 0) => p[0] >= b.x - gap && p[0] <= b.x +
 const away = (p: Point, b: Box) => Math.hypot(Math.max(b.x - p[0], 0, p[0] - b.x - b.w), Math.max(b.y - p[1], 0, p[1] - b.y - b.h))
 const screensIn = (t: string) => { const m = t.match(/№\s*([\d].*)$/s); return m ? [...new Set((m[1].match(/\d{1,4}[а-яё]?/gi) ?? []).map((x) => x.toLocaleLowerCase('ru')).filter(isScreen))] : [] }
 
-function page(name: string, shapes: Map<string, Row>, warnings: string[]): Scheme {
+function page(name: string, shapes: Map<string, Row>, warnings: string[], old: { n: number }): Scheme {
   const id = key(name)
   const kids = (s: Row) => ((s.shapes ?? []) as string[]).map((x) => shapes.get(x)).filter((x): x is Row => !!x && !x.hidden)
   const out: Scheme = { id, title: name.match(PAGE)?.[2] ?? name, about: '', sheets: [], notes: [] }
@@ -62,8 +63,15 @@ function page(name: string, shapes: Map<string, Row>, warnings: string[]): Schem
   for (const t of tops.filter((x) => x.type === 'text')) { const x = textOf(t).text; if (x !== name && !out.about) out.about = x }
   for (const f of tops.filter((x) => x.type === 'frame')) {
     notes(id, kids(f).map((s) => ({ s, b: box(s) })), kids, out.notes)
-    if (!SERVICE.test(f.name) && kids(f).filter((s) => s.type === 'path' && s.name === 'Стрелка').length > 1) out.sheets.push(sheet(id, f, kids, warnings))
+    if (!SERVICE.test(f.name) && kids(f).filter((s) => s.type === 'path' && s.name === 'Стрелка').length > 1) {
+      // предупреждения о старом листе не нужны: его не показывают
+      const said: string[] = [], x = sheet(id, f, kids, said)
+      if (isOld(f.name) || isOld(x.title)) { old.n++; continue }
+      warnings.push(...said)
+      out.sheets.push(x)
+    }
   }
+  out.about = cleanAbout(out.about)
   if (!out.sheets.length) warnings.push(`${name}: схем на странице нет`)
   const seen = new Set<string>()
   out.notes = out.notes.filter((n) => !seen.has(n.code) && seen.add(n.code)).sort((a, b) => a.code.localeCompare(b.code, 'ru', { numeric: true }))

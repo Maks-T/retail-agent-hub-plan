@@ -1,4 +1,5 @@
 import type { Core } from './core.ts'
+import { isOld } from './old.ts'
 import type { Scheme } from './penpot.ts'
 import type { Processes } from './processes.ts'
 import { AppError, type SchemePlace, type User } from './types.ts'
@@ -86,15 +87,19 @@ export class Talks {
     })
   }
 
+  private old(process: string, r: Row) {
+    return isOld(r.sheet) && !!(r.node || r.x !== null) && !(r.node && this.find(this.processes.raw(process), r.node))
+  }
   /** Ветки одной схемы: вид тот же, что у карточки экрана. */
   of(process: string) {
     this.processes.raw(process)
-    const ids = new Set((this.db.prepare('SELECT note_id FROM scheme_places WHERE process = ?').all(process) as Row[]).map((r) => r.note_id as number))
+    // ветки листов, которых больше нет, не показываем и до того, как их сотрёт команда
+    const ids = new Set((this.db.prepare('SELECT note_id, sheet, node, x FROM scheme_places WHERE process = ?').all(process) as Row[]).filter((r) => !this.old(process, r)).map((r) => r.note_id as number))
     return { id: HOME, title: 'Схема', notes: ids.size ? this.core.getScreen(HOME).notes.filter((n) => ids.has(n.parent_id ?? n.id)) : [], polls: [], themes: this.themes(process) }
   }
   /** Ветки схемы, ставшие общими темами. */
   private themes(process: string) {
-    return this.core.themes.list().flatMap((t) => { const scheme = this.core.schemeOf(t.id); return scheme?.process === process ? [{ ...t, scheme, note_ids: this.core.notesIn(t.id).map((n) => n.id) }] : [] })
+    return this.core.themes.list().flatMap((t) => { const scheme = this.core.schemeOf(t.id); return scheme?.process === process && !this.old(process, scheme) ? [{ ...t, scheme, note_ids: this.core.notesIn(t.id).map((n) => n.id) }] : [] })
   }
   /** Незакрытые ветки, чьи блоки ведут на этот экран. */
   forScreen(id: string) {
@@ -109,7 +114,7 @@ export class Talks {
   /** Какие ветки потеряют блок, если записать новые схемы. */
   losses(next: Scheme[]) {
     const by = new Map(next.map((s) => [s.id, s]))
-    return (this.db.prepare('SELECT p.*, n.text FROM scheme_places p JOIN notes n ON n.id = p.note_id WHERE p.node IS NOT NULL ORDER BY p.note_id').all() as Row[]).filter((r) => { const s = by.get(r.process); return s && !this.find(s, r.node) }).map((r) => `${r.process}, «${r.title ?? r.node}»: ${String(r.text).replace(/\s+/g, ' ').slice(0, 80)}`)
+    return (this.db.prepare('SELECT p.*, n.text FROM scheme_places p JOIN notes n ON n.id = p.note_id WHERE p.node IS NOT NULL ORDER BY p.note_id').all() as Row[]).filter((r) => { const s = by.get(r.process); return s && !isOld(r.sheet) && !this.find(s, r.node) }).map((r) => `${r.process}, «${r.title ?? r.node}»: ${String(r.text).replace(/\s+/g, ' ').slice(0, 80)}`)
   }
 
   /** Схема текстом для агента. */

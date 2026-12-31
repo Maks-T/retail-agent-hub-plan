@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Core } from './core.ts'
+import { trim } from './old.ts'
 import type { Scheme } from './penpot.ts'
 import type { Pieces } from './pieces.ts'
-import { AppError } from './types.ts'
+import { AppError, isScreen } from './types.ts'
 
 /** Схемы, записанные раньше: номер пометки на «Общей» прилип к тексту блока. */
 function numbers(s: Scheme) {
@@ -31,14 +32,14 @@ export class Processes {
       const old = this.seen.get(f)
       if (old?.at === at) return old.scheme
       try {
-        const scheme = numbers(JSON.parse(readFileSync(path, 'utf8')) as Scheme)
+        const scheme = trim(numbers(JSON.parse(readFileSync(path, 'utf8')) as Scheme))
         this.seen.set(f, { at, scheme })
         return scheme
       } catch (e: any) { console.error(`Схема ${f}:`, e.message); return [] }
-    }).sort((a, b) => (Number(a.id.slice(1)) || 0) - (Number(b.id.slice(1)) || 0))
+    }).filter((s) => s.sheets.length).sort((a, b) => (Number(a.id.slice(1)) || 0) - (Number(b.id.slice(1)) || 0))
   }
   list() {
-    return this.all().map((s) => ({ id: s.id, title: s.title, steps: s.sheets.at(-1)?.nodes.filter((n) => n.kind === 'step').length ?? 0 }))
+    return this.all().map((s) => ({ id: s.id, title: s.title, steps: (s.sheets.find((x) => /как будет/i.test(x.title)) ?? s.sheets[0]).nodes.filter((n) => n.kind === 'step').length }))
   }
   /** Экраны шага: названные на схеме и те, что сами назвали этот шаг в screen.json. */
   private names: { at: number; by: Map<string, string[]> } | null = null
@@ -70,19 +71,23 @@ export class Processes {
     const s = this.raw(id)
     return { ...s, sheets: s.sheets.map((x) => ({ ...x, nodes: x.nodes.map((n) => ({ ...n, screens: this.screensOf(n) })) })) }
   }
-  /** Шаги, на которых стоит экран. Сначала схема «как будет». */
+  /** Шаги, на которых стоит экран. Шага нет, но экран назван в блоке общей схемы: показываем этот блок. */
   stepsOf(id: string) {
-    const list = this.all()
-    if (!list.length) return []
-    const p = this.pieces.current(id)
-    const codes = new Set((p && this.pieces.contract(p.sha)?.process) ?? [])
-    const out: { process: string; sheet: number; node: string; codes: string[]; title: string; next: boolean }[] = []
-    for (const s of list) s.sheets.forEach((x, i) => {
-      for (const n of x.nodes) if (n.kind === 'step' && (n.screens.includes(id) || [n.code, ...n.marks].some((c) => c && codes.has(c)))) out.push({ process: s.id, sheet: i, node: n.id, codes: [n.code, ...n.marks].filter((c): c is string => !!c), title: n.title, next: !/в прототипе/i.test(x.title) })
+    const out: { process: string; sheet: number; node: string; codes: string[]; title: string; kind: string }[] = []
+    for (const s of this.all()) s.sheets.forEach((x, i) => {
+      for (const n of x.nodes) if ((n.kind === 'step' || n.kind === 'group') && this.screensOf(n).includes(id)) out.push({ process: s.id, sheet: i, node: n.id, codes: [n.code, ...n.marks].filter((c): c is string => !!c), title: n.title, kind: n.kind })
     })
-    // «как в прототипе» нужно, только если в новой схеме экрана нет
-    const next = out.filter((x) => x.next)
-    return (next.length ? next : out).slice(0, 12)
+    const steps = out.filter((x) => x.kind === 'step')
+    return (steps.length ? steps : out).slice(0, 12)
+  }
+  /** Экраны, которых нет ни на одном листе и которые сами не назвали шаг. «Не делаем» и бэклог не считаем. */
+  missing(): string[] {
+    const all = this.all()
+    if (!all.length) return []
+    const on = new Set(all.flatMap((s) => s.sheets.flatMap((x) => x.nodes.flatMap((n) => this.screensOf(n)))))
+    // назвал процесс целиком: «П1»
+    for (const s of all) for (const id of this.named().get(s.id) ?? []) on.add(id)
+    return this.core.listScreens().filter((s) => isScreen(s.id) && !s.skip && !s.backlog && !on.has(s.id)).map((s) => s.id)
   }
   save(schemes: Scheme[]) {
     mkdirSync(this.dir, { recursive: true })

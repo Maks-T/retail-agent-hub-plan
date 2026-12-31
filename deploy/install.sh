@@ -174,6 +174,12 @@ if ! healthy; then
   die 'службы не запустились, журнал выше'
 fi
 echo 'plan-app и plan-mcp работают'
+# один раз: листы «Как в прототипе» и комментарии на них. Копия базы уже сделана, служба работает
+schemes() { (cd $APP && as_plan env PLAN_ENV=$DATA/app.env "$NODE_DIR/bin/node" --no-warnings src/cli.ts processes clean "$@"); }
+if old=$(schemes) && [[ $old != *'Старых листов нет'* ]]; then
+  echo "$old" | head -n 4
+  if schemes yes >/dev/null; then echo 'Старые листы убраны'; systemctl restart plan-app; healthy || warn 'plan-app отвечает не сразу: journalctl -u plan-app'; else warn 'Старые листы не убраны, повторить: plan processes clean yes'; fi
+fi
 
 cat > /usr/local/bin/plan <<W
 #!/bin/sh

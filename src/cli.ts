@@ -12,6 +12,7 @@ import { guide, guideText } from './guide.ts'
 import { load } from './load.ts'
 import { applyMove, type MoveBlock, readMove } from './move.ts'
 import { Files } from './files.ts'
+import { dropOld, oldPlan } from './old.ts'
 import { readSchemes } from './penpot.ts'
 import { Pieces } from './pieces.ts'
 import { Processes } from './processes.ts'
@@ -123,9 +124,21 @@ try {
     const old = core.plan.view().stages
     if (sub === 'yes') { const r = applyMove(core, [...users.values()].find((u) => u.human && u.canDev)!, m); console.log(`\nПеренесено блоков: ${r.blocks}. Прежних приоритетов в архиве: ${r.archived}. ТЗ, голоса и обсуждения не изменились`) }
     else console.log(`\nВ архив уйдут прежние приоритеты: ${old.length}. Это проверка, ничего не записано. Перенести: plan blocks yes`)
+  } else if (cmd === 'processes' && sub === 'clean') {
+    const core = new Core(db, [...users.values()])
+    const p = oldPlan(core, config.hubDir)
+    if (!p.sheets.length && !p.notes.length && !p.unpin.length && !p.whole.length) console.log('Старых листов нет, убирать нечего')
+    else {
+      console.log(`Листов «Как в прототипе»: ${p.sheets.length}${p.sheets.length ? ` (${p.sheets.map((x) => x.process).join(', ')})` : ''}\nКомментариев к их блокам и местам: ${p.notes.length}, ответов: ${p.replies}`)
+      if (p.unpin.length) console.log(`Останутся без места на схеме общие темы, замечания и решения: ${p.unpin.length}`)
+      if (p.whole.length) console.log(`Останутся у схемы процесса ветки обо всём листе: ${p.whole.length}`)
+      if (arg === 'yes') { dropOld(core, [...users.values()].find((u) => u.human && u.canDev)!, config.hubDir); console.log('\nУбрано. ТЗ, голоса, обсуждения экранов и действующих листов не изменились') }
+      else console.log('\nЭто проверка, ничего не изменилось. Убрать: plan processes clean yes')
+    }
   } else if (cmd === 'processes' && sub) {
-    const { schemes, warnings } = readSchemes(readFileSync(sub))
+    const { schemes, warnings, skipped } = readSchemes(readFileSync(sub))
     for (const s of schemes) console.log(`${s.id}. ${s.title}: ${s.sheets.map((x) => `«${x.title}» шагов ${x.nodes.filter((n) => n.kind === 'step').length}, стрелок ${x.edges.length}`).join('; ')}`)
+    if (skipped) console.log(`\nПропущено листов «Как в прототипе»: ${skipped}`)
     if (warnings.length) console.log(`\nНе понял, проверьте в Penpot:\n${warnings.map((w) => `  ${w}`).join('\n')}`)
     const core = new Core(db, [...users.values()])
     const processes = new Processes(core, new Pieces(core, new Files(config.hubDir)), config.hubDir)
@@ -153,6 +166,7 @@ try {
   npm run cli -- archive                   что уйдёт в архив плана, archive yes: перенести
   npm run cli -- processes <файл.penpot>   схемы процессов из Penpot: проверить, с yes в конце записать
   npm run cli -- blocks                    блоки из «Ведомости» и «Спринтов» в план: показать, с yes перенести
+  npm run cli -- processes clean           убрать листы «Как в прототипе» и комментарии на них: показать, с yes убрать
   npm run cli -- load                      занести в платформу файлы из папки inbox хаба
   npm run cli -- screen delete <номер>     удалить тестовый экран со всем содержимым
   npm run cli -- clean <номер>             очистить обсуждения экрана, ТЗ останется

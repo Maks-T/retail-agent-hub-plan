@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { Core } from './core.ts'
 import type { Db } from './db.ts'
+import { dropNotes, oldPlan } from './old.ts'
+import type { User } from './types.ts'
 import { toTsv } from './tables.ts'
 import { fileKey, screenMarkdown } from './export.ts'
 
@@ -198,7 +200,7 @@ export class Hub {
 }
 
 /** Собирает пустую базу из файлов хранилища. */
-export function restore(db: Db, dir: string) {
+export function restore(db: Db, dir: string, who?: User) {
   if ((db.prepare('SELECT count(*) c FROM screens').get() as Row).c) throw new Error('База не пустая: восстановление возможно только в новую базу')
   const core = new Core(db, [{ id: '-', name: '-', role: '', human: true, canVote: true, canDev: true }])
   const read = (d: string, ext: string) => (existsSync(join(dir, d)) ? readdirSync(join(dir, d)).filter((f) => f.endsWith(ext)).sort().map((f) => readFileSync(join(dir, d, f), 'utf8')) : [])
@@ -208,7 +210,7 @@ export function restore(db: Db, dir: string) {
     if (!k.every((x) => /^[a-z_]+$/.test(x))) throw new Error(`Неверное поле в ${table}`)
     db.prepare(`INSERT INTO ${table}(${k.join(',')}) VALUES (${k.map(() => '?').join(',')})`).run(...k.map((x) => (r[x] !== null && typeof r[x] === 'object' ? JSON.stringify(r[x]) : r[x])))
   }
-  const count = { screens: 0, editions: 0, votes: 0, notes: 0, polls: 0, tables: 0, events: 0, files: 0, links: 0 }
+  const count = { screens: 0, editions: 0, votes: 0, notes: 0, polls: 0, tables: 0, events: 0, files: 0, links: 0, old_notes: 0 }
   db.exec('BEGIN')
   try {
     for (const t of read('screens', '.json')) {
@@ -257,6 +259,9 @@ export function restore(db: Db, dir: string) {
     const index = join(dir, 'files/index.jsonl')
     if (existsSync(index)) for (const f of jsonl(readFileSync(index, 'utf8'))) ins('files', f), count.files++
     db.exec('COMMIT')
+    // в хабе ещё лежат комментарии листов «Как в прототипе»: в базу их не возвращаем
+    const old = oldPlan(core, dir)
+    if (old.notes.length + old.unpin.length + old.whole.length) { dropNotes(core, who ?? core.users.get('-')!, dir, old); count.old_notes = old.notes.length + old.replies }
   } catch (e) {
     db.exec('ROLLBACK')
     throw e

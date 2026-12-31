@@ -9,7 +9,7 @@ mkdirSync(dirname(config.dbPath), { recursive: true })
 const db = openDb(config.dbPath)
 // новая установка: база собирается из хранилища сама
 if (!(db.prepare('SELECT count(*) c FROM screens').get() as { c: number }).c) {
-  const n = restore(db, config.hubDir)
+  const n = restore(db, config.hubDir, loadUsers(config.usersFile).find((u) => u.human && u.canDev))
   // восстановленная история никому не показывается как новая
   for (const u of loadUsers(config.usersFile)) if (u.human) db.prepare('INSERT OR IGNORE INTO seen SELECT ?, max(id) FROM events HAVING max(id) IS NOT NULL').run(u.id)
   if (n.screens) console.log(`Восстановлено из хранилища: экранов ${n.screens}, редакций ${n.editions}, комментариев ${n.notes}`)

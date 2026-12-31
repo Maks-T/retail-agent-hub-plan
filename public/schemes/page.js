@@ -48,7 +48,7 @@ export async function schemesPage(K, path) {
       if (theme) { location.replace(`#/t/${theme.id}/${at}`); return () => {} }
       if (r) { show_note = n.id; const f = r.scheme.node && find(r.scheme.node), i = s.sheets.findIndex((x) => x.title === r.scheme.sheet); if (f) { sheet = f.i; node = f.n.id } else if (i >= 0) sheet = i; st.tab = 'talk'; st.shut = false; if (r.resolved_at) S.open.add(r.id) }
       else toast('Этого комментария больше нет')
-    } else if (tab) sheet = Math.max(0, s.sheets.findIndex((x) => x.title === tab[1]))
+    } else if (tab) { const i = s.sheets.findIndex((x) => x.title === tab[1]); sheet = i < 0 ? first : i }
     else { const f = find(at); if (f) { sheet = f.i; node = f.n.id; st.tab = 'step'; st.shut = false } else toast('Этого блока больше нет на схеме') }
   }
   st.at = path
@@ -162,7 +162,7 @@ export async function schemesPage(K, path) {
     const name = (q) => (q.id === 'Общая' ? 'Общая схема' : `${q.id}. ${q.title}`)
     const grip = gripOf({ label: 'Ширина обсуждения', name: 'panel', min: 300, max: 760, start: 400, side: 'right', fold: () => fold(true) })
     body.append(wrap, grip, panel)
-    shell('schemes', h('div', { cls: 'ptop' }, h('h1', null, 'Процессы'), h('div', { cls: 'pchoice' }, combo(list.map((q) => [q.id, name(q)]), s.id, 'Процесс', (v) => { if (v && v !== s.id) location.hash = `#/schemes/${encodeURIComponent(v)}` }).el), seg, h('span', { cls: 'grow' }),
+    shell('schemes', h('div', { cls: 'ptop' }, h('h1', null, 'Процессы'), h('div', { cls: 'pchoice' }, combo(list.map((q) => [q.id, name(q)]), s.id, 'Процесс', (v) => { if (v && v !== s.id) location.hash = `#/schemes/${encodeURIComponent(v)}` }).el), s.sheets.length > 1 && seg, h('span', { cls: 'grow' }),
       zoom('minus', 'Уменьшить', 1 / 1.3), badge, zoom('plus', 'Увеличить', 1.3), h('button', { cls: 'btn sm wideonly', type: 'button', onclick: () => now.shown.viewer.fitToView() }, 'Целиком'),
       h('button', { cls: 'btn sm', type: 'button', title: 'Клавиша F, выход Esc', onclick: () => full(!root.classList.contains('full')) }, h('span', { cls: 'notfull' }, 'Весь экран'), h('span', { cls: 'isfull' }, 'Свернуть')), talkBtn), body)
     fold(st.shut)

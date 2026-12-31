@@ -182,7 +182,7 @@ export class Themes {
           if (t.decision) delete t.decision.points[x]
           changes.push(`убран ${this.name(x)}`)
         }
-        const next = this.ids([...t.screens, ...((p.add as unknown[]) ?? [])], this.core.schemePlace(id) ? 1 : 2)
+        const next = this.ids([...t.screens, ...((p.add as unknown[]) ?? [])], t.screens.includes(n.screen_id) ? 2 : 1)
         for (const x of next) if (!t.screens.includes(x)) {
           changes.push(`добавлен ${this.name(x)}`)
           if (t.decision) t.decision.points[x] = null
