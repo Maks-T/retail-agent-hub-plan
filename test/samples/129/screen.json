@@ -1,0 +1,9 @@
+{
+  "id": "129",
+  "title": "Способ оплаты",
+  "block": "orders",
+  "process": ["П1-И5"],
+  "states": { "default": "Выбор способа" },
+  "opens": { "Готово": "32" },
+  "data": ["orders"]
+}

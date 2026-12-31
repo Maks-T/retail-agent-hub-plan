@@ -1,5 +1,6 @@
 // Страница «Схема»: группы экранов, экраны внутри группы и все экраны разом.
 import { Graph, layout } from './dagre.js'
+import { isScreen } from './refs.js'
 
 const NS = 'http://www.w3.org/2000/svg'
 const svg = (tag, props = {}, ...kids) => {
@@ -64,7 +65,7 @@ export async function flowPage(kit, path) {
   const { startTheme, mapSwitch, mapFilter, copyText, S, h, ic, api, act, act2, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, linkDialog } = kit
   const D = await api('GET', '/map')
   const can = S.me.canVote
-  const by = new Map(S.list.filter((s) => /^\d/.test(s.id)).map((s) => [s.id, s]))
+  const by = new Map(S.list.filter((s) => isScreen(s.id)).map((s) => [s.id, s]))
   const groups = new Map(D.groups.map((g) => [String(g.id), g]))
   const home = new Map(D.groups.flatMap((g) => g.screens.map((id) => [id, g])))
   const free = [...by.keys()].filter((id) => !home.has(id))
@@ -432,7 +433,7 @@ export async function flowPage(kit, path) {
     if (x.theme) {
       const t = await api('GET', `/themes/${x.theme}`), last = t.notes.filter((n) => n.text).at(-1)
       return { title: t.title, screens: t.screens.map((s) => s.id), href: `#/t/${t.id}`, go: 'Открыть тему', kids: [
-        h('div', { cls: 'pkpics' }, t.screens.map((s) => h('button', { type: 'button', 'aria-label': full(s), title: full(s), onclick: () => peekShow({ id: s.id }) }, shot(s.id), h('small', null, /^\d/.test(s.id) ? `№${s.id}` : s.title)))),
+        h('div', { cls: 'pkpics' }, t.screens.map((s) => h('button', { type: 'button', 'aria-label': full(s), title: full(s), onclick: () => peekShow({ id: s.id }) }, shot(s.id), h('small', null, isScreen(s.id) ? `№${s.id}` : s.title)))),
         t.decision ? [h('h3', null, 'Решение'), h('p', null, cutTo(t.decision.text, 200))] : last && [h('h3', null, 'Последнее сообщение'), h('p', null, cutTo(last.text, 200))]] }
     }
     const s = await load(x.id), ed = s.proposal ?? s.actual, src = ed?.phone_sha ?? ed?.tablet_sha, t = talkOf(s)

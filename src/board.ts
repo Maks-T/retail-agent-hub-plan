@@ -1,3 +1,4 @@
+import { isScreen } from './types.ts'
 import type { Core } from './core.ts'
 import { ISSUE_STATES, type IssueState } from './issues.ts'
 import type { User } from './types.ts'
@@ -31,7 +32,7 @@ export function board(core: Core, me: User) {
   const push = (c: Card) => { if (c.column === 'done' && c.since < old) hidden++; else cards.push(c) }
   const all = core.listScreens(me)
   for (const s of all) {
-    if (!/^\d/.test(s.id) || s.skip || s.backlog) continue
+    if (!isScreen(s.id) || s.skip || s.backlog) continue
     if (!agreed.has(s.id)) { waiting++; continue }
     const column = SCREEN[s.dev]
     const d = dev.get(s.id)

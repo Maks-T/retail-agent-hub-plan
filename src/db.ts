@@ -67,6 +67,8 @@ export function openDb(path: string): Db {
       table_id TEXT NOT NULL REFERENCES tables(id), n INTEGER NOT NULL, data TEXT NOT NULL, why TEXT NOT NULL, summary TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (table_id, n)
     );
     CREATE TABLE IF NOT EXISTS files (sha TEXT PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL);
+    -- кусочки прототипа. Отдельно от редакций, чтобы прежняя версия платформы работала на этой же базе
+    CREATE TABLE IF NOT EXISTS pieces (edition_id INTEGER PRIMARY KEY, screen_id TEXT NOT NULL, n INTEGER NOT NULL, sha TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS prototypes (n INTEGER PRIMARY KEY, sha TEXT NOT NULL, why TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, screen_id TEXT, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS seen (user_id TEXT PRIMARY KEY, event_id INTEGER NOT NULL);

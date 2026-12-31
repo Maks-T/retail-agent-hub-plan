@@ -1,5 +1,5 @@
 import type { Core } from './core.ts'
-import { AppError, KIT, isGuest, type User } from './types.ts'
+import { isScreen, AppError, KIT, isGuest, type User } from './types.ts'
 
 type Row = Record<string, any>
 export type LinkSource = 'prototype' | 'spec' | 'both'
@@ -34,7 +34,7 @@ export class Links {
   private screen(id: unknown): Near {
     const s = this.db.prepare('SELECT id, title FROM screens WHERE id = ?').get(String(id ?? '').trim().replace(/^№\s*/, '').toLocaleLowerCase('ru')) as Row | undefined
     if (!s) throw new AppError(404, `Экрана №${id} нет`)
-    if (s.id === KIT || !/^\d/.test(s.id)) throw new AppError(400, 'Связи бывают только у экранов с номером')
+    if (s.id === KIT || !isScreen(s.id)) throw new AppError(400, 'Связи бывают только у экранов с номером')
     return { id: s.id, title: s.title }
   }
   private place(id: string): Place {

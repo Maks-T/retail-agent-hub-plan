@@ -1,8 +1,9 @@
+import { isScreen } from './refs.js'
 /** Общие темы: одно обсуждение и одно решение на несколько экранов. Грузится, когда открыли тему или начинают новую. */
 export default function themes(K) {
   const { S, h, ic, api, act, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, name, when, avatar, noteView, noteForm, pollView, specView, fieldsOf, copyText, withNames, draft, spotCrop, SPEC, KIT, mine } = K
   const FIELDS = ['rules', 'screen', 'access', 'accept']
-  const no = (s) => (/^\d/.test(s.id) ? `№${s.id}` : `«${s.title}»`)
+  const no = (s) => (isScreen(s.id) ? `№${s.id}` : `«${s.title}»`)
   const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} и ${xs.at(-1)}` : xs.join(''))
   const pic = (s) => { const sha = s.phone_sha ?? s.tablet_sha; return sha ? h('img', { src: `/files/${sha}`, alt: '', loading: 'lazy' }) : h('span', { cls: 'nopic' }, ic('image')) }
   const count = (n) => plural(n, 'экран', 'экрана', 'экранов')
@@ -175,7 +176,7 @@ export default function themes(K) {
           t.decision && x.point_state === 'waiting' && x.open && h('div', { cls: 'faces' }, people.map((u) => { const v = x.open.votes.find((y) => y.user_id === u.id); return h('span', { title: `${u.name}: ${v ? (v.vote === 'yes' ? 'согласие' : 'против') : 'ответа ещё нет'}` }, avatar(u.id, `s ${v ? (v.vote === 'yes' ? 'ok' : 'bad') : 'dim'}`)) }))),
           own && !shut && !x.point && x.id !== t.home && t.screens.length > 2 && iconBtn('x', `Убрать ${no(x)} из темы`, act(async () => { await api('PATCH', `/themes/${t.id}`, { remove: [x.id] }); toast(`${no(x)} убран из темы`, ['Вернуть', () => api('PATCH', `/themes/${t.id}`, { add: [x.id] }).then(refresh).catch((e) => toast(e.message))]); await refresh() })))),
         mineLeft.length > 0 && !shut && h('button', { cls: 'btn pri', onclick: () => agreeDialog(t) }, ic('check'), `Прочитать и согласиться: ${mineLeft.length}`),
-        h('div', { cls: 'row' }, !shut && h('button', { cls: 'btn sm', onclick: () => addDialog(t) }, ic('plus'), own ? 'Экран' : 'Предложить экран'), h('a', { cls: 'btn sm', href: `#/flow/p-${t.screens.filter((x) => /^\d/.test(x.id)).map((x) => encodeURIComponent(x.id)).join(',')}` }, ic('flow'), 'На схеме'), h('button', { cls: 'btn sm', onclick: () => agentPrompt(t) }, ic('ai'), 'Агенту'))),
+        h('div', { cls: 'row' }, !shut && h('button', { cls: 'btn sm', onclick: () => addDialog(t) }, ic('plus'), own ? 'Экран' : 'Предложить экран'), h('a', { cls: 'btn sm', href: `#/flow/p-${t.screens.filter((x) => isScreen(x.id)).map((x) => encodeURIComponent(x.id)).join(',')}` }, ic('flow'), 'На схеме'), h('button', { cls: 'btn sm', onclick: () => agentPrompt(t) }, ic('ai'), 'Агенту'))),
         !shut && h('p', { cls: 'mute small thnote' }, t.decision ? 'На каждом экране видно, что его согласуют вместе с остальными.' : 'Пока тема открыта, на каждом её экране видно, что идёт общее обсуждение. Согласовать экран можно, но лучше дождаться решения.'))))
   }
   return { start, page: async (id) => { const t = await api('GET', `/themes/${id}`); return () => page(t) } }

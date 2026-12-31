@@ -1,5 +1,5 @@
 import type { Core } from './core.ts'
-import { AppError, KIT, isGuest, type Spec, type User } from './types.ts'
+import { isScreen, AppError, KIT, SHARED, isGuest, type Spec, type User } from './types.ts'
 
 type Row = Record<string, any>
 /** Пункт решения для одного экрана. n: редакция, в которую он попал; null: ТЗ экрана не меняли. */
@@ -39,7 +39,7 @@ export class Themes {
   private rows() {
     return this.db.prepare('SELECT * FROM notes WHERE parent_id IS NULL AND theme IS NOT NULL ORDER BY id').all() as Row[]
   }
-  private name = (id: string) => (/^\d/.test(id) ? `№${id}` : ((this.db.prepare('SELECT title FROM screens WHERE id = ?').get(id) as Row)?.title ?? id))
+  private name = (id: string) => (isScreen(id) ? `№${id}` : ((this.db.prepare('SELECT title FROM screens WHERE id = ?').get(id) as Row)?.title ?? id))
   private vote(me: User) {
     if (!me.human || !me.canVote) throw new AppError(403, 'Это могут Виталий, Андрей и Максим')
   }
@@ -111,7 +111,7 @@ export class Themes {
   private ids(list: unknown) {
     if (!Array.isArray(list)) throw new AppError(400, 'screens: список номеров экранов')
     const ids = [...new Set(list.map((x) => {
-      if (x === KIT) throw new AppError(400, 'UI kit обсуждают на его странице: он и так касается всех экранов')
+      if (SHARED.includes(x)) throw new AppError(400, x === KIT ? 'UI kit обсуждают на его странице: он и так касается всех экранов' : 'Общий кусочек прототипа обсуждают на его карточке')
       const s = this.db.prepare('SELECT id FROM screens WHERE id = ?').get(String(x).trim().replace(/^№\s*/, '')) as Row | undefined
       if (!s) throw new AppError(404, `Экрана №${x} нет`)
       return s.id as string
@@ -311,7 +311,7 @@ export class Themes {
         for (const f of ['screen', 'rules', 'access', 'accept', 'ask'] as const) if (JSON.stringify(spec[f]) !== JSON.stringify(from?.spec[f])) (changed as Row)[f] = spec[f]
         let ed = old?.n ?? from?.n ?? 0
         if (Object.keys(changed).length || (x && !base)) {
-          const r = this.core.proposeIn(me, sid, { base_n: p.base_n?.[sid], ...(base || !from ? { spec: changed } : { spec: { ...from.spec, ...changed }, phone_sha: from.phone_sha, tablet_sha: from.tablet_sha, skip: from.skip, kit_n: from.kit_n ?? undefined }), why: `Общая тема «${t.title}»: ${text}`.slice(0, 2000) })
+          const r = this.core.proposeIn(me, sid, { base_n: p.base_n?.[sid], ...(base || !from ? { spec: changed } : { spec: { ...from.spec, ...changed }, phone_sha: from.phone_sha, tablet_sha: from.tablet_sha, piece_sha: from.piece_sha, skip: from.skip, kit_n: from.kit_n ?? undefined }), why: `Общая тема «${t.title}»: ${text}`.slice(0, 2000) })
           ed = r.n
           editions.push({ screen: sid, n: r.n })
         } else if (x && (!old || this.pointState(sid, old) === 'rejected')) ed = from!.n

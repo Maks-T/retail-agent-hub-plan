@@ -1,0 +1,57 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import type { AddressInfo } from 'node:net'
+import { openDb } from '../src/db.ts'
+import { createApp } from '../src/http.ts'
+import type { User } from '../src/types.ts'
+
+export const root = join(import.meta.dirname, '..')
+export const USERS = JSON.parse(readFileSync(join(root, 'config/users.example.json'), 'utf8')) as User[]
+export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+export const ORDER = ['ui-kit', 'data', 'app', '32', '34', '129']
+/** Пробные экраны из test/samples: папка кусочка в виде { имя: текст }. Папка data лежит как demo: имя data закрыто в .gitignore. */
+export function piece(id: string): Record<string, string> {
+  const dir = join(import.meta.dirname, 'samples', id === 'data' ? 'demo' : id)
+  const walk = (d: string): string[] => readdirSync(join(dir, d)).flatMap((f) => (statSync(join(dir, d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]))
+  return Object.fromEntries(walk('').map((f) => [f, readFileSync(join(dir, f), 'utf8').replace(/\r\n/g, '\n')]))
+}
+export const GUEST_AI: User = { id: 'agent-anna', name: 'Агент Анны', role: 'ИИ', human: false, canVote: false, canDev: false, guest: true }
+export type Site = Awaited<ReturnType<typeof site>>
+/** Платформа с тремя экранами в новой папке. */
+export async function site(hubDir: string, dbPath = ':memory:', extra: Record<string, unknown> = {}) {
+  const origin = 'http://plan.test'
+  const app = createApp({ root, port: 0, host: '127.0.0.1', publicUrl: origin, mcpUrl: 'http://mcp.test/mcp', dbPath, hubDir, gitPush: false, usersFile: '', ...extra } as any, openDb(dbPath), [...USERS, GUEST_AI])
+  await new Promise<void>((r) => app.server.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`
+  const heads: Record<string, Record<string, string>> = {}
+  for (const u of [...USERS, GUEST_AI]) {
+    if (!u.human) { heads[u.id] = { authorization: `Bearer ${app.auth.addToken(u.id)}` }; continue }
+    await app.auth.setPassword(u.id, 'correct-horse')
+    const r = await fetch(`${base}/api/login`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ login: u.id, password: 'correct-horse' }) })
+    heads[u.id] = { origin, cookie: r.headers.get('set-cookie')!.split(';')[0] }
+  }
+  const call = async (who: string | null, method: string, path: string, body?: unknown) => {
+    const raw = Buffer.isBuffer(body)
+    const r = await fetch(base + path, { method, redirect: 'manual', headers: { ...(who ? heads[who] : { origin }), ...(body !== undefined && !raw ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : raw ? (body as any) : JSON.stringify(body) })
+    const t = r.headers.get('content-type')?.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer())
+    return { status: r.status, body: t as any, headers: r.headers }
+  }
+  const latest = async (id: string) => (await call('agent-maxim', 'GET', `/api/screens/${encodeURIComponent(id)}/piece`)).body.latest_n ?? 0
+  const put = async (id: string, files: Record<string, unknown> = piece(id), more: Record<string, unknown> = {}, who = 'agent-maxim') =>
+    call(who, 'POST', `/api/screens/${id}/piece`, { base_n: await latest(id), files, ...more })
+  const agree = async (...ids: string[]) => {
+    for (const id of ids) {
+      const e = (await call('maxim', 'GET', `/api/screens/${id}`)).body.proposal
+      for (const u of ['vitaly', 'andrey', 'maxim']) { const r = await call(u, 'POST', `/api/editions/${e.id}/vote`, { vote: 'yes' }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)) }
+    }
+  }
+  const screens = async () => {
+    for (const [id, title] of [['32', 'Список заказов'], ['34', 'Выдача и оплата'], ['129', 'Способ оплаты'], ['41', 'Отмена заказа']]) app.core.createScreen(app.core.users.get('maxim')!, { id, title, group: 'Заказы' })
+    app.core.createScreen(app.core.users.get('maxim')!, { id: 'ui-kit', title: 'UI kit', group: 'Общее', spec: { goal: 'Правила' } })
+  }
+  const fill = async () => {
+    await screens()
+    for (const id of ORDER) { const r = await put(id, piece(id), { spec: { goal: `Проверка ${id}` } }); if (r.status !== 201) throw new Error(`${id}: ${JSON.stringify(r.body)}`) }
+  }
+  return { app, base, call, put, latest, agree, screens, fill, heads }
+}

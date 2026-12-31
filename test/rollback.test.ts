@@ -1,0 +1,52 @@
+// Возврат на прежнюю версию: OLD_PLAN=папка с прежним кодом node --test test/rollback.test.ts
+import assert from 'node:assert/strict'
+import { cpSync, mkdtempSync, rmSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { after, test } from 'node:test'
+import { ORDER, site, USERS } from './pieces.ts'
+
+const old = process.env.OLD_PLAN && resolve(process.env.OLD_PLAN)
+const skip = !old && 'не задан OLD_PLAN'
+const tmp = mkdtempSync(join(tmpdir(), 'rollback-'))
+after(() => rmSync(tmp, { recursive: true, force: true }))
+
+/** Запускает прежний код на этой базе и проходит по нему обычным путём. */
+async function run(dbPath: string, hubDir: string) {
+  const { openDb } = await import(join(old!, 'src/db.ts')), { createApp } = await import(join(old!, 'src/http.ts')), { restore } = await import(join(old!, 'src/hub.ts'))
+  const db = openDb(dbPath)
+  if (!db.prepare('SELECT count(*) c FROM screens').get().c) restore(db, hubDir)
+  const app = createApp({ root: old, port: 0, host: '127.0.0.1', publicUrl: 'http://plan.test', mcpUrl: 'x', dbPath, hubDir, gitPush: false, usersFile: '' }, db, USERS)
+  app.hub.writeAll()
+  await new Promise<void>((r) => app.server.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`, authorization = `Bearer ${app.auth.addToken('agent-maxim')}`
+  for (const p of ['/health', '/api/screens', '/api/screens/34', '/api/screens/data', '/api/plan', '/api/prototype', '/api/export', '/api/events', '/api/topics']) assert.equal((await fetch(base + p, { headers: { authorization } })).status, 200, p)
+  const u = (id: string) => app.core.users.get(id)
+  const r = app.core.propose(u('andrey'), '41', { base_n: app.core.getScreen('41').latest_n, spec: { goal: `Правка из прежней версии ${Date.now()}` }, why: 'проверка' })
+  for (const id of ['vitaly', 'andrey', 'maxim']) app.core.vote(u(id), r.edition_id, 'yes')
+  assert.ok(app.core.getScreen('41').actual)
+  const n = app.core.listScreens().length
+  app.hub.writeAll()
+  await app.close()
+  db.close()
+  return n
+}
+
+test('прежняя версия работает на новой базе и восстанавливается из нового хаба', { skip }, async () => {
+  const db = join(tmp, 'plan.db'), hub = join(tmp, 'hub')
+  let s = await site(hub, db)
+  await s.fill()
+  await s.agree('32', '34')
+  s.app.hub.writeAll()
+  const n = s.app.core.listScreens().length
+  await s.app.close()
+  cpSync(hub, join(tmp, 'hub2'), { recursive: true })
+  assert.equal(await run(db, hub), n)
+  assert.equal(await run(join(tmp, 'empty.db'), join(tmp, 'hub2')), n)
+  // вернулись на новую: кусочки на месте, правка прежней версии тоже
+  s = await site(hub, db)
+  for (const id of ORDER) assert.ok(s.app.pieces.current(id), id)
+  assert.match(s.app.core.getScreen('41').actual!.spec.goal, /прежней версии/)
+  await s.app.close()
+})

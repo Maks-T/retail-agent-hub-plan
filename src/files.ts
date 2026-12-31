@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import type { IncomingMessage } from 'node:http'
 import { join } from 'node:path'
@@ -36,6 +36,20 @@ export class Files {
   }
   path(f: { sha: string; mime: string }) {
     return join(this.dir, this.rel(f))
+  }
+
+  /** Файл, который собрала сама платформа. */
+  store(data: Buffer, name: string, mime: string): FileRef {
+    const ref = { sha: createHash('sha256').update(data).digest('hex'), name, mime, size: data.length }
+    const to = this.path(ref)
+    if (existsSync(to)) return ref
+    mkdirSync(join(to, '..'), { recursive: true })
+    writeFileSync(`${to}.part`, data)
+    renameSync(`${to}.part`, to)
+    return ref
+  }
+  read(f: { sha: string; mime: string }) {
+    try { return readFileSync(this.path(f)) } catch { throw new AppError(404, 'Файл есть в списке, но не найден в хранилище') }
   }
 
   async receive(req: IncomingMessage, rawName: string): Promise<FileRef> {

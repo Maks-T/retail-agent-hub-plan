@@ -1,3 +1,5 @@
+import { isScreen } from '../public/refs.js'
+
 export type User = { id: string; name: string; role: string; human: boolean; canVote: boolean; canDev: boolean; guest?: boolean; ownsShots?: boolean }
 /** Участник обсуждений: человек без права голоса или его агент (guest). Читает и пишет комментарии, но ничего не решает, и его ответа никто не ждёт. */
 export const isGuest = (u: User) => !!u.guest || (u.human && !u.canVote)
@@ -25,6 +27,8 @@ export type Edition = {
   tablet_sha: string | null
   /** Живая страница UI kit, один файл HTML. У обычных экранов пусто. */
   page_sha: string | null
+  /** Кусочек прототипа: архив с кодом экрана. Есть только у экранов с номером, ui-kit, app и data. */
+  piece_sha: string | null
   spec: Spec
   /** По какой редакции UI kit нарисованы снимки. */
   kit_n: number | null
@@ -63,6 +67,12 @@ export const SPEC_LABELS: Record<keyof Spec, string> = {
   ask: 'Решить',
 }
 export const KIT = 'ui-kit'
+/** Общие кусочки прототипа: оболочка (меню, шапка, вход) и тестовые данные. */
+export const APP = 'app'
+export const DATA = 'data'
+export const SHARED = [KIT, APP, DATA]
+/** Экран приложения, а не общая карточка. Во всех списках проверка одна, она же работает в браузере. */
+export { isScreen }
 /** UI kit хранится как обычная карточка с тем же согласованием, отличаются только подписи полей. */
 export const KIT_LABELS: Record<keyof Spec, string> = {
   goal: 'Назначение',

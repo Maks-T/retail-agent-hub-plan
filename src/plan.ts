@@ -1,5 +1,5 @@
 import type { Core } from './core.ts'
-import { AppError, average, KIT, type User } from './types.ts'
+import { isScreen, AppError, average, SHARED, type User } from './types.ts'
 
 type Row = Record<string, any>
 export type PlanOp =
@@ -78,12 +78,12 @@ export class Plan {
     })
     const used = new Set(stages.flatMap((s) => s.screens.map((x) => x.id)))
     const changes = (this.db.prepare("SELECT at, actor, data FROM events WHERE kind = 'plan' ORDER BY id DESC LIMIT 15").all() as Row[]).map((e) => ({ at: e.at as string, actor: e.actor as string, ...(JSON.parse(e.data) as { changes: string[]; why?: string }) }))
-    const all = [...screens.values()].filter((s) => /^\d/.test(s.id) && !s.skip && !s.backlog)
+    const all = [...screens.values()].filter((s) => isScreen(s.id) && !s.skip && !s.backlog)
     const from = new Date(Date.parse(this.core.now()) - 7 * 86_400_000).toISOString()
     const moved = this.db.prepare("SELECT DISTINCT kind, screen_id, json_extract(data, '$.to') t FROM events WHERE kind IN ('accepted','dev') AND at >= ?").all(from) as Row[]
-    const count = (k: string, t?: string) => moved.filter((e) => e.kind === k && (!t || e.t === t) && /^\d/.test(e.screen_id)).length
+    const count = (k: string, t?: string) => moved.filter((e) => e.kind === k && (!t || e.t === t) && isScreen(e.screen_id)).length
     const progress = { percent: average(all), total: all.length, week: { agreed: count('accepted'), doing: count('dev', 'doing'), review: count('dev', 'review'), done: count('dev', 'done') } }
-    return { today: day, progress, stages, without_priority: [...screens.values()].filter((s) => /^\d/.test(s.id) && !used.has(s.id) && !s.skip && !s.backlog).map((s) => s.id), backlog: this.backlog().map((b) => ({ ...b, title: screens.get(b.screen_id)!.title })), changes }
+    return { today: day, progress, stages, without_priority: [...screens.values()].filter((s) => isScreen(s.id) && !used.has(s.id) && !s.skip && !s.backlog).map((s) => s.id), backlog: this.backlog().map((b) => ({ ...b, title: screens.get(b.screen_id)!.title })), changes }
   }
 
   /** Отложенные экраны, недавние сверху. */
@@ -226,13 +226,13 @@ export class Plan {
   }
   private known(v: unknown) {
     const list = [...new Set(this.ids(v))]
-    for (const x of list) if (!/^\d/.test(x) || !this.db.prepare('SELECT 1 FROM screens WHERE id = ?').get(x)) throw new AppError(404, `Экрана №${x} нет`)
+    for (const x of list) if (!isScreen(x) || !this.db.prepare('SELECT 1 FROM screens WHERE id = ?').get(x)) throw new AppError(404, `Экрана №${x} нет`)
     return list
   }
   private link(id: number, list: unknown) {
     const added: string[] = []
     for (const x of this.ids(list)) {
-      if (x === KIT || !this.db.prepare('SELECT 1 FROM screens WHERE id = ?').get(x)) throw new AppError(404, `Экрана №${x} нет`)
+      if (SHARED.includes(x) || !this.db.prepare('SELECT 1 FROM screens WHERE id = ?').get(x)) throw new AppError(404, `Экрана №${x} нет`)
       // экран снова в плане: значит, больше не отложен
       this.db.prepare('DELETE FROM backlog WHERE screen_id = ?').run(x)
       if (this.db.prepare('INSERT OR IGNORE INTO stage_screens VALUES (?,?)').run(id, x).changes) added.push(x)

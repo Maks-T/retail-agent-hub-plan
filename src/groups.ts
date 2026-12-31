@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import type { Core } from './core.ts'
-import { AppError, isGuest, KIT, type User } from './types.ts'
+import { isScreen, AppError, isGuest, KIT, type User } from './types.ts'
 
 type Row = Record<string, any>
 export type GroupView = { id: number; title: string; parent_id: number | null; x: number | null; y: number | null; screens: string[] }
@@ -26,7 +26,7 @@ export class Groups {
     return this.core.db
   }
   private screens() {
-    return this.db.prepare('SELECT id, title FROM screens ORDER BY sort, id').all().filter((s: any) => s.id !== KIT && /^\d/.test(s.id)) as Row[]
+    return this.db.prepare('SELECT id, title FROM screens ORDER BY sort, id').all().filter((s: any) => s.id !== KIT && isScreen(s.id)) as Row[]
   }
   private draft() {
     const have = new Set(this.screens().map((s) => s.id))
@@ -121,7 +121,7 @@ export class Groups {
           this.db.prepare('UPDATE flow_groups SET parent_id = ?, x = NULL, y = NULL WHERE id = ?').run(id, k.id)
         }
         if (kids.length) moved.push(...kids.map((k) => k.title as string))
-        changes.push(`новая группа «${title}»${parent ? ` в группе «${this.group(parent).title}»` : ''}${moved.length ? `: ${moved.map((x) => (/^\d/.test(x) && !kids.some((k) => k.title === x) ? `№${x}` : `«${x}»`)).join(', ')}` : ''}`)
+        changes.push(`новая группа «${title}»${parent ? ` в группе «${this.group(parent).title}»` : ''}${moved.length ? `: ${moved.map((x) => (isScreen(x) && !kids.some((k) => k.title === x) ? `№${x}` : `«${x}»`)).join(', ')}` : ''}`)
         return id
       }
       if (o.op === 'move') {
@@ -221,7 +221,7 @@ export class Groups {
     const info = new Map(this.core.listScreens().map((s) => [s.id, s]))
     const idOf = (raw: string) => {
       const id = low(raw.trim().replace(/^№\s*/, ''))
-      if (!info.has(id) || !/^\d/.test(id)) throw new AppError(404, `Экрана №${raw} нет`)
+      if (!info.has(id) || !isScreen(id)) throw new AppError(404, `Экрана №${raw} нет`)
       return id
     }
     const gOf = new Map(v.groups.flatMap((g) => g.screens.map((s) => [s, g] as const)))
@@ -255,7 +255,7 @@ export class Groups {
       const g = gOf.get(id)
       return [legend, `Группа: ${g ? `${g.title} (group_id ${g.id})` : 'нет'}`, ...Array.from({ length: depth + 1 }, (_, d) => [d ? `Шагов до экрана: ${d}` : 'Экран', ...[...seen].filter(([, n]) => n === d).map(([x]) => row(x))]).filter((x) => x.length > 1).flat()].join('\n')
     }
-    const free = [...info.keys()].filter((id) => /^\d/.test(id) && !gOf.has(id))
+    const free = [...info.keys()].filter((id) => isScreen(id) && !gOf.has(id))
     const block = (g: GroupView): string[] => [`${g.parent_id ? '### ' : '## '}${g.title} (group_id ${g.id}, экранов ${g.screens.length})`, ...g.screens.map(row), ...v.groups.filter((x) => x.parent_id === g.id).flatMap(block)]
     if (q.all) return [legend, ...v.groups.filter((g) => !g.parent_id).flatMap(block), ...(free.length ? ['## Без группы', ...free.map(row)] : [])].join('\n')
     if (q.group) {

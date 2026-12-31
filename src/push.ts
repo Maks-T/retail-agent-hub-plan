@@ -1,7 +1,7 @@
 /** Уведомления на устройства: стандарт Web Push без сторонних библиотек (RFC 8291 шифрование, RFC 8292 подпись). */
 import { createCipheriv, createECDH, createHash, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign, type JsonWebKey } from 'node:crypto'
 import type { Core } from './core.ts'
-import { AppError, DEV_LABELS, type Event, type User } from './types.ts'
+import { isScreen, AppError, DEV_LABELS, type Event, type User } from './types.ts'
 
 type Row = Record<string, any>
 export type Sub = { endpoint: string; p256dh: string; auth: string }
@@ -182,7 +182,7 @@ export class Push {
   private message(e: Event): Message {
     const d = e.data as Row
     const s = e.screen_id && (this.db.prepare('SELECT id, title FROM screens WHERE id = ?').get(e.screen_id) as Row | undefined)
-    const title = s ? (/^\d/.test(s.id) ? `№${s.id}. ${s.title}` : s.title) : e.kind === 'groups' ? 'Схема' : e.kind === 'plan' ? 'План' : e.kind === 'table' ? 'Таблицы' : e.kind === 'prototype' ? 'Прототип' : 'Vistegra'
+    const title = s ? (isScreen(s.id) ? `№${s.id}. ${s.title}` : s.title) : e.kind === 'groups' ? 'Схема' : e.kind === 'plan' ? 'План' : e.kind === 'table' ? 'Таблицы' : e.kind === 'prototype' ? 'Прототип' : 'Vistegra'
     const at = e.kind.endsWith('_deleted') ? '' : d.note_id ? `/note-${d.note_id}` : d.poll_id ? `/poll-${d.poll_id}` : ''
     const url = s ? `/#/s/${encodeURIComponent(s.id)}${at}` : e.kind === 'groups' ? '/#/flow' : e.kind === 'plan' ? '/#/plan' : e.kind === 'table' ? `/#/tables/${d.table_id}` : e.kind === 'prototype' ? '/#/proto' : '/#/news'
     const text = (TEXT[e.kind] ?? (() => 'новое событие'))(d)
@@ -196,7 +196,7 @@ export class Push {
       const on = this.wants(u)
       if (e.actor === u.id && !on.has('own')) continue
       if (e.actor === `agent-${u.id}` && !on.has('own_agent') && !(e.kind === 'proposed' && on.has('approve'))) continue
-      if (this.typesFor(e, u).some((t) => on.has(t))) this.enqueue(u.id, this.message(e))
+      if (this.typesFor(e, u).some((t) => on.has(t))) this.enqueue(u.id, this.message(e), e.kind === 'proposed' && !!e.data.piece)
     }
   }
   draft(d: { screen_id: string; user_id: string; status: string }) {
@@ -205,20 +205,22 @@ export class Push {
     this.enqueue(u.id, { title: `Экран №${d.screen_id}`, body: 'Агент заполнил черновик ТЗ. Проверьте и предложите', url: `/#/s/${encodeURIComponent(d.screen_id)}/edit`, tag: `d${d.screen_id}` })
   }
 
-  /** Ждём пару секунд: пачка событий придёт одним уведомлением. */
-  private enqueue(id: string, m: Message) {
-    const q = this.queue.get(id)
+  /** Ждём пару секунд: пачка событий придёт одним уведомлением. Кусочки прототипа переносят десятками, их копим дольше. */
+  private enqueue(id: string, m: Message, piece = false) {
+    const box = piece ? `${id} pieces` : id
+    const q = this.queue.get(box)
     if (q) return void q.list.push(m)
-    const timer = setTimeout(() => this.flush(id), this.wait)
+    const timer = setTimeout(() => this.flush(id, piece), piece ? this.wait * 200 : this.wait)
     timer.unref()
-    this.queue.set(id, { list: [m], timer })
+    this.queue.set(box, { list: [m], timer })
   }
-  async flush(id: string) {
-    const q = this.queue.get(id)
+  async flush(id: string, piece = false) {
+    const box = piece ? `${id} pieces` : id
+    const q = this.queue.get(box)
     if (!q) return
     clearTimeout(q.timer)
-    this.queue.delete(id)
-    const list = q.list.length > 3 ? [{ title: `Vistegra: новых событий ${q.list.length}`, body: cut(`${q.list.at(-1)!.title}. ${q.list.at(-1)!.body}`), url: '/#/news', tag: 'many' }] : q.list
+    this.queue.delete(box)
+    const list = piece && q.list.length > 1 ? [{ title: 'Прототип по экранам', body: `Новые кусочки ждут согласования: ${q.list.length}`, url: '/#/review', tag: 'pieces' }] : q.list.length > 3 ? [{ title: `Vistegra: новых событий ${q.list.length}`, body: cut(`${q.list.at(-1)!.title}. ${q.list.at(-1)!.body}`), url: '/#/news', tag: 'many' }] : q.list
     for (const m of list) await this.deliver(id, m).catch((e) => console.error('Уведомление:', e.message))
   }
   private async deliver(id: string, m: Message) {

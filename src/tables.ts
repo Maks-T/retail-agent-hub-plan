@@ -1,5 +1,5 @@
 import type { Core } from './core.ts'
-import { AppError, DEV_LABELS, type User } from './types.ts'
+import { isScreen, AppError, DEV_LABELS, type User } from './types.ts'
 
 type Row = Record<string, any>
 type Grid = { columns: string[]; rows: string[][] }
@@ -97,7 +97,7 @@ export class Tables {
     const state = { empty: 'Нет', proposed: 'Ждёт согласования', changing: 'Согласовано, есть изменение', accepted: 'Согласовано' }
     return {
       columns: ['№', 'Экран', 'Группа', 'Приоритет', 'Делаем', 'ТЗ', 'Вопросов', 'Разработка', 'ТЗ изменилось'],
-      rows: this.core.listScreens().filter((s) => /^\d/.test(s.id)).map((s) => [s.id, s.title, s.group, `${s.priority ?? ''}`, s.skip ? 'нет' : s.backlog ? 'бэклог' : 'да', s.has_spec ? state[s.state] : 'Не написано', `${s.questions}`, DEV_LABELS[s.dev], s.spec_changed ? 'да' : '']),
+      rows: this.core.listScreens().filter((s) => isScreen(s.id)).map((s) => [s.id, s.title, s.group, `${s.priority ?? ''}`, s.skip ? 'нет' : s.backlog ? 'бэклог' : 'да', s.has_spec ? state[s.state] : 'Не написано', `${s.questions}`, DEV_LABELS[s.dev], s.spec_changed ? 'да' : '']),
     }
   }
 

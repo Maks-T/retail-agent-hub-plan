@@ -1,3 +1,4 @@
+import { isScreen } from './types.ts'
 import { randomInt } from 'node:crypto'
 import { createInterface } from 'node:readline/promises'
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
@@ -80,7 +81,7 @@ try {
     const whole = cmd === 'screen'
     const core = new Core(db, [...users.values()])
     const id = whole ? arg : sub
-    if (whole && !/^\d/.test(id)) throw new Error('Удалить можно только экран с номером. Обсуждения общей карточки и UI kit: plan clean')
+    if (whole && !isScreen(id)) throw new Error('Удалить можно только экран с номером. Обсуждения общей карточки и UI kit: plan clean')
     const s = summary(core, id)
     console.log(`${whole ? 'УДАЛИТЬ ЭКРАН' : 'ОЧИСТИТЬ ОБСУЖДЕНИЯ'}: №${s.id} «${s.title}»`)
     console.log(`Будет удалено: ${[whole && `редакций ТЗ ${s.editions}`, `комментариев ${s.notes}`, `опросов ${s.polls}`, whole && `замечаний ${s.issues}`, whole && `переходов с экрана ${s.links}`, `черновиков агента ${s.drafts}`].filter(Boolean).join(', ')}`)

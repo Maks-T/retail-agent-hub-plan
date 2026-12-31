@@ -101,7 +101,7 @@ fetch() { # ключ, папка
 }
 fetch plan $APP
 fetch mcp $MCP
-(cd $MCP.new && PATH=$NODE_DIR/bin:$PATH npm ci --omit=dev --ignore-scripts --no-fund --no-audit --loglevel=error)
+for d in $APP.new $MCP.new; do (cd $d && PATH=$NODE_DIR/bin:$PATH npm ci --omit=dev --ignore-scripts --no-fund --no-audit --loglevel=error); done
 chown -R root:root $APP.new $MCP.new && chmod -R u=rwX,go=rX $APP.new $MCP.new
 
 env_file() { [[ -f $1 ]] || install -o plan -g plan -m 600 "$2" "$1"; }

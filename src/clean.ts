@@ -2,7 +2,7 @@
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Core } from './core.ts'
-import { AppError, KIT, type User } from './types.ts'
+import { isScreen, AppError, SHARED, type User } from './types.ts'
 
 type Row = Record<string, any>
 const one = (core: Core, sql: string, ...a: any[]) => (core.db.prepare(sql).get(...a) as Row).c as number
@@ -28,7 +28,7 @@ export function summary(core: Core, id: string) {
 
 export function clean(core: Core, me: User, id: string, whole: boolean) {
   const { db } = core
-  if (whole && !/^\d/.test(id)) throw new AppError(400, id === KIT ? 'UI kit удалить нельзя' : 'Общую карточку удалить нельзя, можно очистить обсуждения: plan clean')
+  if (whole && !isScreen(id)) throw new AppError(400, SHARED.includes(id) ? 'UI kit и общие кусочки удалить нельзя' : 'Общую карточку удалить нельзя, можно очистить обсуждения: plan clean')
   return core.tx(() => {
     const s = summary(core, id)
     // номера удалённых запоминаем: старая ссылка не должна открыть чужой комментарий
@@ -49,6 +49,7 @@ export function clean(core: Core, me: User, id: string, whole: boolean) {
     run(`DELETE FROM notes WHERE ${whole ? 'screen_id = ?' : TALK}`)
     if (whole) {
       run('DELETE FROM votes WHERE edition_id IN (SELECT id FROM editions WHERE screen_id = ?)')
+      run('DELETE FROM pieces WHERE screen_id = ?')
       run('DELETE FROM editions WHERE screen_id = ?')
       run('DELETE FROM stage_screens WHERE screen_id = ?')
       run('DELETE FROM backlog WHERE screen_id = ?')

@@ -80,6 +80,9 @@ export class Hub {
     if (links.length || existsSync(join(this.dir, 'links.jsonl'))) this.put('links.jsonl', this.lines(links))
     const map = this.core.groups.dump()
     if (map.groups.length || existsSync(join(this.dir, 'groups.json'))) this.put('groups.json', JSON.stringify(map, null, 1) + '\n')
+    // отдельным файлом: прежняя версия платформы его не знает и восстанавливается без него
+    const pieces = this.db.prepare('SELECT * FROM pieces ORDER BY edition_id').all() as Row[]
+    if (pieces.length || existsSync(join(this.dir, 'pieces.jsonl'))) this.put('pieces.jsonl', this.lines(pieces))
     const protos = this.db.prepare('SELECT * FROM prototypes ORDER BY n').all() as Row[]
     if (protos.length) this.put('prototypes.jsonl', this.lines(protos))
     this.put('files/index.jsonl', this.lines(this.db.prepare('SELECT * FROM files ORDER BY at, sha').all() as Row[]))
@@ -233,6 +236,9 @@ export function restore(db: Db, dir: string) {
     }
     const protos = join(dir, 'prototypes.jsonl')
     if (existsSync(protos)) for (const p of jsonl(readFileSync(protos, 'utf8'))) ins('prototypes', p)
+    const pieces = join(dir, 'pieces.jsonl')
+    // редакции могло не стать, если экран удалили из прежней версии
+    if (existsSync(pieces)) for (const p of jsonl(readFileSync(pieces, 'utf8'))) if (db.prepare('SELECT 1 FROM editions WHERE id = ? AND screen_id = ? AND n = ?').get(p.edition_id, p.screen_id, p.n)) ins('pieces', p)
     const index = join(dir, 'files/index.jsonl')
     if (existsSync(index)) for (const f of jsonl(readFileSync(index, 'utf8'))) ins('files', f), count.files++
     db.exec('COMMIT')

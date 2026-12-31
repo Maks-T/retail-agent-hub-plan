@@ -3,7 +3,7 @@ import type { Core } from './core.ts'
 import type { Files } from './files.ts'
 import { toCsv } from './tables.ts'
 import { specToMarkdown } from './spec.ts'
-import { DEV_LABELS, KIT, labelsFor } from './types.ts'
+import { DEV_LABELS, KIT, SHARED, labelsFor } from './types.ts'
 import { zip } from './zip.ts'
 
 export type ExportFilter = { priority?: number; group?: string; all?: boolean }
@@ -12,7 +12,7 @@ const STATE = { empty: 'нет редакции', proposed: 'ждёт согла
 
 export function collect(core: Core, f: ExportFilter = {}) {
   const all = core.listScreens()
-  const list = all.filter((s) => s.id !== KIT && (f.priority === undefined || s.priority === f.priority) && (!f.group || s.group === f.group))
+  const list = all.filter((s) => !SHARED.includes(s.id) && (f.priority === undefined || s.priority === f.priority) && (!f.group || s.group === f.group))
   const screens: any[] = []
   const pending: any[] = []
   const view = (s: (typeof all)[number], full: ReturnType<Core['getScreen']>, ed: any) => ({

@@ -2,6 +2,8 @@
 // «№» оставлен обычным текстом: им нумеруют списки, приоритеты и заказы.
 const RE = /(?<![\p{L}\p{N}_#&/])#(\d{1,4}[а-яa]?)(?![\p{L}\p{N}_])/giu
 const URL_RE = /https?:\/\/\S+/g
+/** Экран с номером. Остальные карточки общие: «общие», ui-kit, app, data. */
+export const isScreen = (id) => /^\d/.test(id)
 export const screenNo = (x) => x.toLowerCase().replace('a', 'а')
 /** Куски текста: строка или { id, text } для ссылки на экран. has: есть ли такой экран. */
 export function splitRefs(text, has) {

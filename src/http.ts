@@ -9,6 +9,7 @@ import { collect, toMarkdown, toZip } from './export.ts'
 import { Files } from './files.ts'
 import { guide, guideText } from './guide.ts'
 import { Hub } from './hub.ts'
+import { PieceError, Pieces } from './pieces.ts'
 import { Push } from './push.ts'
 import { board } from './board.ts'
 import { appVersion } from './version.ts'
@@ -19,6 +20,8 @@ const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js
 const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 // прототипы открываются в изоляции: без доступа к платформе, вместо localStorage даём временную память
 /** Что может менять участник обсуждений. Новое действие закрыто для него, пока его не добавят сюда. */
+/** Код прототипа гостям не показываем: они видят собранный прототип. */
+const CODE = /^GET \/(pieces|kit|screens\/[^/]+\/piece)$/
 const GUEST = /^((PUT|POST|DELETE) \/push|POST \/(logout|seen|push\/test|links|issues|themes|themes\/\d+\/suggest|notes\/\d+\/theme|screens\/[^/]+\/(notes|polls|shots)|notes\/\d+\/(done|reaction)|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues|themes)\/\d+|DELETE \/(notes|polls)\/\d+)$/
 
 const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
@@ -31,6 +34,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const core = new Core(db, users)
   const auth = new Auth(db, core.users)
   const files = new Files(cfg.hubDir)
+  const pieces = new Pieces(core, files)
   const hub = new Hub(core, cfg.hubDir, cfg.gitPush)
   const push = new Push(core, cfg.publicUrl)
   const live = new Set<ServerResponse>()
@@ -174,6 +178,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     // временная ссылка годится только для выгрузки и загрузки файла
     if (via === 'link' && key !== 'GET /export' && key !== 'PUT /files') throw new AppError(403, 'Ссылка для другого действия')
 
+    if (isGuest(me) && CODE.test(key)) throw new AppError(403, 'Код прототипа открыт только участникам проекта. Смотрите собранный прототип')
     if (isGuest(me) && req.method !== 'GET' && !GUEST.test(key)) throw new AppError(403, 'Вы участвуете в обсуждениях. ТЗ, прототип, план и таблицы меняют другие участники: напишите предложение комментарием')
 
     if (key === 'POST /logout') {
@@ -246,7 +251,10 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       throw new AppError(400, 'format: md, json или zip')
     }
 
-    let m = p.match(/^\/screens\/([^/]+)(\/editions|\/answer|\/notes|\/polls|\/dev|\/shots)?$/)
+    if (key === 'GET /pieces') return json(res, 200, pieces.list({ process: q.get('process') ?? undefined }))
+    if (key === 'GET /kit') return json(res, 200, pieces.kit(q.get('name') ?? undefined))
+
+    let m = p.match(/^\/screens\/([^/]+)(\/editions|\/answer|\/notes|\/polls|\/dev|\/shots|\/piece)?$/)
     if (m) {
       let id: string
       try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
@@ -254,6 +262,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), walk: walkTo(id) })
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
+      if (k === 'GET /piece') return json(res, 200, { ...pieces.view(id, { file: q.get('file') ?? undefined, part: q.get('part') ? int(q.get('part'), 'part') : undefined, n: q.get('n') ? int(q.get('n'), 'n') : undefined }), link: linkTo(id) })
+      if (k === 'POST /piece') return json(res, 201, { ...pieces.save(me, id, await body(req)), link: linkTo(id) })
       if (k === 'POST /answer') { const r = core.answer(me, id, await body(req)); return json(res, 200, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
       if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to, b.about, b.spot, b.mark, b.quote); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
       if (k === 'POST /shots') { const r = core.suggestShots(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
@@ -369,7 +379,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       if (res.headersSent) return void res.destroy()
       const status = e instanceof AppError ? e.status : 500
       if (!req.complete) res.setHeader('connection', 'close')
-      json(res, status, { error: e instanceof AppError ? e.message : 'Ошибка сервера' })
+      json(res, status, { error: e instanceof AppError ? e.message : 'Ошибка сервера', ...(e instanceof PieceError ? { problems: e.problems } : {}) })
     }
   })
   // видео с телефона по слабой связи грузится долго
@@ -381,5 +391,5 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     await new Promise((r) => { server.close(r); server.closeIdleConnections() })
     await hub.close()
   }
-  return { server, core, auth, files, hub, push, close }
+  return { server, core, auth, files, pieces, hub, push, close }
 }

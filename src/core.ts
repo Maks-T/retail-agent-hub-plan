@@ -9,13 +9,13 @@ import { Links } from './links.ts'
 import { Themes } from './themes.ts'
 import { Groups } from './groups.ts'
 import { History } from './history.ts'
-import { type Mark, isGuest, AppError, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Spot, type Decision, type ShotsOffer } from './types.ts'
+import { isScreen, type Mark, isGuest, APP, AppError, DATA, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Spot, type Decision, type ShotsOffer } from './types.ts'
 
 type Row = Record<string, any>
 type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
-export type Proposal = { issue_id?: number | null; base_n?: number; spec?: unknown; phone_sha?: string | null; tablet_sha?: string | null; page_sha?: string | null; skip?: boolean; why?: string; kit_n?: number }
+export type Proposal = { issue_id?: number | null; base_n?: number; spec?: unknown; phone_sha?: string | null; tablet_sha?: string | null; page_sha?: string | null; piece_sha?: string | null; skip?: boolean; why?: string; kit_n?: number }
 
-const ID = /^(общие|ui-kit|\d{1,4}[а-яёa-z]?)$/
+const ID = /^(общие|ui-kit|app|data|\d{1,4}[а-яёa-z]?)$/
 const text = (v: unknown, name: string, max: number, required = true) => {
   if (v === undefined || v === null) v = ''
   if (typeof v !== 'string') throw new AppError(400, `${name}: нужен текст`)
@@ -102,7 +102,10 @@ export class Core {
   // ---------- чтение ----------
 
   private edition(r: Row | undefined): Edition | null {
-    return r ? ({ ...r, skip: !!r.skip, spec: JSON.parse(r.spec) } as Edition) : null
+    if (!r) return null
+    // сверяем и экран: номер редакции мог достаться другой карточке, пока работала прежняя версия
+    const piece = this.db.prepare('SELECT sha FROM pieces WHERE edition_id = ? AND screen_id = ? AND n = ?').get(r.id, r.screen_id, r.n) as Row | undefined
+    return { ...r, skip: !!r.skip, piece_sha: piece?.sha ?? null, spec: JSON.parse(r.spec) } as Edition
   }
   private screenRow(id: string): Screen {
     const r = this.db.prepare('SELECT * FROM screens WHERE id = ?').get(String(id)) as Row | undefined
@@ -119,6 +122,16 @@ export class Core {
     return this.db.prepare('SELECT * FROM votes WHERE edition_id = ? ORDER BY at').all(edition) as unknown as Vote[]
   }
 
+  /** Действующая и предложенная редакции. */
+  editionsNow(screen: string) {
+    const id = this.screenRow(screen).id
+    return { actual: this.byStatus(id, 'accepted'), open: this.byStatus(id, 'proposed') }
+  }
+  /** Все редакции, новые сверху. */
+  editionsOf(screen: string) {
+    return (this.db.prepare('SELECT * FROM editions WHERE screen_id = ? ORDER BY n DESC').all(this.screenRow(screen).id) as Row[]).map((r) => this.edition(r)!)
+  }
+
   /** Предложение с голосами и отличиями от действующей редакции. */
   private proposalView(open: Edition | null, actual: Edition | null) {
     if (!open) return null
@@ -129,7 +142,7 @@ export class Core {
       waiting: this.voters().filter((u) => !votes.some((v) => v.user_id === u.id)).map((u) => u.id),
       blocked: open.spec.ask.length > 0 || (!open.skip && !hasSpec(open.spec)),
       diff: actual ? diffSpec(actual.spec, open.spec) : null,
-      shots_changed: actual ? { phone: actual.phone_sha !== open.phone_sha, tablet: actual.tablet_sha !== open.tablet_sha, page: actual.page_sha !== open.page_sha } : null,
+      shots_changed: actual ? { phone: actual.phone_sha !== open.phone_sha, tablet: actual.tablet_sha !== open.tablet_sha, page: actual.page_sha !== open.page_sha, piece: actual.piece_sha !== open.piece_sha } : null,
       skip_changed: actual ? actual.skip !== open.skip : false,
     }
   }
@@ -271,7 +284,7 @@ export class Core {
         if (typeof p !== 'object' || !['ask', 'fix', 'gap'].includes(p.kind)) throw new AppError(400, 'mark: { kind: ask вопрос, fix исправить или gap нет экрана, action: название кнопки для gap } или null')
         m = { kind: p.kind }
         if (p.kind === 'gap') {
-          if (!/^\d/.test(n.screen_id)) throw new AppError(400, '«Нет экрана» отмечают у экранов с номером')
+          if (!isScreen(n.screen_id)) throw new AppError(400, '«Нет экрана» отмечают у экранов с номером')
           m.action = text(p.action, 'Название кнопки', 200)
           m.link_id = isGuest(me) ? null : this.gapLink(me, n.screen_id, m.action)
         }
@@ -502,7 +515,7 @@ export class Core {
       const ed = Number.isInteger(d.n) ? all(e.screen_id).find((x) => x.n === d.n) : undefined
       if (!ed) return e
       const from = this.madeFrom(all(e.screen_id), ed)
-      return { ...e, about: { goal: ed.spec.goal, empty: !hasSpec(ed.spec), many: all(e.screen_id).length > 1, first: !from, diff: from ? diffSpec(from.spec, ed.spec) : null, shots: !!from && (from.phone_sha !== ed.phone_sha || from.tablet_sha !== ed.tablet_sha || from.page_sha !== ed.page_sha) } }
+      return { ...e, about: { goal: ed.spec.goal, empty: !hasSpec(ed.spec), many: all(e.screen_id).length > 1, first: !from, diff: from ? diffSpec(from.spec, ed.spec) : null, shots: !!from && (from.phone_sha !== ed.phone_sha || from.tablet_sha !== ed.tablet_sha || from.page_sha !== ed.page_sha), piece: from ? from.piece_sha !== ed.piece_sha : !!ed.piece_sha } }
     }
     const strings = (v: unknown): string => (typeof v === 'string' ? v : v && typeof v === 'object' ? Object.values(v).map(strings).join(' ') : '')
     const items: (Event & { about?: unknown })[] = []
@@ -563,6 +576,7 @@ export class Core {
         this.db.prepare('INSERT INTO stage_screens VALUES (?,?)').run(stage.id, id)
         this.plan.renumber()
       }
+      if (input.piece_sha !== undefined) throw this.pieceApart()
       const r = this.proposeIn(me, id, { ...input, base_n: 0 }, true)
       return { id, ...r }
     })
@@ -593,10 +607,16 @@ export class Core {
 
   /** Новая редакция. Не присланные части берутся из последней редакции экрана. */
   propose(me: User, screen: string, p: Proposal) {
+    if (p.piece_sha !== undefined) throw this.pieceApart()
     return this.tx(() => this.proposeIn(me, this.screenRow(screen).id, p))
+  }
+  /** Кусочек приходит только через свою проверку, см. pieces.ts. */
+  private pieceApart() {
+    return new AppError(400, 'Кусочек прототипа меняют отдельно: put_piece или edit_piece')
   }
 
   proposeIn(me: User, screen: string, p: Proposal, first = false) {
+    if ((screen === APP || screen === DATA) && !me.canDev) throw new AppError(403, 'Общие кусочки app и data меняют Андрей, Максим и агент Максима')
     const last = this.latest(screen)
     // отклонённую редакцию не продолжаем: берём действующую
     const from = last && last.status !== 'rejected' ? last : this.byStatus(screen, 'accepted')
@@ -619,8 +639,8 @@ export class Core {
       if (f.mime !== 'text/html') throw new AppError(400, 'Страница UI kit: один файл HTML')
       return f.sha
     }
-    const next = { spec, page_sha: page(p.page_sha, from?.page_sha), phone_sha: shot(p.phone_sha, from?.phone_sha), tablet_sha: shot(p.tablet_sha, from?.tablet_sha), skip: p.skip ?? from?.skip ?? false }
-    if (from && next.phone_sha === from.phone_sha && next.tablet_sha === from.tablet_sha && next.page_sha === from.page_sha && next.skip === from.skip && SPEC_KEYS.every((k) => JSON.stringify(spec[k]) === JSON.stringify(from.spec[k]))) return { unchanged: true, n: from.n }
+    const next = { spec, page_sha: page(p.page_sha, from?.page_sha), piece_sha: p.piece_sha === undefined ? (from?.piece_sha ?? null) : p.piece_sha, phone_sha: shot(p.phone_sha, from?.phone_sha), tablet_sha: shot(p.tablet_sha, from?.tablet_sha), skip: p.skip ?? from?.skip ?? false }
+    if (from && next.phone_sha === from.phone_sha && next.tablet_sha === from.tablet_sha && next.page_sha === from.page_sha && next.piece_sha === from.piece_sha && next.skip === from.skip && SPEC_KEYS.every((k) => JSON.stringify(spec[k]) === JSON.stringify(from.spec[k]))) return { unchanged: true, n: from.n }
     // стоящий снимок меняет только владелец прототипа, остальные предлагают
     if (screen !== KIT && !this.ownsShots(me) && (['phone_sha', 'tablet_sha'] as const).some((k) => from?.[k] && next[k] !== from[k])) throw new AppError(403, `Снимок меняет ${this.shotOwners().map((u) => u.name).join(', ')}. ${me.human ? 'Нажмите «Предложить снимок»' : 'Предложите его через suggest_shots'}: текущий останется на месте до решения`)
     const kit = screen === KIT ? null : this.kit()
@@ -634,9 +654,10 @@ export class Core {
     if (open) this.db.prepare("UPDATE editions SET status = 'replaced' WHERE id = ?").run(open.id)
     const n = (last?.n ?? 0) + 1
     const r = this.db.prepare("INSERT INTO editions(screen_id, n, status, skip, phone_sha, tablet_sha, page_sha, spec, kit_n, why, author, at) VALUES (?,?,'proposed',?,?,?,?,?,?,?,?,?)").run(screen, n, next.skip ? 1 : 0, next.phone_sha, next.tablet_sha, next.page_sha, JSON.stringify(spec), kitN, why, me.id, this.now())
+    if (next.piece_sha) this.db.prepare('INSERT OR REPLACE INTO pieces VALUES (?,?,?,?)').run(r.lastInsertRowid, screen, n, next.piece_sha)
     // одна замена снимка черновик ТЗ не трогает
     if (me.human && Object.keys((p.spec ?? {}) as Row).length) this.drafts.done(me, screen)
-    this.log(me, 'proposed', screen, { n, why, votes_reset: open ? this.votes(open.id).length : 0 })
+    this.log(me, 'proposed', screen, { n, why, votes_reset: open ? this.votes(open.id).length : 0, ...(p.piece_sha === undefined ? {} : { piece: true }) })
     if (p.issue_id !== undefined && p.issue_id !== null) this.issues.toSpec(me, p.issue_id, screen, n)
     return { edition_id: Number(r.lastInsertRowid), n, changes: from ? diffSpec(from.spec, spec) : null }
   }
@@ -780,7 +801,9 @@ export class Core {
       if (old) this.db.prepare("UPDATE editions SET status = 'replaced' WHERE id = ?").run(old.id)
       this.db.prepare("UPDATE editions SET status = 'accepted', accepted_at = ? WHERE id = ?").run(this.now(), id)
       const s = this.screenRow(e.screen_id)
-      if (s.dev !== 'none') this.db.prepare('UPDATE screens SET spec_changed = 1, dev = ? WHERE id = ?').run(s.dev === 'done' ? 'none' : s.dev, s.id)
+      // сменился только кусочек прототипа: ТЗ прежнее, разработка продолжается
+      const same = !!old && old.piece_sha !== e.piece_sha && old.skip === e.skip && old.phone_sha === e.phone_sha && old.tablet_sha === e.tablet_sha && old.page_sha === e.page_sha && JSON.stringify(old.spec) === JSON.stringify(e.spec)
+      if (s.dev !== 'none' && !same) this.db.prepare('UPDATE screens SET spec_changed = 1, dev = ? WHERE id = ?').run(s.dev === 'done' ? 'none' : s.dev, s.id)
       this.log(me, 'accepted', e.screen_id, { n: e.n, skip: e.skip })
       this.themes.accepted(me, e.screen_id)
     }
