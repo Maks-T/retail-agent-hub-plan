@@ -277,7 +277,11 @@ export class Core {
   schemeMore: ((p: SchemePlace) => SchemeSpot) | null = null
   schemePlace(id: number): SchemePlace | null {
     const r = this.db.prepare('SELECT process, sheet, node, title, x, y FROM scheme_places WHERE note_id = ?').get(id) as Row | undefined
-    return r ? ({ ...r } as SchemePlace) : null
+    if (!r) return null
+    // прежняя версия платформы могла перенести ветку: её место новее
+    const s = this.db.prepare('SELECT * FROM scheme_shapes WHERE note_id = ?').get(id) as Row | undefined
+    const { note_id: _, at_x, at_y, ...shape } = s ?? {}
+    return { ...r, ...(s && !r.node && at_x === r.x && at_y === r.y ? { shape } : {}) } as SchemePlace
   }
   schemeOf(id: number): SchemeSpot | null {
     const p = this.schemePlace(id)
@@ -285,9 +289,12 @@ export class Core {
   }
   savePlace(id: number, p: SchemePlace) {
     this.db.prepare('INSERT OR REPLACE INTO scheme_places VALUES (?,?,?,?,?,?,?)').run(id, p.process, p.sheet, p.node, p.title, p.x, p.y)
+    this.db.prepare('DELETE FROM scheme_shapes WHERE note_id = ?').run(id)
+    const s = p.shape
+    if (s) this.db.prepare('INSERT INTO scheme_shapes VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(id, s.kind, s.node, s.x, s.y, s.w, s.h, s.to_node, s.to_x, s.to_y, p.x, p.y)
   }
   placeName(p: SchemePlace) {
-    return `${p.process === 'Общая' ? 'Общая схема' : p.process}, ${p.title ? `«${p.title}»` : p.x === null ? 'вся схема' : 'место на схеме'}`
+    return `${p.process === 'Общая' ? 'Общая схема' : p.process}, ${p.title ? `«${p.title}»` : p.x === null ? 'вся схема' : p.shape?.kind === 'area' ? 'область на схеме' : p.shape?.kind === 'arrow' ? 'стрелка на схеме' : 'место на схеме'}`
   }
   /** Ветка схемы: подпись и адрес вместо карточки «общие». */
   schemeLink(note: number): { title: string; path: string } | null {
@@ -297,7 +304,25 @@ export class Core {
   }
   private placeOf(id: number): Place | null {
     const r = this.db.prepare('SELECT build, state, x, y FROM note_places WHERE note_id = ?').get(id) as Row | undefined
-    return r ? ({ ...r, ...(this.db.prepare('SELECT 1 FROM wide_places WHERE note_id = ?').get(id) ? { side: 'tablet' } : {}) } as Place) : null
+    return r ? ({ ...r, ...(this.db.prepare('SELECT 1 FROM wide_places WHERE note_id = ?').get(id) ? { side: 'tablet' } : {}), ...(this.db.prepare('SELECT w, h FROM area_places WHERE note_id = ?').get(id) as Row | undefined) } as Place) : null
+  }
+  private savePlaceIn(id: number, at: Place | null) {
+    for (const t of ['note_places', 'wide_places', 'area_places']) this.db.prepare(`DELETE FROM ${t} WHERE note_id = ?`).run(id)
+    if (!at) return
+    this.db.prepare('INSERT INTO note_places VALUES (?,?,?,?,?)').run(id, at.build, at.state, at.x, at.y)
+    if (at.side === 'tablet') this.db.prepare('INSERT INTO wide_places VALUES (?)').run(id)
+    if (at.w !== undefined) this.db.prepare('INSERT INTO area_places VALUES (?,?,?)').run(id, at.w, at.h!)
+  }
+  /** Передвинуть отметку в прототипе или убрать её: тогда остаётся обычная ветка карточки. */
+  movePlace(me: User, id: number, at: Place | null) {
+    return this.tx(() => {
+      const n = this.note(id)
+      if (n.parent_id || this.schemePlace(id)) throw new AppError(400, 'Место в прототипе бывает только у первой записи ветки')
+      if (!me.canVote && n.author !== me.id) throw new AppError(403, 'Передвинуть можно свою отметку')
+      this.savePlaceIn(id, at)
+      this.log(me, 'note_moved', n.screen_id, { note_id: id, to_place: at ? `№${n.screen_id}, место в прототипе` : `№${n.screen_id}, без отметки` })
+      return { ok: true, place: at }
+    })
   }
   /** Метка темы. Для «Нет экрана» кнопка сразу появляется в связях экрана и на схеме. */
   setMark(me: User, id: number, v: unknown) {
@@ -905,6 +930,9 @@ export class Core {
     return n
   }
 
+  noteScreen(id: number) {
+    return this.note(id).screen_id as string
+  }
   /** Ответы лежат одним уровнем: ответ на ответ попадает в ту же ветку. */
   addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown, spot?: unknown, mark?: unknown, quote?: unknown, at?: Place | null, scheme?: SchemePlace) {
     return this.tx(() => {
@@ -920,8 +948,7 @@ export class Core {
       // событие пишем после места: уведомление сразу ведёт на схему
       this.log(me, 'note', this.note(r.note_id).screen_id, { note_id: r.note_id, text: this.note(r.note_id).text.slice(0, 200), files: files.length, to: to.length ? to : undefined, reply_to: this.note(r.note_id).parent_id ?? undefined })
       if (place) this.db.prepare('UPDATE notes SET spot = ? WHERE id = ?').run(JSON.stringify(place), r.note_id)
-      if (at) this.db.prepare('INSERT INTO note_places VALUES (?,?,?,?,?)').run(r.note_id, at.build, at.state, at.x, at.y)
-      if (at?.side === 'tablet') this.db.prepare('INSERT INTO wide_places VALUES (?)').run(r.note_id)
+      if (at) this.savePlaceIn(r.note_id, at)
       if (ref) this.db.prepare('UPDATE notes SET ref = ? WHERE id = ?').run(JSON.stringify(ref), r.note_id)
       if (m) this.setMark(me, r.note_id, m)
       if (quote === true && reply_to) this.db.prepare('UPDATE notes SET quote = ? WHERE id = ?').run(reply_to, r.note_id)
@@ -1058,6 +1085,7 @@ export class Core {
       if (!this.owns(me, n.author)) throw new AppError(403, 'Удалить можно только свой комментарий')
       if (n.theme && !n.parent_id && (this.db.prepare('SELECT 1 FROM notes WHERE parent_id = ? UNION ALL SELECT 1 FROM polls WHERE theme_id = ?').get(id, id) || JSON.parse(n.theme).decision || JSON.parse(n.theme).past.length)) throw new AppError(409, 'В общей теме уже есть ответы или решение. Закройте её, а не удаляйте')
       const replies = (x: number) => (this.db.prepare('SELECT count(*) c FROM notes WHERE parent_id = ?').get(x) as Row).c as number
+      this.keep(me, n)
       if (replies(id)) {
         // чужие ответы остаются: от комментария сохраняем только место
         this.db.prepare("UPDATE notes SET text = '', files = '[]', edited_at = NULL, issue = NULL, state = NULL, shots = NULL, reactions = '{}' WHERE id = ?").run(id)
@@ -1067,6 +1095,34 @@ export class Core {
         if (n.parent_id && !replies(n.parent_id)) this.db.prepare("DELETE FROM notes WHERE id = ? AND text = '' AND files = '[]'").run(n.parent_id)
       }
       this.forget(me, 'note_deleted', n.screen_id, 'note_id', id)
+      return { ok: true }
+    })
+  }
+
+  /** Удалённое держим в памяти десять минут, чтобы вернуть вместе с местом. На диск и в хаб текст не попадает. */
+  private gone = new Map<number, { by: string; till: number; rows: [string, Row][]; note: Row }>()
+  private keep(me: User, n: Row) {
+    for (const [k, x] of this.gone) if (x.till < Date.now()) this.gone.delete(k)
+    const rows: [string, Row][] = []
+    const take = (t: string, sql: string, ...a: any[]) => { for (const r of this.db.prepare(sql).all(...a) as Row[]) rows.push([t, r]) }
+    // удалили последний ответ: пустая ветка исчезнет вместе с ним
+    const ids = n.parent_id ? [n.parent_id, n.id] : [n.id]
+    for (const x of ids) take('notes', 'SELECT * FROM notes WHERE id = ?', x)
+    for (const x of ids) for (const t of ['mentions', 'note_places', 'wide_places', 'area_places', 'scheme_places', 'scheme_shapes']) take(t, `SELECT * FROM ${t} WHERE note_id = ?`, x)
+    take('events', "SELECT * FROM events WHERE json_extract(data, '$.note_id') = ?", n.id)
+    this.gone.set(n.id, { by: me.id, till: Date.now() + 10 * 60_000, rows, note: n })
+  }
+  restoreNote(me: User, id: number) {
+    const g = this.gone.get(id)
+    if (!g || g.till < Date.now()) throw new AppError(410, 'Вернуть уже нельзя: прошло больше десяти минут')
+    if (g.by !== me.id) throw new AppError(403, 'Вернуть может тот, кто удалил')
+    return this.tx(() => {
+      const n = g.note
+      for (const [t, r] of g.rows) this.db.prepare(`INSERT OR IGNORE INTO ${t}(${Object.keys(r).join(', ')}) VALUES (${Object.keys(r).map(() => '?').join(', ')})`).run(...(Object.values(r) as any[]))
+      this.db.prepare('UPDATE notes SET text = ?, files = ?, edited_at = ?, issue = ?, state = ?, shots = ?, reactions = ? WHERE id = ?').run(n.text, n.files, n.edited_at, n.issue, n.state, n.shots, n.reactions, id)
+      this.db.prepare("DELETE FROM events WHERE kind = 'note_deleted' AND json_extract(data, '$.note_id') = ?").run(id)
+      this.log(me, 'note_back', n.screen_id, { note_id: id })
+      this.gone.delete(id)
       return { ok: true }
     })
   }

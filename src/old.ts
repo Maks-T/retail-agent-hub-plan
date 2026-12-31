@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { dropThreads } from './clean.ts'
 import type { Core } from './core.ts'
 import type { Scheme } from './penpot.ts'
 import type { User } from './types.ts'
@@ -61,16 +62,7 @@ export function dropNotes(core: Core, me: User, dir: string, plan = oldPlan(core
     for (const id of plan.unpin) db.prepare('DELETE FROM scheme_places WHERE note_id = ?').run(id)
     const main = new Map(schemeFiles(dir).map(({ scheme }) => { const l = trim(scheme).sheets; return [scheme.id, (l.find((x) => /как будет/i.test(x.title)) ?? l[0])?.title] }))
     for (const id of plan.whole) { const p = core.schemePlace(id)!, to = main.get(p.process); if (to) db.prepare('UPDATE scheme_places SET sheet = ? WHERE note_id = ?').run(to, id) }
-    if (!plan.notes.length) return
-    // номера стёртых запоминаем: старая ссылка не должна открыть чужой комментарий
-    const last = core.nextId('notes', 'note_id') - 1
-    core.log(me, 'talk_deleted', 'общие', { notes: plan.notes.length + plan.replies, note_id: last, old_sheets: true })
-    for (const root of plan.notes) for (const { id } of db.prepare('SELECT id FROM notes WHERE id = ? OR parent_id = ? ORDER BY parent_id IS NULL').all(root, root) as Row[]) {
-      db.prepare("DELETE FROM events WHERE json_extract(data, '$.note_id') = ? AND kind <> 'talk_deleted'").run(id)
-      db.prepare('DELETE FROM mentions WHERE note_id = ?').run(id)
-      db.prepare('DELETE FROM scheme_places WHERE note_id = ?').run(id)
-      db.prepare('DELETE FROM notes WHERE id = ?').run(id)
-    }
+    dropThreads(core, me, plan.notes, { old_sheets: true })
   })
   return plan
 }

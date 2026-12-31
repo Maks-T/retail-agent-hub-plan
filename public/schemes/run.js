@@ -12,20 +12,21 @@ export function stop() {
 /** Прячем, не выгружая: экран и введённое остаются. */
 export const hide = () => { if (now) { now.el.hidden = true; now.box = null } }
 
-/** Запускает сборку для процесса. on: at, mark, ready. Изоляция прежняя: прототип сообщает только экран, состояние и точку. */
+/** Запускает сборку для процесса. on: at, look, ready. Изоляция прежняя: прототип сообщает только экран, состояние, размеры и прокрутку. */
 export function start(h, { process, build, first, state, other, later, side, on }) {
   stop()
   const frame = h('iframe', { src: `/builds/${build.n}${first ? `#/s/${encodeURIComponent(first)}${state ? `?state=${encodeURIComponent(state)}` : ''}` : ''}`, title: 'Прототип процесса', sandbox: 'allow-scripts allow-forms allow-modals', referrerpolicy: 'no-referrer' })
   const cover = h('div', { cls: 'rcover', hidden: true })
   const hold = h('div', { cls: 'rhold' }, frame, cover), el = h('div', { id: 'run' }, hold)
   const me = now = {
-    process, build, frame, cover, el, side, box: null, at: { id: first ?? '', state: state ?? '' }, past: [], pin: null, marking: false, on,
+    process, build, frame, cover, el, side, box: null, look: null, at: { id: first ?? '', state: state ?? '' }, past: [], pin: null, on,
     send: (m) => frame.contentWindow?.postMessage(m, '*'),
     go: (id, to) => { if (id !== me.at.id || (to && to !== me.at.state)) me.send({ go: { id, state: to } }) },
     back: () => { const was = me.at.id, to = me.past.at(-1); me.send({ back: true }); setTimeout(() => { if (now === me && me.at.id === was && to) me.go(to.id, to.state) }, 400) },
     /** Точка на экране: сначала переходим, потом показываем. */
-    show: (p) => { me.pin = p; if (me.at.id === p.id && (!p.state || me.at.state === p.state)) { me.send({ pin: { x: p.x, y: p.y } }); me.pin = null } else me.go(p.id, p.state) },
-    mark: (on) => { me.marking = on; me.send({ mark: on }) },
+    show: (p) => { me.pin = p; if (me.at.id === p.id && (!p.state || me.at.state === p.state)) { me.point(p); me.pin = null } else me.go(p.id, p.state) },
+    /** Подъехать к месту. Прежние сборки не говорят о прокрутке: точку рисуют сами. */
+    point: (p) => me.send(me.look ? { show: { x: p.x, y: p.y } } : { pin: { x: p.x, y: p.y } }),
     turn: (to) => { me.side = to; me.fit() },
     /** Слой повторяет место страницы, а рамка уменьшается, если в её ширину не помещается. */
     place: (box) => { me.box = box; el.hidden = false; me.watch.disconnect(); me.watch.observe(box); me.watch.observe(document.documentElement); me.fit() },
@@ -36,6 +37,7 @@ export function start(h, { process, build, first, state, other, later, side, on 
       const w = whole ? r.width : WIDTH[me.side], room = whole ? 0 : 24, k = Math.min(1, (r.width - room) / w), y = r.height - room
       hold.style.width = `${w}px`; hold.style.height = `${y / k}px`
       hold.style.transform = `translate(${Math.max(0, (r.width - w * k) / 2)}px, ${room / 2}px) scale(${k})`
+      me.on.look?.()
     },
     said: (e) => {
       // у изолированной рамки нет адреса, поэтому сверяем само окно
@@ -46,10 +48,11 @@ export function start(h, { process, build, first, state, other, later, side, on 
         const at = { id: d.at.id, state: String(d.at.state ?? '') }
         if (at.id !== me.at.id && me.at.id) { if (me.past.at(-1)?.id === at.id) me.past.pop(); else me.past.push(me.at) }
         me.at = at
-        if (me.pin?.id === at.id) { const p = me.pin; me.pin = null; setTimeout(() => me.send({ pin: { x: p.x, y: p.y } }), 60) }
+        if (me.pin?.id === at.id) { const p = me.pin; me.pin = null; setTimeout(() => me.point(p), 60) }
         on.at?.(at)
       }
-      if (me.marking && typeof d.mark?.id === 'string' && [d.mark.x, d.mark.y].every((x) => typeof x === 'number' && x >= 0 && x <= 1)) { me.marking = false; on.mark?.({ id: d.mark.id, state: String(d.mark.state ?? ''), x: d.mark.x, y: d.mark.y }) }
+      const v = d.view
+      if (v && [v.w, v.h, v.doc, v.top].every(Number.isFinite) && v.w > 0) { me.look = { w: v.w, h: v.h, doc: v.doc, top: v.top, in: v.in && [v.in.x, v.in.y, v.in.w, v.in.h, v.in.top].every(Number.isFinite) ? v.in : null }; me.on.look?.() }
     },
   }
   me.watch = new ResizeObserver(() => me.fit())

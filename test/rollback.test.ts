@@ -29,6 +29,7 @@ async function run(dbPath: string, hubDir: string) {
   assert.equal(app.core.getScreen('общие').notes.some((n: any) => n.text === 'О старом листе'), false)
   assert.equal(app.processes.get('П1').sheets.length, 1)
   assert.ok(app.core.getScreen('общие').notes.some((n: any) => n.text === 'Ветка схемы'))
+  assert.deepEqual(app.core.getScreen('общие').notes.filter((n: any) => ['Область', 'Стрелка'].includes(n.text)).map((n: any) => typeof n.scheme.x), ['number', 'number'])
   const r = app.core.propose(u('andrey'), '41', { base_n: app.core.getScreen('41').latest_n, spec: { goal: `Правка из прежней версии ${Date.now()}` }, why: 'проверка' })
   for (const id of ['vitaly', 'andrey', 'maxim']) app.core.vote(u(id), r.edition_id, 'yes')
   assert.ok(app.core.getScreen('41').actual)
@@ -49,6 +50,8 @@ test('прежняя версия работает на новой базе и �
   s.app.core.addNote(s.app.core.users.get('maxim')!, '34', 'Место', [], null, undefined, undefined, undefined, undefined, { build: 1, state: 'paid', x: 0.5, y: 0.5 })
   s.app.processes.save(readSchemes(penpot({ 'П1. Заказ': process1() })).schemes)
   const talk = s.app.talks.add(s.app.core.users.get('maxim')!, { process: 'П1', step: 'П1-И5' }, { text: 'Ветка схемы' }).note_id
+  // новые отметки: прежняя версия покажет точку и текст
+  s.app.talks.add(s.app.core.users.get('maxim')!, { process: 'П1', x: 20, y: 20, w: 50, h: 30 }, { text: 'Область' }); s.app.talks.add(s.app.core.users.get('maxim')!, { process: 'П1', step: 'Заказы', to: { step: 'Отмена' } }, { text: 'Стрелка' })
   // листы старого прототипа и комментарии на них уже убраны
   const raw = s.app.processes.raw('П1')
   writeFileSync(join(hub, 'processes/П1.json'), JSON.stringify({ ...raw, sheets: [{ ...raw.sheets[0], title: 'Как в прототипе', nodes: raw.sheets[0].nodes.map((x) => ({ ...x, id: `${x.id}x` })) }, ...raw.sheets] }))

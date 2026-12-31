@@ -188,7 +188,7 @@ if [ "\$1" = update ]; then t=\$(mktemp) && cp $APP/deploy/install.sh "\$t" && e
 cd $APP || exit 1
 runuser -u plan -- env HOME=$DATA PLAN_ENV=$DATA/app.env $NODE_DIR/bin/node --no-warnings src/cli.ts "\$@" || exit \$?
 # список участников служба читает при запуске, а после удаления заново собирает файлы хаба
-case "\$1" in user|screen|clean|archive|processes|blocks) [ -z "\$2" ] || systemctl restart plan-app;; esac
+case "\$1" in user|screen|clean|archive|processes|blocks) [ -z "\$2" ] || systemctl restart plan-app;; talks) for a; do :; done; [ "\$a" != yes ] || systemctl restart plan-app;; esac
 W
 chmod 755 /usr/local/bin/plan
 

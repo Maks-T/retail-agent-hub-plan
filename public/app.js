@@ -130,7 +130,7 @@ const toast = (t, more) => {
   el.replaceChildren(t, ...(more ? [h('button', { cls: 'link', onclick: () => { el.classList.remove('on'); more[1]() } }, more[0])] : []))
   el.classList.add('on')
   clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => el.classList.remove('on'), more ? 7000 : 4000)
+  toastTimer = setTimeout(() => el.classList.remove('on'), more ? 10000 : 4000)
 }
 /** Кнопка с защитой от двойного нажатия. */
 const act = (fn) => async (e) => {
@@ -870,7 +870,7 @@ async function screenPage(id) {
       live && [choice, live],
       h('div', { cls: `screen ${live ? 'kit' : ''}` },
         !live && pinned(h('div', { cls: 'shotcol' }, choice,
-          fresh ? [h('div', { cls: 'panel', id: 'at-live' }, id !== KIT && offerBars(s), liveKit.live({ S, h, ic, api, toast, full, url, menu }, s, { draft: tab === 'new' && !!actual?.piece_sha && !!proposal?.piece_sha && actual.piece_sha !== proposal.piece_sha, cover: S.list.find((x) => x.id === id)?.cover, old: shots.length ? was : null, mark: (p) => { S.spots[id] = p; view.render(); const a = document.querySelector(`[data-draft="note:${id}"]`); a?.scrollIntoView({ block: 'center' }); a?.focus({ preventScroll: true }) } })), shots.length > 0 && was] : was, looksBox(s), isScreen(id) && linksBox(s))),
+          fresh ? [h('div', { cls: 'panel', id: 'at-live' }, id !== KIT && offerBars(s), liveKit.live({ S, h, ic, api, toast, full, url, menu, jump }, s, { draft: tab === 'new' && !!actual?.piece_sha && !!proposal?.piece_sha && actual.piece_sha !== proposal.piece_sha, cover: S.list.find((x) => x.id === id)?.cover, old: shots.length ? was : null, mark: (p) => { S.spots[id] = p; view.render(); const a = document.querySelector(`[data-draft="note:${id}"]`); a?.scrollIntoView({ block: 'center' }); a?.focus({ preventScroll: true }) } })), shots.length > 0 && was] : was, looksBox(s), isScreen(id) && linksBox(s))),
         h('div', null,
           s.draft && h('a', { cls: `panel aibar ${s.draft.status === 'waiting' ? 'wait' : 'ready'}`, href: `${url(id)}/edit` }, s.draft.status === 'waiting' ? h('span', { cls: 'spin' }) : h('span', { cls: 'media' }, ic('ai')), h('span', { cls: 'grow' }, h('b', null, s.draft.status === 'waiting' ? 'Ждём агента' : 'Агент заполнил черновик'), h('p', { cls: 'mute small' }, s.draft.status === 'waiting' ? 'Он заполняет поля ТЗ' : 'Прочитайте поля и предложите ТЗ. Черновик видите только вы')), s.draft.status === 'waiting' ? ic('right') : h('span', { cls: 'btn pri' }, 'Проверить', ic('right'))),
           h('section', { cls: 'panel', id: 'at-spec' }, editionHead(s, ed, tab), ed ? specView(ed.spec, before?.spec, fieldsOf(id), s, ed) : null,
@@ -1050,7 +1050,7 @@ function noteView(s, n) {
   if (gone(n)) return h('article', { cls: 'msg', id: `at-note-${n.id}` }, h('span', { cls: 'ava none', 'aria-hidden': 'true' }), h('div', { cls: 'msgbody' }, h('p', { cls: 'mute small' }, 'Комментарий удалён')))
   const what = `комментарий, ${name(n.author)}`
   const root = n.parent_id ? s.notes.find((x) => x.id === n.parent_id) : n
-  const del = act(async () => { if (await ask('Удалить комментарий?', s.notes.some((x) => x.parent_id === n.id) ? 'Текст исчезнет у всех, вернуть его будет нельзя. Ответы останутся.' : 'Он исчезнет у всех, вернуть его будет нельзя.', { label: 'Удалить', danger: true })) { await api('DELETE', `/notes/${n.id}`); await refresh() } })
+  const del = act(async () => { if (await ask('Удалить комментарий?', s.notes.some((x) => x.parent_id === n.id) ? 'Текст исчезнет у всех, ответы останутся.' : 'Он исчезнет у всех.', { label: 'Удалить', danger: true })) { await api('DELETE', `/notes/${n.id}`); toast('Удалено', ['Вернуть', () => api('POST', `/notes/${n.id}/restore`, {}).then(refresh, (e) => toast(e.message))]); await refresh() } })
   return h('article', { cls: `msg ${n.author === S.me.id ? 'my' : S.users[n.author]?.human ? '' : 'bot'}`, id: `at-note-${n.id}` }, avatar(n.author), h('div', { cls: 'msgbody' },
     h('div', { cls: 'msgtop' }, who(n.author, n.at, n.edited_at ? ', изменён' : ''), menu(iconBtn('more', 'Действия'), [n.text && canDecide(s, root) && ['review', 'Записать как решение', () => decideDialog(s, root, n.text)], ['link', 'Скопировать ссылку', () => shareLink(s, `note-${n.id}`, what)], !s.theme && s.id !== KIT && !n.parent_id && !n.issue && !n.shots && !n.decision && (S.me.canVote || n.author === S.me.id) && ['layers', n.scheme ? 'Сделать общей темой' : 'Обсудить вместе с другими экранами', () => startTheme(n.scheme ? n.scheme.screens : [s.id], { note: n })], n.author === S.me.id && n.text && ['edit', 'Править', () => editNote(n)], ...markMenu(s, n), mine(n.author) && '-', mine(n.author) && ['trash', 'Удалить', del, 'red']])),
     n.quote && quoted(s, n.quote), n.text && h('p', { cls: 'bubble' }, linkify(n.text)), n.files.length > 0 && h('div', { cls: 'files' }, n.files.map(fileLink)), h('div', { cls: 'msgacts' }, reacts(n), replyTo(s, n)),
@@ -1192,12 +1192,12 @@ function noteForm(s, parent = null) {
     if (!gap && !area.value.trim() && !files.length) return area.focus()
     // ветка места в прототипе уходит в карточку экрана, остальное туда, где открыта форма
     const to = !parent && s.target?.()
-    await api('POST', `/screens/${encodeURIComponent(to?.id ?? s.id)}/notes`, { mark: mark?.kind ? { kind: mark.kind, action: gap ? btn.value : undefined } : undefined, text: area.value, files: files.map((f) => f.sha), reply_to: quote_id || parent, quote: quote_id ? true : undefined, about: ref || undefined, spot: spot || undefined, scheme: !parent && !to && s.place ? s.place() : undefined, place: to?.place })
+    const r = await api('POST', `/screens/${encodeURIComponent(to?.id ?? s.id)}/notes`, { mark: mark?.kind ? { kind: mark.kind, action: gap ? btn.value : undefined } : undefined, text: area.value, files: files.map((f) => f.sha), reply_to: quote_id || parent, quote: quote_id ? true : undefined, about: ref || undefined, spot: spot || undefined, scheme: !parent && !to && s.place ? s.place() : undefined, place: to?.place })
     clear()
-    if (!parent) s.sent?.()
+    if (!parent) s.sent?.(r)
     await refresh()
-  }) }, quote_id && quoted(s, quote_id, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Не ссылаться на сообщение', onclick: () => { delete S.drafts[`${key}:quote`]; view.render() } }, ic('x'))), spot && spotQuote(s, spot, null, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать место', onclick: () => { delete S.drafts[`${key}:spot`]; view.render() } }, ic('x'))), ref && quote(s, ref, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать ссылку на пункт', onclick: () => { delete S.drafts[`${key}:ref`]; view.render() } }, ic('x'))), picker, btn, withNames(area), hint, list, h('div', { cls: 'composebar' }, iconBtn('clip', 'Приложить файл', () => pick.click()), iconBtn('at', 'Позвать участника', () => { area.focus(); area.setRangeText(/(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '@' : ' @', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')) }), iconBtn('hash', 'Сослаться на экран', () => { area.focus(); area.setRangeText(/(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '#' : ' #', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')) }), (!parent || (T && T.state !== 'closed')) && !s.place && iconBtn('poll', 'Создать опрос', () => pollDialog(s)), !parent && !s.place && s.id !== KIT && iconBtn('layers', 'Обсудить вместе с другими экранами', () => startTheme([s.id], { text: area.value })),
-    h('span', { cls: 'grow' }), parent && !T && h('button', { cls: 'btn ghost sm', type: 'button', onclick: act(async () => { clear(); await refresh() }) }, 'Отмена'), h('button', { cls: 'btn pri sm', type: 'submit' }, ic('send'), parent && !T ? 'Ответить' : 'Отправить'), pick))
+  }) }, quote_id && quoted(s, quote_id, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Не ссылаться на сообщение', onclick: () => { delete S.drafts[`${key}:quote`]; view.render() } }, ic('x'))), spot && spotQuote(s, spot, null, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать место', onclick: () => { delete S.drafts[`${key}:spot`]; view.render() } }, ic('x'))), ref && quote(s, ref, h('button', { type: 'button', cls: 'icon', 'aria-label': 'Убрать ссылку на пункт', onclick: () => { delete S.drafts[`${key}:ref`]; view.render() } }, ic('x'))), picker, btn, withNames(area), hint, list, h('div', { cls: 'composebar' }, iconBtn('clip', 'Приложить файл', () => pick.click()), iconBtn('at', 'Позвать участника', () => { area.focus(); area.setRangeText(/(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '@' : ' @', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')) }), iconBtn('hash', 'Сослаться на экран', () => { area.focus(); area.setRangeText(/(^|\s)$/.test(area.value.slice(0, area.selectionStart)) ? '#' : ' #', area.selectionStart, area.selectionEnd, 'end'); area.dispatchEvent(new Event('input')) }), (!parent || (T && T.state !== 'closed')) && !s.place && !s.cancel && iconBtn('poll', 'Создать опрос', () => pollDialog(s)), !parent && !s.place && !s.cancel && s.id !== KIT && iconBtn('layers', 'Обсудить вместе с другими экранами', () => startTheme([s.id], { text: area.value })),
+    h('span', { cls: 'grow' }), !parent && s.cancel && h('button', { cls: 'btn ghost sm', type: 'button', onclick: () => { clear(); s.cancel() } }, 'Отмена'), parent && !T && h('button', { cls: 'btn ghost sm', type: 'button', onclick: act(async () => { clear(); await refresh() }) }, 'Отмена'), h('button', { cls: 'btn pri sm', type: 'submit' }, ic('send'), parent && !T ? 'Ответить' : 'Отправить'), pick))
 }
 const NAMES = (xs) => { const n = xs.map((x) => (isScreen(x.id) ? `№${x.id}` : `«${x.title}»`)); return n.length > 1 ? `${n.slice(0, -1).join(', ')} и ${n.at(-1)}` : n[0] }
 /** Экран обсуждают или согласуют вместе с другими: предупреждаем, но не запрещаем. */
@@ -1226,8 +1226,8 @@ function notesBox(s) {
   return h('section', { cls: 'panel talk', id: 'at-talk' }, h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, ic('talk'), 'Обсуждение'), h('button', { cls: 'btn ghost sm', onclick: () => issueDialog(s.id) }, ic('bug'), 'Сообщить о проблеме'), shareBtn(s, 'talk', 'обсуждение')),
     themeLinks(s), citedBox(s), schemeTalks(s), !all.length && !s.themes.length && h('p', { cls: 'mute' }, 'Пока никто не писал. Начните первую тему.'),
     all.map(([at, view]) => { const d = label(at), sep = d !== last && h('p', { cls: 'marker' }, h('span', null, d)); last = d; return [sep, view()] }),
-    S.spots[s.id] && h('p', { cls: 'row' }, h('span', { cls: 'tag new' }, ic('pin'), `Место на живом экране, ${S.spots[s.id].side === 'tablet' ? 'планшет' : 'телефон'}`), h('button', { cls: 'btn ghost sm', type: 'button', onclick: () => { delete S.spots[s.id]; view.render() } }, 'Убрать')),
-    noteForm({ ...s, target: () => { const p = S.spots[s.id]; return p ? { id: p.id, place: { build: p.build, state: String(p.state ?? ''), x: p.x, y: p.y, side: p.side } } : null }, sent: () => { delete S.spots[s.id] } }))
+    S.spots[s.id] && h('p', { cls: 'row' }, h('span', { cls: 'tag new' }, ic(S.spots[s.id].w ? 'spot' : 'pin'), `${S.spots[s.id].w ? 'Область' : 'Место'} на живом экране, ${S.spots[s.id].side === 'tablet' ? 'планшет' : 'телефон'}`), h('button', { cls: 'btn ghost sm', type: 'button', onclick: () => { delete S.spots[s.id]; view.render() } }, 'Убрать')),
+    noteForm({ ...s, target: () => { const p = S.spots[s.id]; return p ? { id: p.id, place: { build: p.build, state: String(p.state ?? ''), x: p.x, y: p.y, w: p.w, h: p.h, side: p.side } } : null }, sent: () => { delete S.spots[s.id] } }))
 }
 function pollView(s, p) {
   const my = p.votes.find((v) => v.user_id === S.me.id)
@@ -1572,6 +1572,7 @@ const EV = {
   poll_closed: (d) => `опрос закрыт: ${d.question}`,
   note_edit: () => 'комментарий исправлен',
   note_deleted: () => 'комментарий удалён',
+  note_back: () => 'удалённый комментарий вернули',
   poll_edit: (d) => `опрос исправлен: ${d.question}`,
   poll_deleted: () => 'опрос удалён',
   screen_deleted: (d) => `удалён экран №${d.id} «${d.title}»`,
@@ -1801,12 +1802,12 @@ const blockInfo = (s) => { const b = s.block; return h('div', { cls: 'blockinfo'
   b.depends.length > 0 && h('p', { cls: 'small' }, 'Зависит от: ', b.depends.map((d, i) => [i > 0 && ', ', h('a', { href: `#/project/b-${d.stage_id}` }, `${d.n}. ${d.title}`), d.done && ' (готово)'])), b.process.length > 0 && h('p', { cls: 'small' }, 'Схемы: ', b.process.join(', '))) }
 /** Согласовать блок: все готовые экраны одним решением. С вопросом или без ТЗ показаны отдельно. */
 /** Общее согласие: голоса уходят за редакции экранов, отдельного голоса за блок или процесс нет. */
-function agreeSet({ title, what, screens, talks = 0, quiet }) {
+function agreeSet({ title, what, screens, talks = 0, asks = [], quiet }) {
   const list = screens.map((x) => S.list.find((y) => y.id === x.id)).filter((x) => x && !x.skip), all = list.filter((x) => S.me.canVote && x.waits_me)
   const can = all.filter(canAgree), not = all.filter((x) => !can.includes(x)), why = (x) => (x.questions ? 'есть открытый вопрос' : 'нет ТЗ')
   const done = list.filter((x) => x.state === 'accepted').length
   const go = act(async () => {
-    if (!(await ask(`Согласовать ${what} «${title}»?`, `Экранов: ${can.length} (${can.map((x) => `№${x.id}`).join(', ')}). Вы подтверждаете, что прочитали их ТЗ и посмотрели прототип.${not.length ? ` Не войдут: ${not.map((x) => `№${x.id}, ${why(x)}`).join('; ')}.` : ''}${talks ? ` Открытых веток: ${talks}. Согласию они не мешают, но посмотрите их.` : ''}`, { label: 'Прочитал и согласен' }))) return
+    if (!(await ask(`Согласовать ${what} «${title}»?`, [`Экранов: ${can.length} (${can.map((x) => `№${x.id}`).join(', ')}). Вы подтверждаете, что прочитали их ТЗ и посмотрели прототип.${not.length ? ` Не войдут: ${not.map((x) => `№${x.id}, ${why(x)}`).join('; ')}.` : ''}${talks ? ` Открытых веток: ${talks}. Согласию они не мешают, но посмотрите их.` : ''}`, asks.length > 0 && h('span', { cls: 'asklist' }, h('b', null, `Не решено: ${asks.length}`), asks.map((x) => h('a', { href: x.href, onclick: (e) => e.currentTarget.closest('dialog').close('no') }, h('span', { cls: `tag ${x.fix ? 'no' : 'ask'}` }, x.fix ? 'Исправить' : 'Вопрос'), ` ${x.text}`)))], { label: 'Прочитал и согласен' }))) return
     const r = await api('POST', '/votes', { editions: can.map((x) => x.open.id) })
     toast(r.failed.length ? `Согласовано: ${r.done.length}. Не удалось: ${r.failed.length}. ${r.failed[0].error}` : `Согласовано: ${r.done.length}`)
     await refresh()
@@ -2163,7 +2164,7 @@ async function route(keep = false) {
     else if (path === '/guide') render = await guidePage()
     else if (path === '/settings') render = await settingsPage()
     else if (/^\/play(\/|$)/.test(path)) { await (await playKit()).open(path); render = await protoPage() }
-    else if (whole || /^\/schemes(\/[^/]+){0,2}$/.test(path)) render = await (await schemesKit()).schemesPage({ S, h, ic, api, act, shell, full, url, menu, combo, toast, threadView, noteForm, gripOf, plural, refresh, agreeSet, canAgree, specView, fieldsOf, objectDialog, name, prefs, phoneMenu, protoMore, moved: () => { oldHash = location.hash; if (view) view.key = location.hash.slice(1); markNav() } }, path)
+    else if (whole || /^\/schemes(\/[^/]+){0,2}$/.test(path)) render = await (await schemesKit()).schemesPage({ S, h, ic, api, act, shell, full, url, menu, combo, toast, threadView, noteForm, gripOf, plural, refresh, agreeSet, canAgree, specView, fieldsOf, objectDialog, name, prefs, phoneMenu, protoMore, iconBtn, ask, startTheme, openDialog, copyText, when, moved: () => { oldHash = location.hash; if (view) view.key = location.hash.slice(1); markNav() } }, path)
     else if (path === '/proto/builds' || path === '/proto/old') render = await protoPage(path === '/proto/old')
     else if (/^\/t\/\d+(\/(note|poll)-\d+)?$/.test(path)) render = await (await themeKit()).page(path.split('/')[2])
     else if (/^\/talk(\/|$)/.test(path)) render = await talkPage(path)

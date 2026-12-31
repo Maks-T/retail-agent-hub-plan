@@ -119,13 +119,16 @@ export class Builds {
   /** Место комментария: сборка, состояние и точка на экране. */
   place(v: any, id: string): Place | null {
     if (v === undefined || v === null) return null
-    const num = (x: unknown) => typeof x === 'number' && x >= 0 && x <= 1
-    if (typeof v !== 'object' || !Number.isInteger(v.build) || !num(v.x) || !num(v.y)) throw new AppError(400, 'place: build, номер сборки, state, x и y долями от 0 до 1')
+    // в открытой шторке y считают от её верха: 10 + пиксели / 1000, h там же в тысячах пикселей
+    const num = (x: unknown, max = 1): x is number => typeof x === 'number' && x >= 0 && x <= max
+    if (typeof v !== 'object' || !Number.isInteger(v.build) || !num(v.x) || !num(v.y, 20)) throw new AppError(400, 'place: build, номер сборки, state, x и y долями страницы, у области ещё w и h')
+    if ((v.w !== undefined || v.h !== undefined) && !(num(v.w) && num(v.h, 20) && v.w >= 0.005 && v.h >= 0.001 && v.x + v.w <= 1.001)) throw new AppError(400, 'Область: w и h долями страницы, она не выходит за край')
     const part = this.get(v.build).parts.find((p) => p.id === id)
     const state = String(v.state ?? '')
     if (part ? !Object.hasOwn(this.contract(part.sha)?.states ?? {}, state) : state) throw new AppError(400, `Состояния «${state.slice(0, 40)}» у экрана нет`)
     if (v.side !== undefined && v.side !== 'phone' && v.side !== 'tablet') throw new AppError(400, 'place.side: phone или tablet')
-    return { build: v.build, state, x: Math.round(v.x * 1e4) / 1e4, y: Math.round(v.y * 1e4) / 1e4, ...(v.side === 'tablet' ? { side: 'tablet' as const } : {}) }
+    const cut = (x: number) => Math.round(x * 1e4) / 1e4
+    return { build: v.build, state, x: cut(v.x), y: cut(v.y), ...(v.side === 'tablet' ? { side: 'tablet' as const } : {}), ...(v.w !== undefined ? { w: cut(v.w), h: cut(v.h) } : {}) }
   }
   /** Проверка без сохранения: запреты рядом с нынешними общими кусочками и пробная сборка. */
   async check(me: User, id: string) {

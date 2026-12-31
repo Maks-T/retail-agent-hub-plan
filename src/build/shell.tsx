@@ -7,7 +7,7 @@ type Place = { id: string; state: string }
 type Input = { screens: Record<string, Screen>; order: string[]; titles: Record<string, string>; app: Record<string, any>; build: string }
 
 const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
-const css = { box: { minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, textAlign: 'center', font: '16px/1.5 system-ui, sans-serif', boxSizing: 'border-box' }, btn: { minHeight: 48, padding: '0 24px', borderRadius: 12, border: '1px solid currentColor', background: 'none', color: 'inherit', font: 'inherit' }, mark: { position: 'fixed', left: 8, bottom: 8, zIndex: 2147483000, padding: '2px 8px', borderRadius: 8, background: '#8a5a00', color: '#fff', font: '12px/1.5 system-ui, sans-serif', pointerEvents: 'none' }, pin: { position: 'absolute', zIndex: 2147482000, width: 28, height: 28, borderRadius: 14, boxSizing: 'border-box', border: '4px solid #d6336c', background: 'rgba(214,51,108,.25)', pointerEvents: 'none' }, veil: { position: 'fixed', inset: 0, zIndex: 2147482500, cursor: 'crosshair', background: 'rgba(0,0,0,.08)' } } as const
+const css = { box: { minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, textAlign: 'center', font: '16px/1.5 system-ui, sans-serif', boxSizing: 'border-box' }, btn: { minHeight: 48, padding: '0 24px', borderRadius: 12, border: '1px solid currentColor', background: 'none', color: 'inherit', font: 'inherit' }, mark: { position: 'fixed', left: 8, bottom: 8, zIndex: 2147483000, padding: '2px 8px', borderRadius: 8, background: '#8a5a00', color: '#fff', font: '12px/1.5 system-ui, sans-serif', pointerEvents: 'none' }, pin: { position: 'absolute', zIndex: 2147482000, width: 28, height: 28, borderRadius: 14, boxSizing: 'border-box', border: '4px solid #d6336c', background: 'rgba(214,51,108,.25)', pointerEvents: 'none' }, veil: { position: 'fixed', inset: 0, zIndex: 2147482500, cursor: 'crosshair', touchAction: 'none', background: 'rgba(0,0,0,.08)' } } as const
 
 function Stub({ text, more, back }: { text: string; more?: string; back?: () => void }) {
   return <div style={css.box}><b>{text}</b>{more && <span>{more}</span>}{back && <button style={css.btn} onClick={back}>Назад</button>}</div>
@@ -20,6 +20,14 @@ class Guard extends Component<{ id: string; back?: () => void; children: React.R
   render() {
     return this.state.error === null ? this.props.children : <Stub text={`Экран №${this.props.id} сломался`} more={this.state.error} back={this.props.back} />
   }
+}
+
+/** Открытая шторка или другая часть со своей прокруткой. Место в ней считаем от её верха: 10 + пиксели / 1000. */
+const over = (el: Element | null): boolean => !!el && el !== document.body && (getComputedStyle(el).position === 'fixed' || over(el.parentElement))
+const inner = () => {
+  let hit: HTMLElement | null = null
+  for (const el of document.querySelectorAll<HTMLElement>('body *')) if (el.clientHeight > 120 && /auto|scroll/.test(getComputedStyle(el).overflowY) && (el.scrollHeight > el.clientHeight + 4 || over(el))) hit = el
+  return hit
 }
 
 export function start({ screens, order, titles, app, build }: Input) {
@@ -39,6 +47,25 @@ export function start({ screens, order, titles, app, build }: Input) {
   const frame = window.parent === window ? null : window.parent
   const tell = (m: object) => frame?.postMessage({ proto: build, ...m }, '*')
 
+  // платформа рисует отметки поверх рамки сама, для этого ей нужны только размеры и прокрутка
+  let part: HTMLElement | null = null, wait = 0, last = ''
+  const look = (find?: boolean) => {
+    if (!frame) return
+    if (find) part = inner()
+    cancelAnimationFrame(wait)
+    wait = requestAnimationFrame(() => {
+      const r = part?.isConnected ? part.getBoundingClientRect() : null
+      const view = { w: innerWidth, h: innerHeight, doc: Math.max(document.documentElement.scrollHeight, innerHeight), top: scrollY, in: r && { x: r.left, y: r.top, w: r.width, h: r.height, top: part!.scrollTop } }
+      const now = JSON.stringify(view)
+      if (now !== last) { last = now; tell({ view }) }
+    })
+  }
+  if (frame) {
+    addEventListener('scroll', () => look(), { capture: true, passive: true }); addEventListener('resize', () => look(true)); addEventListener('transitionend', () => look(true)); addEventListener('animationend', () => look(true))
+    let timer = 0
+    new MutationObserver(() => { clearTimeout(timer); timer = window.setTimeout(() => look(true), 60) }).observe(document.documentElement, { childList: true, subtree: true })
+  }
+
   function Proto() {
     const [stack, setStack] = useState<Place[]>([open.at])
     const [later, setLater] = useState<string[]>([])
@@ -46,7 +73,8 @@ export function start({ screens, order, titles, app, build }: Input) {
     const [other, setOther] = useState<string[]>([])
     const [lost, setLost] = useState('')
     const [mark, setMark] = useState(false)
-    const [pin, setPin] = useState<{ x: number; y: number } | null>(null)
+    const [box, setBox] = useState<number[] | null>(null)
+    const [pin, setPin] = useState<{ x: number; y: number; w?: number; h?: number } | null>(null)
     const at = stack[stack.length - 1]
     const s = has(screens, at.id) ? screens[at.id] : null
     const top = useRef<HTMLDivElement>(null)
@@ -61,7 +89,7 @@ export function start({ screens, order, titles, app, build }: Input) {
       const hash = `#/s/${at.id}${at.state ? `?state=${at.state}` : ''}`
       if (!open.bare && decodeURI(location.hash) !== hash) history.replaceState(null, '', hash)
       window.scrollTo(0, 0)
-      tell({ at })
+      tell({ at }); last = ''; look(true)
     }, [at])
     useEffect(() => {
       const hash = () => setStack((x) => { const n = read().at, l = x[x.length - 1]; return n.id === l.id && n.state === l.state ? x : [...x, n] })
@@ -71,7 +99,9 @@ export function start({ screens, order, titles, app, build }: Input) {
         if (e.data.later) setLater(e.data.later)
         if (e.data.other) setOther(e.data.other)
         if (e.data.back) { setLost(''); setStack((x) => (x.length > 1 ? x.slice(0, -1) : x)) }
-        if (e.data.mark !== undefined) { setMark(!!e.data.mark); setPin(null) }
+        if (e.data.scroll) (part ?? window).scrollBy(0, Number(e.data.scroll) || 0)
+        if (e.data.show) { const y = Number(e.data.show.y); if (y >= 10) (part = inner())?.scrollTo({ top: (y - 10) * 1000 - part.clientHeight / 2 }); else scrollTo({ top: y * Math.max(document.documentElement.scrollHeight, innerHeight) - innerHeight / 2 }); last = ''; look(true) }
+        if (e.data.mark !== undefined) { setBox(null); setMark(!!e.data.mark); setPin(null) }
         if (e.data.pin) setPin(e.data.pin)
       }
       addEventListener('hashchange', hash); addEventListener('message', said)
@@ -82,8 +112,21 @@ export function start({ screens, order, titles, app, build }: Input) {
     useEffect(() => { document.title = `${s?.view && !s.accepted ? 'Не согласовано · ' : ''}№${at.id}. ${titles[at.id] ?? ''}` }, [at.id])
     useEffect(() => { if (!lost) return; const t = setTimeout(() => setLost(''), 4000); return () => clearTimeout(t) }, [lost])
     // точку храним долями страницы: у другого телефона ширина своя
-    const point = (e: React.MouseEvent) => { const d = document.documentElement, p = { x: e.clientX / innerWidth, y: (scrollY + e.clientY) / Math.max(d.scrollHeight, innerHeight) }; setMark(false); setPin(p); tell({ mark: { ...at, ...p } }) }
-    useEffect(() => { if (pin) scrollTo({ top: pin.y * document.documentElement.scrollHeight - innerHeight / 2 }) }, [pin, at])
+    const down = (e: React.PointerEvent) => { e.currentTarget.setPointerCapture(e.pointerId); setBox([e.clientX, e.clientY, e.clientX, e.clientY]) }
+    const drag = (e: React.PointerEvent) => { if (box) setBox([box[0], box[1], e.clientX, e.clientY]) }
+    const point = () => {
+      if (!box) return
+      const d = Math.max(document.documentElement.scrollHeight, innerHeight), [a, b, c, f] = box, x = Math.min(a, c), y = Math.min(b, f), w = Math.abs(c - a), h = Math.abs(f - b)
+      const area = w > 8 && h > 8, r = (part = inner())?.getBoundingClientRect(), px = area ? x : a, py = area ? y : b, own = r && px >= r.left && px <= r.right && py >= r.top && py <= r.bottom
+      const p = { x: Math.max(0, px / innerWidth), y: own ? 10 + (py - r.top + part!.scrollTop) / 1000 : (scrollY + py) / d, ...(area ? { w: Math.min(w, innerWidth - x) / innerWidth, h: h / (own ? 1000 : d) } : {}) }
+      setBox(null); setMark(false); setPin(p); tell({ mark: { ...at, ...p } })
+    }
+    const spot = (p: { x: number; y: number; w?: number; h?: number }) => {
+      const d = Math.max(document.documentElement.scrollHeight, innerHeight), own = p.y >= 10, r = own ? (part = inner())?.getBoundingClientRect() : null, k = own ? 1000 : d
+      const top = own ? (r?.top ?? 0) - (part?.scrollTop ?? 0) + (p.y - 10) * 1000 : p.y * d, place = { ...css.pin, position: own ? 'fixed' : 'absolute' } as const
+      return p.w ? { ...place, borderRadius: 8, left: `${p.x * 100}%`, top, width: `${p.w * 100}%`, height: p.h! * k } : { ...place, left: `calc(${p.x * 100}% - 14px)`, top: top - 14 }
+    }
+    useEffect(() => { if (pin && pin.y < 10) scrollTo({ top: pin.y * document.documentElement.scrollHeight - innerHeight / 2 }) }, [pin, at])
     useEffect(() => { setPin(null) }, [at.id])
     const name = titles[at.id]
     const no = `Экран №${at.id}`
@@ -99,8 +142,9 @@ export function start({ screens, order, titles, app, build }: Input) {
         <Guard key={`${at.id}:${at.state}:${stack.length}`} id={at.id} back={back}>
           <App id={at.id} title={name ?? ''} state={at.state} go={go} back={back} open={to}>{body}</App>
         </Guard>
-        {pin && <div style={{ ...css.pin, left: `calc(${pin.x * 100}% - 14px)`, top: `calc(${pin.y} * ${Math.max(document.documentElement.scrollHeight, innerHeight)}px - 14px)` }} />}
-        {mark && <div style={css.veil} onClick={point} />}
+        {pin && <div style={spot(pin)} />}
+        {mark && <div style={css.veil} onPointerDown={down} onPointerMove={drag} onPointerUp={point} />}
+        {box && <div style={{ ...css.pin, position: 'fixed', zIndex: 2147482600, borderRadius: 8, borderWidth: 2, left: Math.min(box[0], box[2]), top: Math.min(box[1], box[3]), width: Math.abs(box[2] - box[0]), height: Math.abs(box[3] - box[1]) }} />}
         {!open.bare && lost && <div style={css.mark} role="status">{lost}</div>}
       </div>
     )

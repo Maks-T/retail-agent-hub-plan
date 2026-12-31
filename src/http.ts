@@ -26,7 +26,7 @@ const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self
 /** Что может менять участник обсуждений. Новое действие закрыто для него, пока его не добавят сюда. */
 /** Код прототипа гостям не показываем: они видят собранный прототип. */
 const CODE = /^GET \/(pieces|kit|screens\/[^/]+\/piece)$/
-const GUEST = /^((PUT|POST|DELETE) \/push|POST \/(logout|seen|push\/test|links|issues|themes|themes\/\d+\/suggest|notes\/\d+\/theme|screens\/[^/]+\/(notes|polls|shots)|notes\/\d+\/(done|reaction)|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues|themes)\/\d+|DELETE \/(notes|polls)\/\d+)$/
+const GUEST = /^((PUT|POST|DELETE) \/push|POST \/(logout|seen|push\/test|links|issues|themes|themes\/\d+\/suggest|notes\/\d+\/theme|screens\/[^/]+\/(notes|polls|shots)|notes\/\d+\/(done|reaction|restore)|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues|themes)\/\d+|DELETE \/(notes|polls)\/\d+)$/
 
 /** Прототип из кусочков: только свой код и свои картинки. Вторая политика лежит в самом файле. */
 const BUILD_CSP = "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
@@ -440,6 +440,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (key === 'GET /mentions') return json(res, 200, core.mentions(me).map((x) => (via === 'token' ? { ...x, path: undefined, link: noteLink(x.screen_id, x.note_id) } : x)))
     m = p.match(/^\/notes\/(\d+)\/resolve$/)
     if (m && req.method === 'POST') return json(res, 200, core.resolveNote(me, Number(m[1]), (await body(req)).resolved))
+    m = p.match(/^\/notes\/(\d+)\/restore$/)
+    if (m && req.method === 'POST') return json(res, 200, core.restoreNote(me, Number(m[1])))
     m = p.match(/^\/notes\/(\d+)\/done$/)
     if (m && req.method === 'POST') return json(res, 200, core.mentionDone(me, Number(m[1])))
     m = p.match(/^\/(notes|polls)\/(\d+)$/)
@@ -451,7 +453,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       return json(res, 200, m[2] === 'vote' ? core.answerPoll(me, Number(m[1]), b.choices) : core.closePoll(me, Number(m[1])))
     }
     m = p.match(/^\/notes\/(\d+)$/)
-    if (m && req.method === 'PATCH') { const b = await body(req); return json(res, 200, b.scheme !== undefined ? talks.move(me, Number(m[1]), b.scheme) : b.mark !== undefined ? core.markNote(me, Number(m[1]), b.mark) : core.editNote(me, Number(m[1]), b.text)) }
+    if (m && req.method === 'PATCH') { const b = await body(req); return json(res, 200, b.scheme !== undefined ? talks.move(me, Number(m[1]), b.scheme) : b.place !== undefined ? core.movePlace(me, Number(m[1]), builds.place(b.place, core.noteScreen(Number(m[1])))) : b.mark !== undefined ? core.markNote(me, Number(m[1]), b.mark) : core.editNote(me, Number(m[1]), b.text)) }
     throw new AppError(404, 'Нет такого адреса')
   }
 

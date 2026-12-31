@@ -5,6 +5,8 @@ import type { Core } from './core.ts'
 import { isScreen, AppError, SHARED, type User } from './types.ts'
 
 type Row = Record<string, any>
+/** Места комментариев. Лежат рядом с комментариями, поэтому убирать их нужно вместе. */
+export const PLACES = ['note_places', 'wide_places', 'area_places', 'scheme_places', 'scheme_shapes']
 const one = (core: Core, sql: string, ...a: any[]) => (core.db.prepare(sql).get(...a) as Row).c as number
 // замечания о работающем приложении очистка обсуждений не трогает
 const TALK = 'screen_id = ? AND issue IS NULL AND (parent_id IS NULL OR parent_id NOT IN (SELECT id FROM notes WHERE issue IS NOT NULL))'
@@ -47,7 +49,7 @@ export function clean(core: Core, me: User, id: string, whole: boolean) {
     run('DELETE FROM poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE screen_id = ?)')
     run('DELETE FROM polls WHERE screen_id = ?')
     run(`DELETE FROM notes WHERE ${whole ? 'screen_id = ?' : TALK}`)
-    for (const t of ['note_places', 'wide_places', 'scheme_places']) db.exec(`DELETE FROM ${t} WHERE note_id NOT IN (SELECT id FROM notes)`)
+    for (const t of PLACES) db.exec(`DELETE FROM ${t} WHERE note_id NOT IN (SELECT id FROM notes)`)
     if (whole) {
       run('DELETE FROM views WHERE screen_id = ?')
       run('DELETE FROM votes WHERE edition_id IN (SELECT id FROM editions WHERE screen_id = ?)')
@@ -72,4 +74,19 @@ export function backup(core: Core, dbPath: string) {
   core.db.prepare('VACUUM INTO ?').run(to)
   chmodSync(to, 0o600)
   return to
+}
+
+/** Удаляет ветки целиком, с ответами. Номера запоминаем: старая ссылка не должна открыть чужой комментарий. */
+export function dropThreads(core: Core, me: User, roots: number[], more: object = {}) {
+  const { db } = core
+  if (!roots.length) return
+  core.tx(() => {
+    const all = roots.flatMap((root) => db.prepare('SELECT id, screen_id FROM notes WHERE id = ? OR parent_id = ? ORDER BY parent_id IS NULL').all(root, root) as Row[]), last = core.nextId('notes', 'note_id') - 1
+    for (const id of new Set(all.map((x) => x.screen_id))) core.log(me, 'talk_deleted', id, { notes: all.filter((x) => x.screen_id === id).length, note_id: last, ...more })
+    for (const { id } of all) {
+      db.prepare("DELETE FROM events WHERE json_extract(data, '$.note_id') = ? AND kind <> 'talk_deleted'").run(id)
+      for (const t of ['mentions', ...PLACES]) db.prepare(`DELETE FROM ${t} WHERE note_id = ?`).run(id)
+      db.prepare('DELETE FROM notes WHERE id = ?').run(id)
+    }
+  })
 }

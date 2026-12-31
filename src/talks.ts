@@ -1,11 +1,12 @@
 import type { Core } from './core.ts'
 import { isOld } from './old.ts'
-import type { Scheme } from './penpot.ts'
+import type { Scheme, Sheet } from './penpot.ts'
 import type { Processes } from './processes.ts'
-import { AppError, type SchemePlace, type User } from './types.ts'
+import { AppError, type SchemePlace, type SchemeSpot, type Shape, type User } from './types.ts'
 
 type Row = Record<string, any>
 const HOME = 'общие'
+const percent = (x: number) => `${Math.round(x * 100)}%`
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 /** Обсуждение схем. Это обычные комментарии карточки «общие», здесь только их место: прежняя версия платформы покажет текст. */
@@ -22,10 +23,11 @@ export class Talks {
   private get db() {
     return this.core.db
   }
-  /** Место от браузера или агента: вся схема, блок (node) или точка (x, y). */
+  /** Место от браузера или агента: вся схема, блок (node), точка (x, y), область (ещё w, h) или стрелка (to). */
   check(v: any): SchemePlace {
-    if (typeof v !== 'object' || !v || typeof v.process !== 'string') throw new AppError(400, 'scheme: process, например П1, и одно из: node, id блока; step, код или название шага; x и y, точка на листе; sheet, название листа')
+    if (typeof v !== 'object' || !v || typeof v.process !== 'string') throw new AppError(400, 'scheme: process, например П1, и одно из: node, id блока; step, код или название шага; x и y, точка на листе; w и h, область; to, конец стрелки; sheet, название листа')
     const s = this.processes.raw(v.process)
+    if (v.to !== undefined) return this.arrow(s, v)
     if (v.node !== undefined || v.step !== undefined) {
       const hit = v.node !== undefined ? this.find(s, String(v.node)) : this.step(s, String(v.step), v.sheet)
       if (!hit) throw new AppError(404, `Такого блока на схеме ${s.id} нет: прочитайте её заново`)
@@ -35,7 +37,29 @@ export class Talks {
     if (!sheet) throw new AppError(404, `Листа «${String(v.sheet).slice(0, 80)}» нет. Есть: ${s.sheets.map((x) => x.title).join(', ')}`)
     if (v.x === undefined && v.y === undefined) return { process: s.id, sheet: sheet.title, node: null, title: null, x: null, y: null }
     if (![v.x, v.y].every((n) => typeof n === 'number' && Number.isFinite(n)) || v.x < 0 || v.y < 0 || v.x > sheet.w || v.y > sheet.h) throw new AppError(400, `Точка за краем листа: x до ${sheet.w}, y до ${sheet.h}`)
-    return { process: s.id, sheet: sheet.title, node: null, title: null, x: Math.round(v.x), y: Math.round(v.y) }
+    const x = Math.round(v.x), y = Math.round(v.y), area = v.w !== undefined || v.h !== undefined, w = area ? Math.round(v.w) : 0, h = area ? Math.round(v.h) : 0
+    if (area && !(w >= 4 && h >= 4 && x + w <= sheet.w + 1 && y + h <= sheet.h + 1)) throw new AppError(400, 'Область: w и h не меньше 4, она не выходит за край листа')
+    const n = this.around(sheet, x, y, w, h)
+    if (!n && !area) return { process: s.id, sheet: sheet.title, node: null, title: null, x, y }
+    return { process: s.id, sheet: sheet.title, node: null, title: (n && flat(n.title)) || null, x, y, shape: { kind: area ? 'area' : 'point', node: n?.id ?? null, x: x - (n?.x ?? 0), y: y - (n?.y ?? 0), w: area ? w : null, h: area ? h : null, to_node: null, to_x: null, to_y: null } }
+  }
+  /** Самый маленький блок, внутри которого лежит отметка: сдвинут его, поедет и она. */
+  private around(sheet: Sheet, x: number, y: number, w = 0, h = 0) {
+    return sheet.nodes.filter((n) => x >= n.x && y >= n.y && x + w <= n.x + n.w && y + h <= n.y + n.h).sort((a, b) => a.w * a.h - b.w * b.h)[0] ?? null
+  }
+  /** Стрелка между двумя местами: концы это точки или блоки. */
+  private arrow(s: Scheme, v: any): SchemePlace {
+    const block = (e: any) => (e?.node !== undefined || e?.step !== undefined ? this.check({ process: s.id, sheet: v.sheet, node: e.node, step: e.step }) : null)
+    const a = block(v), b = block(v.to), sheet = s.sheets.find((x) => x.title === (a?.sheet ?? b?.sheet ?? v.sheet)) ?? (v.sheet === undefined ? this.main(s) : null)
+    if (!sheet || (a && b && a.sheet !== b.sheet)) throw new AppError(400, 'Концы стрелки должны быть на одном листе')
+    const box = (p: SchemePlace | null, e: any) => { const n = p && sheet.nodes.find((q) => q.id === p.node)!; if (n) return n; const q = this.check({ process: s.id, sheet: sheet.title, x: e?.x, y: e?.y }); if (q.x === null) throw new AppError(400, 'Стрелка: у каждого конца x и y, либо step, либо node'); return { x: q.x, y: q.y!, w: 0, h: 0 } }
+    const from = box(a, v), to = box(b, v.to), mid = (q: any) => [q.x + q.w / 2, q.y + q.h / 2]
+    // конец у блока ставим на его край, а не в середину
+    const edge = (q: any, p: number[]) => { const [cx, cy] = mid(q), dx = p[0] - cx, dy = p[1] - cy, k = Math.min(1, dx ? q.w / 2 / Math.abs(dx) : 9, dy ? q.h / 2 / Math.abs(dy) : 9); return q.w ? [Math.round(cx + dx * k), Math.round(cy + dy * k)] : [q.x, q.y] }
+    const [x, y] = edge(from, mid(to)), [tx, ty] = edge(to, mid(from))
+    if (Math.hypot(tx - x, ty - y) < 8) throw new AppError(400, 'Концы стрелки слишком близко')
+    const n = this.around(sheet, x, y), m = this.around(sheet, tx, ty)
+    return { process: s.id, sheet: sheet.title, node: null, title: (n && flat(n.title)) || null, x, y, shape: { kind: 'arrow', node: n?.id ?? null, x: x - (n?.x ?? 0), y: y - (n?.y ?? 0), w: null, h: null, to_node: m?.id ?? null, to_x: tx - (m?.x ?? 0), to_y: ty - (m?.y ?? 0) } }
   }
   private main(s: Scheme) {
     return s.sheets.find((x) => /как будет/i.test(x.title)) ?? s.sheets[0]
@@ -57,12 +81,22 @@ export class Talks {
   /** Что изменилось с местом после обновления схемы. */
   private more(p: SchemePlace) {
     const s = this.processes.has(p.process)
+    const { shape, ...at } = p
+    if (shape) return this.shaped(s, at, shape)
     const hit = s && p.node ? this.find(s, p.node) : null
     const sheet = s?.sheets.find((x) => x.title === (hit?.sheet ?? p.sheet))
     const lost = !s ? 'схемы больше нет' : p.node && !hit ? 'этого блока больше нет на схеме' : !p.node && !sheet ? 'этого листа больше нет' : null
     // подсказка: блок с тем же названием. Привязывает человек, одинаковые названия бывают
     const like = s && p.node && !hit && p.title ? s.sheets.flatMap((x) => x.nodes.filter((n) => flat(n.title) === p.title).map((n) => ({ node: n.id, sheet: x.title, title: p.title! }))) : []
     return { ...p, sheet: hit?.sheet ?? p.sheet, title: hit ? flat(hit.node.title) || null : p.title, lost, like, screens: hit ? this.processes.screensOf(hit.node) : [] }
+  }
+
+  /** Область, стрелка и точка в блоке: считаем нынешние координаты. */
+  private shaped(s: Scheme | null | undefined, p: SchemePlace, g: Shape) {
+    const a = s && g.node ? this.find(s, g.node) : null, b = s && g.to_node ? this.find(s, g.to_node) : null, sheet = a?.sheet ?? p.sheet
+    const lost = !s ? 'схемы больше нет' : (g.node && !a) || (g.to_node && (!b || b.sheet !== sheet)) ? 'этого блока больше нет на схеме' : !s.sheets.some((x) => x.title === sheet) ? 'этого листа больше нет' : null
+    return { ...p, sheet, title: a ? flat(a.node.title) || null : p.title, x: lost ? p.x : g.x + (a?.node.x ?? 0), y: lost ? p.y : g.y + (a?.node.y ?? 0), lost, like: [], screens: a ? this.processes.screensOf(a.node) : [],
+      kind: g.kind, ...(g.kind === 'area' ? { w: g.w!, h: g.h! } : {}), ...(g.kind === 'arrow' ? { to: { x: g.to_x! + (b?.node.x ?? 0), y: g.to_y! + (b?.node.y ?? 0), title: b ? flat(b.node.title) || null : null } } : {}) }
   }
 
   add(me: User, scheme: unknown, p: { text?: any; files?: string[]; mark?: unknown }) {
@@ -73,7 +107,7 @@ export class Talks {
         this.db.prepare('INSERT INTO screens(id, title, grp, sort, base) VALUES (?,?,?,?,?)').run(HOME, 'Общие вопросы', (this.db.prepare("SELECT grp FROM screens WHERE id = 'ui-kit'").get() as Row | undefined)?.grp ?? 'Общее', (max.s ?? 0) + 1, '')
         this.core.log(me, 'screen', HOME, { title: 'Общие вопросы' })
       }
-      return { ...this.core.addNote(me, HOME, p.text, p.files ?? [], null, undefined, undefined, p.mark, undefined, null, place), scheme: place }
+      return { ...this.core.addNote(me, HOME, p.text, p.files ?? [], null, undefined, undefined, p.mark, undefined, null, place), scheme: this.seen(place) }
     })
   }
   /** Привязать ветку к другому блоку или листу. */
@@ -85,8 +119,14 @@ export class Talks {
       if (!me.canVote && n.author !== me.id) throw new AppError(403, 'Перенести можно свою ветку')
       this.core.savePlace(id, place)
       this.core.log(me, 'note_moved', n.screen_id, { note_id: id, to_place: this.core.placeName(place) })
-      return { ok: true, scheme: place }
+      return { ok: true, scheme: this.seen(place) }
     })
+  }
+  /** Ответ на запись: у области и стрелки обычные координаты листа. */
+  private seen(p: SchemePlace) {
+    if (!p.shape) return p
+    const { lost: _, like: __, screens: ___, ...r } = this.more(p)
+    return r
   }
 
   private old(process: string, r: Row) {
@@ -126,7 +166,7 @@ export class Talks {
   }
   /** Незакрытые ветки, чьи блоки ведут на этот экран. */
   forScreen(id: string) {
-    const rows = this.db.prepare('SELECT p.*, n.text, n.author, n.at, n.resolved_at, (SELECT count(*) FROM notes r WHERE r.parent_id = n.id) replies FROM scheme_places p JOIN notes n ON n.id = p.note_id WHERE p.node IS NOT NULL AND n.resolved_at IS NULL ORDER BY n.id DESC').all() as Row[]
+    const rows = this.db.prepare('SELECT p.process, p.title, p.note_id, coalesce(p.node, g.node) node, n.text, n.author, n.at, n.resolved_at, (SELECT count(*) FROM notes r WHERE r.parent_id = n.id) replies FROM scheme_places p JOIN notes n ON n.id = p.note_id LEFT JOIN scheme_shapes g ON g.note_id = p.note_id WHERE coalesce(p.node, g.node) IS NOT NULL AND n.resolved_at IS NULL ORDER BY n.id DESC').all() as Row[]
     if (!rows.length) return []
     const cache = new Map<string, ReturnType<Processes['get']> | null>()
     return rows.filter((r) => {
@@ -137,9 +177,23 @@ export class Talks {
   /** Какие ветки потеряют блок, если записать новые схемы. */
   losses(next: Scheme[]) {
     const by = new Map(next.map((s) => [s.id, s]))
-    return (this.db.prepare('SELECT p.*, n.text FROM scheme_places p JOIN notes n ON n.id = p.note_id WHERE p.node IS NOT NULL ORDER BY p.note_id').all() as Row[]).filter((r) => { const s = by.get(r.process); return s && !isOld(r.sheet) && !this.find(s, r.node) }).map((r) => `${r.process}, «${r.title ?? r.node}»: ${String(r.text).replace(/\s+/g, ' ').slice(0, 80)}`)
+    return (this.db.prepare('SELECT p.process, p.sheet, p.title, coalesce(p.node, g.node) node, n.text FROM scheme_places p JOIN notes n ON n.id = p.note_id LEFT JOIN scheme_shapes g ON g.note_id = p.note_id WHERE coalesce(p.node, g.node) IS NOT NULL ORDER BY p.note_id').all() as Row[]).filter((r) => { const s = by.get(r.process); return s && !isOld(r.sheet) && !this.find(s, r.node) }).map((r) => `${r.process}, «${r.title ?? r.node}»: ${String(r.text).replace(/\s+/g, ' ').slice(0, 80)}`)
   }
 
+  /** Место словами: агенту и команде сервера. */
+  where(p: SchemeSpot) {
+    const at = `x ${p.x}, y ${p.y}`, inside = p.title ? ` в шаге «${p.title}»` : ` на листе «${p.sheet}»`
+    if (p.lost) return p.lost
+    if (p.kind === 'area') return `область${inside}: ${at}, ширина ${p.w}, высота ${p.h}`
+    if (p.kind === 'arrow') return `стрелка от ${p.title ? `«${p.title}»` : at} к ${p.to!.title ? `«${p.to!.title}»` : `x ${p.to!.x}, y ${p.to!.y}`}`
+    if (p.kind === 'point') return `точка${inside}: ${at}`
+    return p.title ? `шаг «${p.title}»` : p.x === null ? 'вся схема' : `место на листе «${p.sheet}»`
+  }
+  /** Ветки процесса строками для команды plan talks: и на схеме, и в прототипе. */
+  rows(process: string) {
+    const all = this.of(process), who = (id: string) => this.core.users.get(id)?.name ?? id
+    return [all, ...all.cards].flatMap((c) => c.notes.filter((n) => !n.parent_id).map((n) => ({ id: n.id, author: who(n.author), where: n.scheme ? this.where(n.scheme) : `прототип, экран №${c.id}`, text: flat(n.text).slice(0, 60) || 'комментарий удалён', replies: c.notes.filter((r) => r.parent_id === n.id).length, done: !!n.resolved_at, keep: n.issue ? 'это замечание' : n.decision ? 'есть решение' : null }))).sort((a, b) => a.id - b.id)
+  }
   /** Схема текстом для агента. */
   text(id: string) {
     const s = this.processes.get(id), all = this.of(id), notes = all.notes.filter((n) => !n.parent_id && !n.resolved_at)
@@ -156,8 +210,8 @@ export class Talks {
         ...ids.map((x) => `${x.id} | ${by.get(x.id)?.title} | ${this.processes.pieces.current(x.id) ? 'есть' : 'нет'} | ${by.get(x.id)?.state === 'accepted' ? 'согласовано' : by.get(x.id)?.has_spec ? 'не согласовано' : 'нет ТЗ'}`), `Запуск процесса: ${this.link}/#/schemes/${encodeURIComponent(id)}/p-`)
     }
     if (s.notes.length) out.push('\n## Пояснения', ...s.notes.map((n) => `${n.code}. ${n.title}. ${n.text}`))
-    out.push(`\n## Незакрытые ветки: ${notes.length}`, ...notes.map((n) => `note_id ${n.id}, ${n.scheme!.lost ?? (n.scheme!.title ? `шаг «${n.scheme!.title}»` : n.scheme!.x === null ? 'вся схема' : `место на листе «${n.scheme!.sheet}»`)}, ${this.core.users.get(n.author)?.name ?? n.author}: ${flat(n.text)}`))
-    const spots = all.cards.flatMap((c) => c.notes.filter((n) => !n.parent_id && !n.resolved_at).map((n) => `note_id ${n.id}, экран №${c.id}${n.place!.state ? `, состояние ${n.place!.state}` : ''}, ${this.core.users.get(n.author)?.name ?? n.author}: ${flat(n.text)}`))
+    out.push(`\n## Незакрытые ветки: ${notes.length}`, ...notes.map((n) => `note_id ${n.id}, ${this.where(n.scheme!)}, ${this.core.users.get(n.author)?.name ?? n.author}: ${flat(n.text)}`))
+    const spots = all.cards.flatMap((c) => c.notes.filter((n) => !n.parent_id && !n.resolved_at).map((n) => `note_id ${n.id}, экран №${c.id}${n.place!.state ? `, состояние ${n.place!.state}` : ''}, ${n.place!.w ? 'область' : 'точка'} ${percent(n.place!.x)} по ширине, ${n.place!.y >= 10 ? `${Math.round((n.place!.y - 10) * 1000)} px от верха окна` : `${percent(n.place!.y)} по высоте`}, ${this.core.users.get(n.author)?.name ?? n.author}: ${flat(n.text)}`))
     if (spots.length) out.push(`\n## Незакрытые места в прототипе: ${spots.length}`, ...spots)
     const themes = all.themes.filter((t) => t.state !== 'closed')
     if (themes.length) out.push(`\n## Общие темы: ${themes.length}`, ...themes.map((t) => `topic_id ${t.id}, ${t.title}`))

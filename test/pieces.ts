@@ -39,7 +39,9 @@ export async function site(hubDir: string, dbPath = ':memory:', extra: Record<st
   }
   const call = async (who: string | null, method: string, path: string, body?: unknown) => {
     const raw = Buffer.isBuffer(body)
-    const r = await fetch(base + path, { method, redirect: 'manual', headers: { ...(who ? heads[who] : { origin }), ...(body !== undefined && !raw ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : raw ? (body as any) : JSON.stringify(body) })
+    // чтение повторяем раз: простаивавшее соединение сервер мог закрыть как раз сейчас
+    const send = () => fetch(base + path, { method, redirect: 'manual', headers: { ...(who ? heads[who] : { origin }), ...(body !== undefined && !raw ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : raw ? (body as any) : JSON.stringify(body) })
+    const r = await send().catch((e) => { if (method !== 'GET') throw e; return send() })
     const t = r.headers.get('content-type')?.includes('json') ? await r.json() : Buffer.from(await r.arrayBuffer())
     return { status: r.status, body: t as any, headers: r.headers }
   }

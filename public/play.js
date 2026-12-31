@@ -76,20 +76,20 @@ export default function play(K) {
     const where = h('small', { cls: 'mute' })
     let at = null
     const stop = () => { at = null; box.hidden = true; start.setAttribute('aria-pressed', 'false'); me.send({ mark: false }) }
-    const start = h('button', { cls: 'btn sm', type: 'button', 'aria-pressed': 'false', onclick: () => { if (start.getAttribute('aria-pressed') === 'true') return stop(); start.setAttribute('aria-pressed', 'true'); me.send({ mark: true }); if (small()) me.el.classList.add('folded'); toast('Коснитесь места на экране') } }, ic('pin'), 'Комментировать')
+    const start = h('button', { cls: 'btn sm', type: 'button', 'aria-pressed': 'false', onclick: () => { if (start.getAttribute('aria-pressed') === 'true') return stop(); start.setAttribute('aria-pressed', 'true'); me.send({ mark: true }); if (small()) me.el.classList.add('folded'); toast('Коснитесь места на экране или обведите его') } }, ic('pin'), 'Комментировать')
     me.tools.append(start)
     box.append(where, text, h('div', { cls: 'row' }, h('button', { cls: 'btn pri', type: 'submit' }, 'Отправить'), h('button', { cls: 'btn', type: 'button', onclick: stop }, 'Отмена')))
     box.addEventListener('submit', act(async () => {
-      const r = await api('POST', `/screens/${encodeURIComponent(at.id)}/notes`, { text: text.value, place: { build: me.build.n, state: at.state, x: at.x, y: at.y } })
+      const r = await api('POST', `/screens/${encodeURIComponent(at.id)}/notes`, { text: text.value, place: { build: me.build.n, state: at.state, x: at.x, y: at.y, w: at.w, h: at.h } })
       text.value = ''; stop(); toast(`Комментарий записан: №${at?.id ?? me.at.id}`)
       return r
     }))
     me.el.append(box)
     me.more = (d) => {
-      if (!d.mark || typeof d.mark.id !== 'string' || ![d.mark.x, d.mark.y].every((x) => typeof x === 'number' && x >= 0 && x <= 1)) return
+      if (!d.mark || typeof d.mark.id !== 'string' || ![d.mark.x, d.mark.y].every((x) => typeof x === 'number' && x >= 0 && x <= 20)) return
       if (start.getAttribute('aria-pressed') !== 'true') return
       if (!S.list.some((s) => s.id === d.mark.id)) return toast('Такого экрана на платформе нет')
-      at = { id: d.mark.id, state: String(d.mark.state ?? ''), x: d.mark.x, y: d.mark.y }
+      at = { id: d.mark.id, state: String(d.mark.state ?? ''), x: d.mark.x, y: d.mark.y, w: d.mark.w, h: d.mark.h }
       where.textContent = `№${at.id}${byName(me, at)}. Сборка ${me.build.n}`
       box.hidden = false
       text.focus()
@@ -101,7 +101,7 @@ export default function play(K) {
     const s = await api('GET', `/screens/${encodeURIComponent(id)}`)
     const n = s.notes.find((x) => x.id === note)
     if (!n?.place) return toast('Этого комментария больше нет')
-    me.send({ pin: { x: n.place.x, y: n.place.y } })
+    me.send({ pin: { x: n.place.x, y: n.place.y, w: n.place.w, h: n.place.h } })
     me.el.append(h('div', { cls: 'pnote' }, h('small', { cls: 'mute' }, `${name(n.author)}, ${K.when(n.at)}`), h('p', null, n.text), h('div', { cls: 'row' }, h('a', { cls: 'btn sm', href: `${url(id)}/note-${n.id}` }, ic('talk'), 'К обсуждению'), h('button', { cls: 'btn sm', type: 'button', onclick: (e) => { e.currentTarget.closest('.pnote').remove(); me.send({ mark: false }) } }, 'Скрыть'))))
   }
 

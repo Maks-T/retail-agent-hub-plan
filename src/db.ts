@@ -79,6 +79,10 @@ export function openDb(path: string): Db {
     CREATE TABLE IF NOT EXISTS note_places (note_id INTEGER PRIMARY KEY, build INTEGER NOT NULL, state TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL);
     -- место указали в ширине планшета. Отдельно: колонок в прежние таблицы не добавляем
     CREATE TABLE IF NOT EXISTS wide_places (note_id INTEGER PRIMARY KEY);
+    -- область в прототипе: ширина и высота, угол лежит в note_places
+    CREATE TABLE IF NOT EXISTS area_places (note_id INTEGER PRIMARY KEY, w REAL NOT NULL, h REAL NOT NULL);
+    -- область, стрелка и точка внутри блока: x и y от угла блока node, без него от угла листа. at_x, at_y: что записано в scheme_places
+    CREATE TABLE IF NOT EXISTS scheme_shapes (note_id INTEGER PRIMARY KEY, kind TEXT NOT NULL, node TEXT, x INTEGER NOT NULL, y INTEGER NOT NULL, w INTEGER, h INTEGER, to_node TEXT, to_x INTEGER, to_y INTEGER, at_x INTEGER NOT NULL, at_y INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS scheme_places (note_id INTEGER PRIMARY KEY, process TEXT NOT NULL, sheet TEXT NOT NULL, node TEXT, title TEXT, x INTEGER, y INTEGER);
     CREATE TABLE IF NOT EXISTS views (piece TEXT NOT NULL, screen_id TEXT NOT NULL, state TEXT NOT NULL, side TEXT NOT NULL, theme TEXT NOT NULL, sha TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (piece, screen_id, state, side, theme));
     CREATE TABLE IF NOT EXISTS prototypes (n INTEGER PRIMARY KEY, sha TEXT NOT NULL, why TEXT NOT NULL, author TEXT NOT NULL, at TEXT NOT NULL);

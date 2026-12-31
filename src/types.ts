@@ -44,10 +44,12 @@ export type FileRef = { sha: string; name: string; mime: string; size: number }
 /** Что это за тема: ask вопрос, fix исправить, gap после кнопки action нет экрана. to: куда кнопка ведёт теперь, done: экран уже указан или не нужен. */
 export type Mark = { kind: 'ask' | 'fix' | 'gap'; action?: string; link_id?: number | null; to?: string | null; done?: boolean }
 /** Место на экране собранного прототипа: доли ширины и высоты страницы. */
-export type Place = { build: number; state: string; x: number; y: number; side?: 'tablet' }
+export type Place = { build: number; state: string; x: number; y: number; side?: 'tablet'; /** Область: ширина и высота долями страницы. */ w?: number; h?: number }
 /** Место на схеме процесса. node: блок, без него точка x, y или весь лист. title: название блока на день комментария. */
-export type SchemePlace = { process: string; sheet: string; node: string | null; title: string | null; x: number | null; y: number | null }
-export type SchemeSpot = SchemePlace & { lost: string | null; like: { node: string; sheet: string; title: string }[]; screens: string[] }
+export type SchemePlace = { process: string; sheet: string; node: string | null; title: string | null; x: number | null; y: number | null; shape?: Shape }
+/** Отметка на схеме сложнее точки. x и y от угла блока node, без него от угла листа: блок сдвинули, отметка едет с ним. */
+export type Shape = { kind: 'point' | 'area' | 'arrow'; node: string | null; x: number; y: number; w: number | null; h: number | null; to_node: string | null; to_x: number | null; to_y: number | null }
+export type SchemeSpot = SchemePlace & { lost: string | null; like: { node: string; sheet: string; title: string }[]; screens: string[]; /** Готовые координаты листа. */ kind?: Shape['kind']; w?: number; h?: number; to?: { x: number; y: number; title: string | null } }
 export type Note = { id: number; place: Place | null; scheme: SchemeSpot | null; /** На какое сообщение ветки отвечает, если не просто продолжает её. */ quote: number | null; mark: Mark | null; spot: Spot | null; screen_id: string; text: string; author: string; at: string; edited_at: string | null; files: FileRef[]; parent_id: number | null; resolved_at: string | null; resolved_by: string | null; issue: string | null; state: string | null; urgent: number | null; doer: string | null; ed_n: number | null; reactions: Record<string, string>; ref: SpecRef | null; decision: Decision | null; shots: ShotsOffer | null; suggest: { suggest: string; state: 'waiting' | 'added' | 'declined'; by?: string } | null }
 /** Предложенный снимок: текущий остаётся на месте, пока не решит владелец прототипа. phone и tablet: только те стороны, что меняют; old: что стояло тогда. */
 export type ShotsOffer = { phone?: string; tablet?: string; old: { phone: string | null; tablet: string | null }; kit_n: number | null; state: 'waiting' | 'taken' | 'declined'; by?: string; at?: string; n?: number; reason?: string; changed?: boolean }

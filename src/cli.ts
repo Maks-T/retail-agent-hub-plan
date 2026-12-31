@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline/promises'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { Auth } from './auth.ts'
-import { backup, clean, summary } from './clean.ts'
+import { backup, clean, dropThreads, summary } from './clean.ts'
 import { config, loadUsers } from './config.ts'
 import { Core } from './core.ts'
 import { openDb } from './db.ts'
@@ -146,6 +146,22 @@ try {
     if (lost.length) console.log(`\nЭти ветки потеряют свой блок. Они останутся, привязать их к другому можно на странице «Процессы»:\n${lost.map((x) => `  ${x}`).join('\n')}`)
     if (arg === 'yes') processes.save(schemes)
     console.log(arg === 'yes' ? '\nСхемы записаны' : '\nЭто проверка, ничего не записано. Записать: та же команда и слово yes в конце')
+  } else if (cmd === 'talks' && sub) {
+    const core = new Core(db, [...users.values()]), talks = new Talks(core, new Processes(core, new Pieces(core, new Files(config.hubDir)), config.hubDir))
+    const list = talks.rows(sub), show = (l: typeof list) => l.map((x) => `  ${x.id}  ${x.author}, ${x.where}: ${x.text}${x.replies ? `. Ответов: ${x.replies}` : ''}${x.done ? '. Решена' : ''}`).join('\n')
+    const go = rest.at(-1) === 'yes', names = go ? rest.slice(0, -1) : rest
+    if (!arg) console.log(list.length ? `Веток: ${list.length}\n${show(list)}\n\nУдалить: plan talks ${sub} remove номера через пробел` : 'Веток нет')
+    else if (arg !== 'remove' || !names.length || names.some((x) => !/^\d+$/.test(x))) throw new Error(`Перечислите номера: plan talks ${sub} remove 91 92`)
+    else {
+      const pick = [...new Set(names.map(Number))].map((n) => { const x = list.find((q) => q.id === n); if (!x) throw new Error(`Ветки ${n} в ${sub} нет. Ничего не удалено`); if (x.keep) throw new Error(`Ветку ${n} эта команда не удаляет: ${x.keep}. Ничего не удалено`); return x })
+      console.log(`${go ? 'Удалено' : 'Будет удалено'} веток: ${pick.length}, ответов: ${pick.reduce((a, x) => a + x.replies, 0)}\n${show(pick)}`)
+      if (!go) console.log(`\nНичего не изменилось. Удалить: plan talks ${sub} remove ${pick.map((x) => x.id).join(' ')} yes`)
+      else {
+        const copy = backup(core, config.dbPath)
+        dropThreads(core, users.get('maxim') ?? core.voters()[0], pick.map((x) => x.id))
+        console.log(`\nКопия базы до удаления: ${copy}\nВернуть всё, как было (более поздняя работа пропадёт):\nsystemctl stop plan-app && cat ${copy} > ${config.dbPath} && systemctl start plan-app`)
+      }
+    }
   } else if (cmd === 'load') {
     await load(config, db, auth, console.log, arg === 'yes' || sub === 'yes')
   } else if (cmd === 'guide' && sub) {
@@ -168,6 +184,7 @@ try {
   npm run cli -- blocks                    блоки из «Ведомости» и «Спринтов» в план: показать, с yes перенести
   npm run cli -- processes clean           убрать листы «Как в прототипе» и комментарии на них: показать, с yes убрать
   npm run cli -- load [yes]                показать, чьи предложения и голоса заменит папка inbox; с yes занести в платформу файлы из папки inbox хаба: таблицы, ui-kit.html, кусочки pieces/34/…, ТЗ specs/34.json
+  npm run cli -- talks П1                  ветки схемы и прототипа: номер, автор, место; talks П1 remove 91 92: что удалится, с yes удалить
   npm run cli -- screen delete <номер>     удалить тестовый экран со всем содержимым
   npm run cli -- clean <номер>             очистить обсуждения экрана, ТЗ останется
   npm run cli -- token list                список токенов
