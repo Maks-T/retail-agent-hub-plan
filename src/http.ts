@@ -274,7 +274,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     }
 
     if (key === 'GET /builds') { const b = builds.last(); return json(res, 200, { ready: await builds.ready(), guest: isGuest(me), last: b && buildView(b, me, via), list: builds.list() }) }
-    if (key === 'POST /builds') { const b = await body(req); const r = await builds.make(me, b.draft === undefined ? undefined : String(b.draft)); return json(res, 200, { fresh: r.fresh, build: buildView(r.build, me, via) }) }
+    if (key === 'POST /builds') { const b = await body(req); if (b.check !== undefined) return json(res, 200, await builds.check(me, String(b.check))); const r = await builds.make(me, b.draft === undefined ? undefined : String(b.draft)); return json(res, 200, { fresh: r.fresh, build: buildView(r.build, me, via) }) }
     const bm = p.match(/^\/builds\/(\d+)(\/publish)?$/)
     if (bm && req.method === 'GET' && !bm[2]) return json(res, 200, buildView(builds.get(Number(bm[1])), me, via))
     if (bm?.[2] && req.method === 'POST') return json(res, 200, buildView(builds.publish(me, Number(bm[1]), (await body(req)).on !== false), me, via))

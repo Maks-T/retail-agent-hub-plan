@@ -166,7 +166,7 @@ export class Pieces {
   }
 
   /** Новая редакция с изменённым кусочком. files меняет файлы целиком (null удаляет), edits правит текст точечно. */
-  save(me: User, id: string, p: { base_n?: number; files?: Row; edits?: Row[]; replace?: boolean; spec?: unknown; why?: string }) {
+  save(me: User, id: string, p: { base_n?: number; files?: Row; edits?: Row[]; replace?: boolean; spec?: unknown; why?: string; dry_run?: boolean }) {
     if (isGuest(me)) throw new AppError(403, 'Кусочки меняют участники проекта. Напишите предложение комментарием')
     if (!isScreen(id) && !SHARED.includes(id)) throw new AppError(400, 'Кусочки бывают у экранов с номером, ui-kit, app и data')
     const own = id === APP || id === DATA
@@ -184,6 +184,7 @@ export class Pieces {
     if (problems.length) throw new PieceError(problems)
     const data = zip([...next].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, d]) => ({ name, data: d })), null)
     const changed = [...new Set([...old.keys(), ...next.keys()])].filter((f) => !old.has(f) || !next.has(f) || !old.get(f)!.equals(next.get(f)!))
+    if (p.dry_run === true) return { dry_run: true, ok: true, changed_files: changed }
     if (!changed.length && p.spec === undefined) return { unchanged: true, n: last?.n ?? 0 }
     const ref = this.files.store(data, `${id}.zip`, 'application/zip')
     const why = p.why?.trim() || `Кусочек прототипа: ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` и ещё ${changed.length - 5}` : ''}`
@@ -244,7 +245,7 @@ export class Pieces {
     if (name === undefined) return { n: p.n, accepted: p.accepted, components: d.components.map((c) => ({ name: c.name, props: c.props, about: c.about.split('\n')[0] })), classes: [...d.classes].sort() }
     const c = d.components.find((x) => x.name === name)
     if (!c) throw new AppError(404, `Компонента «${name}» нет. Есть: ${d.components.map((x) => x.name).join(', ') || 'пусто'}`)
-    return { n: p.n, accepted: p.accepted, ...c }
+    return { n: p.n, accepted: p.accepted, ...c, ...(c.code.length > PART ? { code: undefined, hint: `Код длинный: get_piece с id "ui-kit" и file "${c.file}"` } : {}) }
   }
 }
 

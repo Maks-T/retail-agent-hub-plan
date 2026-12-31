@@ -108,6 +108,16 @@ export class Builds {
     }
     return { build: await run, fresh }
   }
+  /** Проверка без сохранения: запреты рядом с нынешними общими кусочками и пробная сборка. */
+  async check(me: User, id: string) {
+    if (isGuest(me)) throw new AppError(403, 'Проверяют кусочки участники проекта')
+    const p = this.pieces.current(id, true)
+    if (!p) throw new AppError(409, 'У этой карточки ещё нет кусочка: проверять нечего')
+    const problems = this.pieces.check(id, this.pieces.read(p.sha))
+    let built: string | null = null
+    const broken = problems.length ? [] : await this.queue(() => this.call(0, this.compose(id))).then((r) => r.broken, (e) => { if (e.status !== 422 && e.status !== 503) throw e; built = e.message; return [] })
+    return { check: true, id, n: p.n, ok: !problems.length && !broken.length && !built, problems, broken, ...(built ? { error: built } : {}) }
+  }
   /** Опубликованная сборка хранится всегда. */
   publish(me: User, n: number, on: boolean) {
     if (!me.human || !me.canVote) throw new AppError(403, 'Публикуют сборку люди с правом голоса')
