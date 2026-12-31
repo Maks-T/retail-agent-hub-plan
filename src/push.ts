@@ -183,10 +183,10 @@ export class Push {
   private message(e: Event): Message {
     const d = e.data as Row
     const s = e.screen_id && (this.db.prepare('SELECT id, title FROM screens WHERE id = ?').get(e.screen_id) as Row | undefined)
-    const title = s ? (isScreen(s.id) ? `№${s.id}. ${s.title}` : s.title) : e.kind === 'groups' ? 'Схема' : e.kind === 'plan' ? 'План' : e.kind === 'table' ? 'Таблицы' : e.kind === 'prototype' ? 'Прототип' : 'Vistegra'
+    const title = s ? (isScreen(s.id) ? `№${s.id}. ${s.title}` : s.title) : e.kind === 'groups' ? 'Группы экранов' : e.kind === 'plan' ? 'Проект' : e.kind === 'table' ? 'Таблицы' : e.kind === 'prototype' ? 'Прототип' : 'Vistegra'
     const scheme = d.note_id && !e.kind.endsWith('_deleted') ? this.core.schemeLink(d.note_id) : null
     const at = e.kind.endsWith('_deleted') ? '' : d.note_id ? `/note-${d.note_id}` : d.poll_id ? `/poll-${d.poll_id}` : ''
-    const link = s ? `/#/s/${encodeURIComponent(s.id)}${at}` : e.kind === 'groups' ? '/#/flow' : e.kind === 'plan' ? '/#/plan' : e.kind === 'table' ? `/#/tables/${d.table_id}` : e.kind === 'prototype' ? (d.build ? '/#/proto' : '/#/proto/old') : '/#/news'
+    const link = s ? `/#/s/${encodeURIComponent(s.id)}${at}` : e.kind === 'groups' ? '/#/screens' : e.kind === 'plan' ? '/#/project' : e.kind === 'table' ? `/#/tables/${d.table_id}` : e.kind === 'prototype' ? (d.build ? '/#/proto' : '/#/proto/old') : '/#/news'
     const url = scheme && e.kind !== 'theme' ? `/${scheme.path}` : link
     const text = (TEXT[e.kind] ?? (() => 'новое событие'))(d)
     return { title: cut(scheme?.title ?? title, 80), body: e.kind === 'accepted' ? cut(text) : cut(`${this.core.users.get(e.actor)?.name ?? e.actor}: ${text}`), url, tag: `e${e.id}` }

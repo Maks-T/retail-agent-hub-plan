@@ -51,6 +51,8 @@ export async function schemesPage(K, path) {
   if (run.running() && run.running().process !== s.id) run.stop()
   st.of = s.id
   // адрес применяем один раз: дальше человек сам решает, что открыто
+  // адрес без экрана и блока: это схема
+  if (!at && st.at && st.at !== path) st.view = 'scheme'
   if (at && st.at !== path) {
     const note = at.match(/^note-(\d+)$/), tab = at.match(/^l-(.+)$/), pro = at.match(/^p-([^?]*)(?:\?(.*))?$/)
     const spot = note && talk.cards.map((card) => ({ card, n: card.notes.find((q) => q.id === Number(note[1])) })).find((o) => o.n)
@@ -170,7 +172,7 @@ export async function schemesPage(K, path) {
       return [h('div', { cls: 'row' }, h('h2', { cls: 'grow' }, flat(n.title)), codes.map((c) => h('span', { cls: 'tag new' }, c))), n.kind !== 'process' && n.text && h('p', null, n.text), runBtn(n),
         other && list.some((q) => q.id === other) && h('p', null, h('a', { cls: 'btn', href: `#/schemes/${encodeURIComponent(other)}` }, ic('flow'), 'Открыть эту схему')),
         n.kind !== 'process' && [h('h3', null, 'Экраны'), to.length ? h('ul', { cls: 'nowlist' }, to.map((q) => h('li', null, h('a', { href: url(q.id) }, title(q))))) : h('p', { cls: 'mute small' }, 'Экрана у этого шага нет')],
-        lost.length > 0 && h('p', { cls: 'mute small' }, `На карте нет: ${lost.map((q) => `№${q}`).join(', ')}`),
+        lost.length > 0 && h('p', { cls: 'mute small' }, `На платформе нет: ${lost.map((q) => `№${q}`).join(', ')}`),
         s.notes.filter((q) => codes.includes(q.code)).map((q) => h('p', { cls: 'small' }, h('b', null, `${q.code}. ${q.title}. `), q.text)),
         h('h3', null, 'Обсуждение'), threads(mine.filter((q) => !q.resolved_at)), themes(talk.themes.filter((t) => t.scheme?.node === n.id)), threads(mine.filter((q) => q.resolved_at)), form(n.id, () => ({ node: n.id }))]
     }
@@ -193,7 +195,7 @@ export async function schemesPage(K, path) {
     const screenView = () => {
       const r = run.running(), id = r?.at.id, known = S.list.find((q) => q.id === id), on = id ? stepsOf(id) : []
       if (!r) return h('p', { cls: 'mute' }, 'Здесь будет шаг того экрана, который открыт в прототипе.')
-      return [h('h2', null, known ? title(known) : `Экран №${id}`), h('div', { cls: 'row' }, known && h('a', { cls: 'btn sm', href: url(id) }, ic('file'), 'Карточка экрана')),
+      return [h('h2', null, known ? title(known) : `Экран №${id}`), h('div', { cls: 'row' }, known && h('a', { cls: 'btn sm', href: url(id) }, ic('file'), 'Карточка экрана'), h('button', { cls: 'btn sm', type: 'button', onclick: markSpot }, ic('pin'), 'Указать место на экране'), r.build.screens.some((q) => q.id === id && !q.accepted) && h('span', { cls: 'tag ask' }, 'Не согласовано')),
         on.length ? on.map(({ i, n }) => h('div', { cls: 'stepof' }, h('h3', null, flat(n.title), ' ', [n.code, ...n.marks].filter(Boolean).map((c) => h('span', { cls: 'tag new' }, c))), n.text && h('p', null, n.text),
           h('button', { cls: 'btn sm', type: 'button', onclick: () => { if (i !== sheet) { sheet = i; tabs() } node = n.id; show_scheme(); now.shown.center(n.x + n.w / 2, n.y + n.h / 2); pins() } }, ic('flow'), 'Показать на схеме'),
           s.notes.filter((q) => [n.code, ...n.marks].includes(q.code)).map((q) => h('p', { cls: 'small' }, h('b', null, `${q.code}. ${q.title}. `), q.text)))) : h('p', { cls: 'mute' }, own.has(id) ? 'Экран сам назвал этот процесс, но своего шага на схеме у него нет.' : 'На этой схеме экрана нет.')]
@@ -203,12 +205,13 @@ export async function schemesPage(K, path) {
       const r = run.running(), n = play.screens.length, here = r?.build.screens.find((q) => q.id === r.at.id), all = Object.entries(here?.states ?? {})
       const got = h('button', { cls: 'btn ghost sm', type: 'button' }, `В прототипе ${piece.size} из ${n}`)
       bar.replaceChildren(...[
-        h('button', { cls: 'btn sm rback', type: 'button', onclick: show_scheme }, ic('left'), 'Схема'),
+        h('button', { cls: 'btn sm sq rback', type: 'button', 'aria-label': 'Схема', onclick: show_scheme }, ic('left')),
         r && h('b', { cls: 'cut grow', 'aria-live': 'polite' }, `№${r.at.id}. ${S.list.find((q) => q.id === r.at.id)?.title ?? ''}`), !r && h('span', { cls: 'grow' }),
         r && all.length > 1 && h('select', { 'aria-label': 'Состояние экрана', onchange: (e) => r.go(r.at.id, e.target.value) }, all.map(([k, v]) => h('option', { value: k, selected: k === r.at.state }, v))),
         piece.size < n && n ? menu(got, play.missing.map((q) => ['file', `№${q}. ${play.screens.find((y) => y.id === q).title}`, url(q)])) : n > 0 && h('span', { cls: 'small mute' }, `В прототипе все ${n}`),
         r && h('div', { cls: 'seg wideonly', role: 'group', 'aria-label': 'Ширина' }, [['phone', 'Телефон'], ['tablet', 'Планшет']].map(([k, l]) => h('button', { type: 'button', 'aria-pressed': String(st.side === k), onclick: () => { st.side = k; r.turn(k); drawBar() } }, l))),
-        r && h('button', { cls: 'btn sm', type: 'button', onclick: () => { const go = play.screens.find((q) => q.piece)?.id; st.want = { id: go, state: '' }; run.stop(); launch() } }, ic('undo'), h('span', { cls: 'wideonly' }, 'Начать заново'), h('span', { cls: 'phoneonly' }, 'Заново')),
+        r && h('button', { cls: 'btn sm', type: 'button', 'aria-label': 'Начать заново', onclick: () => { const go = play.screens.find((q) => q.piece)?.id; st.want = { id: go, state: '' }; run.stop(); launch() } }, ic('undo'), h('span', { cls: 'wideonly' }, 'Начать заново')),
+        here && !here.accepted && h('span', { cls: 'tag ask wideonly' }, 'Не согласовано'),
         phone() && h('button', { cls: 'btn sm rtalk', type: 'button', 'aria-label': 'Обсуждение', onclick: () => fold(!st.shut) }, ic('talk'), live.length ? String(live.length) : '')].flat().filter(Boolean))
     }
     /** Кнопка привела на экран другого процесса: прототип стоит, выбирает человек. */
@@ -278,7 +281,7 @@ export async function schemesPage(K, path) {
       if (f && !(node && find(node)?.n.screens.includes(at.id))) node = f.n.id
       if (st.tab === 'step') card()
     }
-    const marked = (p) => { if (!own.has(p.id) && !S.list.some((q) => q.id === p.id)) return toast('Такого экрана на карте нет'); st.place = { ...p, side: phone() ? undefined : st.side === 'tablet' ? 'tablet' : undefined }; st.tab = 'talk'; fold(false); card(); panel.querySelector('textarea')?.focus() }
+    const marked = (p) => { if (!own.has(p.id) && !S.list.some((q) => q.id === p.id)) return toast('Такого экрана на платформе нет'); st.place = { ...p, side: phone() ? undefined : st.side === 'tablet' ? 'tablet' : undefined }; st.tab = 'talk'; fold(false); card(); panel.querySelector('textarea')?.focus() }
     /** Переключатель: схема и прототип по очереди занимают одно место, панель общая. */
     const view = () => {
       const on = proto()

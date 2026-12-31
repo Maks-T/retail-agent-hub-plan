@@ -87,7 +87,7 @@ export default function play(K) {
     me.more = (d) => {
       if (!d.mark || typeof d.mark.id !== 'string' || ![d.mark.x, d.mark.y].every((x) => typeof x === 'number' && x >= 0 && x <= 1)) return
       if (start.getAttribute('aria-pressed') !== 'true') return
-      if (!S.list.some((s) => s.id === d.mark.id)) return toast('Такого экрана на карте нет')
+      if (!S.list.some((s) => s.id === d.mark.id)) return toast('Такого экрана на платформе нет')
       at = { id: d.mark.id, state: String(d.mark.state ?? ''), x: d.mark.x, y: d.mark.y }
       where.textContent = `№${at.id}${byName(me, at)}. Сборка ${me.build.n}`
       box.hidden = false

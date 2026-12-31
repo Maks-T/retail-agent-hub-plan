@@ -13,7 +13,7 @@ const DAY = 864e5, ms = (s) => Date.parse(s), iso = (t) => new Date(t).toISOStri
 const WHY = 'Этот блок нужен до запуска: его место решают Андрей и Максим. Напишите предложение на схеме процесса или в обсуждении экрана'
 
 export async function projectPage(K, path) {
-  const { S, h, ic, api, act, ask, shell, toast, plural, full, url, menu, iconBtn, openDialog, refresh, agreeBlock, stageDialog, planRest, boardView, oldPlan } = K
+  const { S, h, ic, api, act, ask, shell, toast, plural, full, url, menu, iconBtn, openDialog, refresh, stageDialog, planRest, boardView, oldPlan } = K
   const p = await api('GET', '/plan'), tab = path.startsWith('/project/graph') ? 'graph' : path.startsWith('/project/board') ? 'board' : 'blocks'
   let open = Number(path.match(/^\/project\/b-(\d+)$/)?.[1]) || null
   const blocks = p.stages.some((s) => s.block), boss = S.owners?.includes(S.me.id) && !S.me.canDev
@@ -87,9 +87,9 @@ export async function projectPage(K, path) {
         h('div', { cls: 'row' }, s.block && h('span', { cls: `tag ${s.block.launch ? 'new' : ''}` }, s.block.launch ? 'До запуска' : 'После запуска'), w?.start && h('span', { cls: 'tag' }, span(w.start, w.end)), w?.lag > 0 && h('span', { cls: 'tag no' }, lagText(s)), w?.aside && !s.done && h('span', { cls: 'tag ask' }, 'Готовность не подтверждена')),
         s.block?.gives && [h('h3', null, 'Что получит магазин'), h('p', null, s.block.gives)], s.block?.ready && [h('h3', null, 'Уже работает'), h('p', null, s.block.ready)], s.note && h('p', { cls: 'mute' }, s.note),
         s.block?.depends.length > 0 && [h('h3', null, 'Ждёт'), h('p', null, s.block.depends.map((d, i) => [i > 0 && ', ', h('a', { href: `#/project/b-${d.stage_id}` }, `${d.n}. ${d.title}`), d.done && ' (готово)']))],
-        s.block?.process.length > 0 && [h('h3', null, 'Схемы'), h('div', { cls: 'row' }, s.block.process.map((x) => h('a', { cls: 'btn sm', href: `#/schemes/${encodeURIComponent(x.split(/[-.]/)[0])}` }, ic('flow'), x)))],
+        s.processes?.length > 0 && [h('h3', null, s.processes.length > 1 ? 'Процессы' : 'Процесс'), h('div', { cls: 'row' }, s.processes.map((x) => h('a', { cls: 'btn sm', href: `#/schemes/${encodeURIComponent(x.id)}` }, ic('schemes'), `${x.id}. ${x.title}`)))],
         w && [h('h3', null, 'Часы'), h('p', null, `По плану ${w.hours === null ? 'не указаны' : `${num(w.hours)} ч`}. ${w.spent === null ? 'Потраченные ещё не вносили.' : `Потрачено ${num(w.spent)}, осталось ${num(w.left)} ч.`}`, w.base && h('span', { cls: 'mute' }, ` Исходный план: ${span(...w.base)}.`))], form,
-        h('h3', null, `Экраны: ${s.screens.length}`), agreeBlock(s), h('ul', { cls: 'pscreens' }, s.screens.map((x) => h('li', { cls: 'row' }, h('a', { cls: 'grow', href: url(x.id) }, full(x)), h('span', { cls: `tag ${x.dev === 'done' || x.state === 'accepted' ? 'ok' : x.questions || (!x.has_spec && !x.do_not_build) ? 'ask' : ''}` }, x.do_not_build ? 'не делаем' : x.questions ? 'есть вопрос' : !x.has_spec ? 'нет ТЗ' : x.dev === 'done' ? 'готов' : x.state === 'accepted' ? 'согласован' : 'ждёт согласия')))),
+        h('h3', null, `Экраны: ${s.screens.length}`), S.me.canVote && s.screens.some((x) => S.list.find((y) => y.id === x.id)?.waits_me) && h('p', { cls: 'small' }, h('a', { href: '#/review' }, 'Согласование'), ' идёт по процессам.'), h('ul', { cls: 'pscreens' }, s.screens.map((x) => h('li', { cls: 'row' }, h('a', { cls: 'grow', href: url(x.id) }, full(x)), h('span', { cls: `tag ${x.dev === 'done' || x.state === 'accepted' ? 'ok' : x.questions || (!x.has_spec && !x.do_not_build) ? 'ask' : ''}` }, x.do_not_build ? 'не делаем' : x.questions ? 'есть вопрос' : !x.has_spec ? 'нет ТЗ' : x.dev === 'done' ? 'готов' : x.state === 'accepted' ? 'согласован' : 'ждёт согласия')))),
         S.me.canVote && h('button', { cls: 'btn', type: 'button', onclick: () => stageDialog(p, extra.get(s.stage_id), save) }, ic('edit'), 'Изменить блок'))
     }
     const hoursForm = (s) => {

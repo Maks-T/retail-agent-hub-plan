@@ -113,13 +113,10 @@ test('в браузере: согласовать блок, экран с воп
     const row = (t: string) => page.locator('.blk', { hasText: t })
     await row('2. Заказы').locator('.btitle').click()
     const card = page.locator('.pside')
-    await card.getByText('№129 есть открытый вопрос').waitFor()
+    // согласие в одном месте: на странице «Согласование», по процессам
+    await card.getByText('Согласование идёт по процессам').waitFor()
+    assert.equal(await page.getByRole('button', { name: /Согласовать/ }).count(), 0)
     assert.equal(await row('2. Заказы').locator('.hand.lock').count(), 1)
-    await card.getByRole('button', { name: 'Согласовать блок: 1 экран' }).click()
-    await page.getByRole('button', { name: 'Прочитал и согласен' }).click()
-    await page.getByText('Согласовано: 1').waitFor()
-    assert.deepEqual(s.app.core.getScreen('34').proposal!.votes.map((v: any) => v.user_id), ['vitaly'])
-    assert.equal(s.app.core.getScreen('129').proposal!.votes.length, 0)
     // форма показывает прежний текст: иначе сохранение его сотрёт
     await card.getByRole('button', { name: 'Изменить блок' }).click()
     assert.deepEqual([await page.locator('dialog [name=gives]').inputValue(), await page.locator('dialog [name=ready]').inputValue()], ['Выдача и возврат', 'Список'])

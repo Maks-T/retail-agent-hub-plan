@@ -182,6 +182,13 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     for (const p of processes.list()) if (p.id !== 'Общая' && p.id !== id) for (const x of processes.screensIn(p.id)) if (!own.has(x.id)) (other[x.id] ??= []).push({ id: p.id, title: p.title })
     return { id, screens, missing: screens.filter((x) => !x.piece).map((x) => x.id), other }
   }
+  /** Что где собрано: процессы с экранами, блоки и всё, что не попало никуда. Для «Экранов» и «Согласования». */
+  const overview = () => {
+    const live = core.listScreens().filter((s) => isScreen(s.id) && !s.skip && !s.backlog).map((s) => s.id), list = processes.list().filter((p) => p.id !== 'Общая')
+    const all = list.map(({ id, title }) => { const t = talks.of(id); return { id, title, screens: processes.screensIn(id).map((x) => x.id), talks: [t, ...t.cards].flatMap((c) => c.notes.filter((n) => !n.parent_id && !n.resolved_at)).length + t.themes.filter((x) => x.state !== 'closed').length } })
+    const used = new Set(all.flatMap((p) => p.screens)), stages = core.plan.view().stages
+    return { live, processes: all, rest: live.filter((id) => !used.has(id)), missing: processes.missing(), gaps: [...new Set(core.links.list().filter((l: any) => !l.to && !l.no_screen).map((l: any) => l.from as string))], blocks: stages.map((s) => ({ stage_id: s.stage_id, n: s.n, title: s.title, done: !!s.done, screens: s.screens.map((x: any) => x.id as string) })) }
+  }
   const buildView = (b: Build, me: User, via: string) => {
     const url = `${cfg.publicUrl}/#/play/${b.screen ? encodeURIComponent(b.screen) : ''}?build=${b.n}`
     return { ...builds.view(b), later: core.plan.afterLaunch(), url, ...(via === 'token' ? { download_url: cfg.publicUrl + auth.sign('GET', `/builds/${b.n}/raw`, me), ...(b.screen && isScreen(b.screen) ? { shots: shotsCommand(b, b.screen, me) } : {}) } : {}) }
@@ -237,7 +244,12 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       return json(res, 200, { ok: true })
     }
     if (key === 'GET /me') return json(res, 200, { me, users: [...core.users.values()], shot_owners: core.shotOwners().map((u) => u.id), seen: core.seen(me), last_event: core.events(0, 1).at(-1)?.id ?? 0, storage: hub.state, app })
-    if (key === 'GET /plan') return json(res, 200, core.plan.view(me))
+    if (key === 'GET /plan') {
+      const v = core.plan.view(me), all = processes.list().filter((p) => p.id !== 'Общая'), ids = new Map(all.map((p) => [p.id, new Set(processes.screensIn(p.id).map((x) => x.id))]))
+      // процессы блока: названные в нём, а пока их не указали, те, где есть его экраны
+      return json(res, 200, { ...v, stages: v.stages.map((s) => { const own = new Set((s.block?.process ?? []).map((c) => c.split(/[-.]/)[0])); return { ...s, processes: all.filter((p) => (own.size ? own.has(p.id) : s.screens.some((x: any) => ids.get(p.id)!.has(x.id)))).map(({ id, title }) => ({ id, title })) } }) })
+    }
+    if (key === 'GET /overview') return json(res, 200, overview())
     if (key === 'POST /plan') { const b = await body(req); return json(res, 200, core.plan.update(me, b.ops, b.why, b.dry_run === true, b.base_v)) }
     if (key === 'GET /tables') return json(res, 200, core.tables.list())
     if (key === 'POST /tables') return json(res, 201, core.tables.create(me, await body(req)))
