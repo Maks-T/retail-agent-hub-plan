@@ -162,7 +162,7 @@ main{padding-top:26px}
 .role{padding:0 8px;border:1px solid var(--line);border-radius:99px;color:var(--mute);font-size:12px;font-weight:500;line-height:19px}
 
 /* карта */
-.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}.tools select{flex:1 1 150px;width:auto}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}.tools select{flex:1 1 150px;width:auto;min-width:0;max-width:100%}
 @media(min-width:700px){.tools select{flex:0 0 200px}}
 /* разделы карты: шапка прилипает, раздел сворачивается */
 .filters{flex-wrap:nowrap;margin-bottom:12px}.filters .chips{margin:0;min-width:0}.foldall{margin-left:auto;flex:none}
