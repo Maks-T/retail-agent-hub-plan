@@ -26,6 +26,8 @@ export default function themes(K) {
   /** Новая тема. Один экран: обычная ветка, два и больше: общая тема с названием. note: готовая ветка, которую делают общей. */
   function start(ids = [], { note, text = '', title = '' } = {}) {
     ids = ids.filter((id) => id !== KIT)
+    // ветка схемы может решаться и по одному экрану шага
+    const min = note?.scheme ? 1 : 2
     const head = h('input', { maxLength: 200, value: title || null, placeholder: 'Коротко, например «Как передать резерв курьеру»' })
     const area = !note && h('textarea', { required: true, rows: 4, maxLength: 10000, placeholder: 'Опишите вопрос. @ позвать участника, # сослаться на экран', 'aria-label': 'Сообщение' })
     if (area) area.value = text
@@ -34,16 +36,16 @@ export default function themes(K) {
     const draw = () => {
       const many = ids.length > 1
       headBox.hidden = !many && !note; head.required = many
-      hint.textContent = many ? `Обсуждение и решение будут общими, ссылка появится на ${plural(ids.length, 'экране', 'экранах', 'экранах')}. ТЗ и голоса пока не меняются.` : note ? 'Добавьте хотя бы ещё один экран.' : ids.length ? 'Если вопрос касается нескольких экранов, добавьте их: решение запишете один раз для всех.' : 'Выберите один или несколько экранов.'
+      hint.textContent = note?.scheme && ids.length ? 'Решение попадёт в ТЗ этих экранов обычной новой редакцией.' : many ? `Обсуждение и решение будут общими, ссылка появится на ${plural(ids.length, 'экране', 'экранах', 'экранах')}. ТЗ и голоса пока не меняются.` : note ? 'Добавьте хотя бы ещё один экран.' : ids.length ? 'Если вопрос касается нескольких экранов, добавьте их: решение запишете один раз для всех.' : 'Выберите один или несколько экранов.'
       go.textContent = note ? 'Сделать общей' : many ? 'Начать обсуждение' : 'Создать'
-      go.disabled = note ? !many : !ids.length
+      go.disabled = note ? ids.length < min : !ids.length
     }
     const d = open('wide', h('form', { onsubmit: act(async () => {
       if (note) { await api('POST', `/notes/${note.id}/theme`, { title: head.value, screens: ids }); d.close(); location.hash = `#/t/${note.id}`; return }
       if (ids.length > 1) { const r = await api('POST', '/themes', { title: head.value, screens: ids, text: area.value }); d.close(); location.hash = `#/t/${r.topic_id}`; return }
       const r = await api('POST', `/screens/${encodeURIComponent(ids[0])}/notes`, { text: area.value })
       d.close(); location.hash = `${url(ids[0])}/note-${r.note_id}`
-    }) }, h('h2', null, note ? 'Обсудить вместе с другими экранами' : 'Новая тема'), h('div', { cls: 'f' }, h('span', null, 'Экраны'), picker(ids, note ? [ids[0]] : [], draw)), headBox, area && h('label', { cls: 'f' }, h('span', null, 'Сообщение'), withNames(area)), hint, h('div', { cls: 'row dlgend' }, go, close(() => d))))
+    }) }, h('h2', null, note ? 'Обсудить вместе с другими экранами' : 'Новая тема'), h('div', { cls: 'f' }, h('span', null, 'Экраны'), picker(ids, note && !note.scheme ? [ids[0]] : [], draw)), headBox, area && h('label', { cls: 'f' }, h('span', null, 'Сообщение'), withNames(area)), hint, h('div', { cls: 'row dlgend' }, go, close(() => d))))
     draw()
     const first = headBox.hidden ? area : head
     first?.focus()

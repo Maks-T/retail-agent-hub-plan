@@ -14,6 +14,7 @@ import { PieceError, Pieces } from './pieces.ts'
 import { Push } from './push.ts'
 import { Views } from './views.ts'
 import { Processes } from './processes.ts'
+import { Talks } from './talks.ts'
 import { board } from './board.ts'
 import { appVersion } from './version.ts'
 import { toCsv, toTsv } from './tables.ts'
@@ -43,6 +44,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const builds = new Builds(core, pieces, cfg.dbPath && cfg.dbPath !== ':memory:' ? join(dirname(cfg.dbPath), 'builds') : join(cfg.hubDir, '.git-ignored-tmp', 'builds'), cfg.buildSocket ?? '')
   const views = new Views(core, files, pieces, builds)
   const processes = new Processes(core, pieces, cfg.hubDir)
+  const talks = new Talks(core, processes)
   const hub = new Hub(core, cfg.hubDir, cfg.gitPush)
   const push = new Push(core, cfg.publicUrl)
   const live = new Set<ServerResponse>()
@@ -189,6 +191,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   }
 
   const linkTo = (id: string, at = '') => `${cfg.publicUrl}/#/s/${encodeURIComponent(id)}${at && `/${at}`}`
+  const noteLink = (id: string, note: number) => { const l = core.schemeLink(note); return l ? `${cfg.publicUrl}/${l.path}` : linkTo(id, `note-${note}`) }
   /** Где упомянули экран. Агенту хватит последних двадцати. */
   const citedLinks = (id: string) => core.cited(core.getScreen(id).id).slice(0, 20).map((c) => ({ ...c, link: c.theme_id ? `${cfg.publicUrl}/#/t/${c.theme_id}` : linkTo(c.screen_id, `${c.kind}-${c.id}`) }))
   const placeUrl = (id: string, n: any) => `${cfg.publicUrl}/#/play/${encodeURIComponent(id)}?${n.place.state ? `state=${n.place.state}&` : ''}build=${n.place.build}&note=${n.id}`
@@ -300,6 +303,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (key === 'PUT /views') return json(res, 201, views.take(me, int(q.get('build'), 'build'), q.get('screen') ?? '', await raw(req, 41 << 20)))
     if (key === 'GET /processes') return json(res, 200, processes.list())
     const pm = p.match(/^\/processes\/([^/]{1,40})$/)
+    const pt = p.match(/^\/processes\/([^/]{1,40})\/(notes|text)$/)
+    if (pt && req.method === 'GET') { const id = decodeURIComponent(pt[1]); return json(res, 200, pt[2] === 'notes' ? talks.of(id) : { text: talks.text(id) }) }
     if (pm && req.method === 'GET') return json(res, 200, processes.get(decodeURIComponent(pm[1])))
     if (key === 'GET /pieces') return json(res, 200, pieces.list({ process: q.get('process') ?? undefined }))
     if (key === 'GET /kit') return json(res, 200, pieces.kit(q.get('name') ?? undefined))
@@ -309,13 +314,13 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       let id: string
       try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
       const k = `${req.method} ${m[2] ?? ''}`
-      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), looks: views.pairs(core.getScreen(id).id), steps: processes.stepsOf(core.getScreen(id).id), walk: walkTo(id) })
+      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id), scheme_talks: talks.forScreen(core.getScreen(id).id).map((x) => ({ ...x, link: noteLink('', x.note_id) })) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), looks: views.pairs(core.getScreen(id).id), steps: processes.stepsOf(core.getScreen(id).id), scheme_talks: talks.forScreen(core.getScreen(id).id), walk: walkTo(id) })
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
       if (k === 'GET /piece') return json(res, 200, { ...pieces.view(id, { file: q.get('file') ?? undefined, part: q.get('part') ? int(q.get('part'), 'part') : undefined, n: q.get('n') ? int(q.get('n'), 'n') : undefined }), link: linkTo(id) })
       if (k === 'POST /piece') return json(res, 201, { ...pieces.save(me, id, await body(req)), link: linkTo(id) })
       if (k === 'POST /answer') { const r = core.answer(me, id, await body(req)); return json(res, 200, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
-      if (k === 'POST /notes') { const b = await body(req); const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to, b.about, b.spot, b.mark, b.quote, builds.place(b.place, id)); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
+      if (k === 'POST /notes') { const b = await body(req); if (b.scheme && !b.reply_to) { const r = talks.add(me, b.scheme, b); return json(res, 201, { ...r, link: noteLink(id, r.note_id) }) } const r = core.addNote(me, id, b.text, b.files ?? [], b.reply_to, b.about, b.spot, b.mark, b.quote, builds.place(b.place, id)); return json(res, 201, { ...r, link: noteLink(id, r.note_id) }) }
       if (k === 'POST /shots') { const r = core.suggestShots(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `note-${r.note_id}`) }) }
       if (k === 'POST /polls') { const r = core.createPoll(me, id, await body(req)); return json(res, 201, { ...r, link: linkTo(id, `poll-${r.poll_id}`) }) }
       if (k === 'POST /dev') return json(res, 200, core.setDev(me, id, (await body(req)).status))
@@ -380,12 +385,12 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (m && req.method === 'POST') { const b = await body(req); return json(res, 200, m[2] === 'theme' ? core.themes.turn(me, Number(m[1]), b) : core.themes.accept(me, Number(m[1]), b.take)) }
     if (key === 'GET /marks') {
       const kind = q.get('kind') || undefined, screen = q.get('screen') || undefined
-      const list = core.marks({ kind, screen, author: q.get('author') || undefined }).map((x) => ({ ...x, link: linkTo(x.screen_id, `note-${x.note_id}`) }))
+      const list = core.marks({ kind, screen, author: q.get('author') || undefined }).map((x) => ({ ...x, link: noteLink(x.screen_id, x.note_id) }))
       const spec = q.get('spec') === '1' && (!kind || kind === 'ask') ? core.listScreens().filter((s) => s.questions > 0 && (!screen || s.id === screen)).map((s) => ({ screen_id: s.id, title: s.title, questions: core.baseOf(s.id)!.spec.ask })) : undefined
       return json(res, 200, { marks: list, spec_questions: spec })
     }
     if (key === 'GET /topics') return json(res, 200, core.topics(q.get('q') ?? ''))
-    if (key === 'GET /mentions') return json(res, 200, core.mentions(me).map((x) => (via === 'token' ? { ...x, link: linkTo(x.screen_id, `note-${x.note_id}`) } : x)))
+    if (key === 'GET /mentions') return json(res, 200, core.mentions(me).map((x) => (via === 'token' ? { ...x, path: undefined, link: noteLink(x.screen_id, x.note_id) } : x)))
     m = p.match(/^\/notes\/(\d+)\/resolve$/)
     if (m && req.method === 'POST') return json(res, 200, core.resolveNote(me, Number(m[1]), (await body(req)).resolved))
     m = p.match(/^\/notes\/(\d+)\/done$/)
@@ -399,7 +404,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       return json(res, 200, m[2] === 'vote' ? core.answerPoll(me, Number(m[1]), b.choices) : core.closePoll(me, Number(m[1])))
     }
     m = p.match(/^\/notes\/(\d+)$/)
-    if (m && req.method === 'PATCH') { const b = await body(req); return json(res, 200, b.mark !== undefined ? core.markNote(me, Number(m[1]), b.mark) : core.editNote(me, Number(m[1]), b.text)) }
+    if (m && req.method === 'PATCH') { const b = await body(req); return json(res, 200, b.scheme !== undefined ? talks.move(me, Number(m[1]), b.scheme) : b.mark !== undefined ? core.markNote(me, Number(m[1]), b.mark) : core.editNote(me, Number(m[1]), b.text)) }
     throw new AppError(404, 'Нет такого адреса')
   }
 
@@ -442,5 +447,5 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     await new Promise((r) => { server.close(r); server.closeIdleConnections() })
     await hub.close()
   }
-  return { server, core, auth, files, pieces, builds, views, processes, hub, push, close }
+  return { server, core, auth, files, pieces, builds, views, processes, talks, hub, push, close }
 }

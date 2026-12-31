@@ -104,11 +104,12 @@ export class Themes {
     })
     return {
       id: n.id as number, home: n.screen_id as string, title: t.title, state: this.state(n, t), author: n.author as string, at: n.at as string, resolved_at: n.resolved_at as string | null, resolved_by: n.resolved_by as string | null,
-      decision: t.decision, draft: t.draft, past: t.past, screens, notes: this.core.notesIn(n.id), polls: this.core.pollsIn(n.id),
+      scheme: this.core.schemeOf(n.id), decision: t.decision, draft: t.draft, past: t.past, screens, notes: this.core.notesIn(n.id), polls: this.core.pollsIn(n.id),
     }
   }
 
-  private ids(list: unknown) {
+  /** min 1 бывает только у ветки схемы: её дом «общие», а решать можно и по одному экрану шага. */
+  private ids(list: unknown, min = 2) {
     if (!Array.isArray(list)) throw new AppError(400, 'screens: список номеров экранов')
     const ids = [...new Set(list.map((x) => {
       if (SHARED.includes(x)) throw new AppError(400, x === KIT ? 'UI kit обсуждают на его странице: он и так касается всех экранов' : 'Общий кусочек прототипа обсуждают на его карточке')
@@ -116,7 +117,7 @@ export class Themes {
       if (!s) throw new AppError(404, `Экрана №${x} нет`)
       return s.id as string
     }))]
-    if (ids.length < 2) throw new AppError(400, 'Для общей темы нужны хотя бы два экрана')
+    if (ids.length < min) throw new AppError(400, min > 1 ? 'Для общей темы нужны хотя бы два экрана' : 'Укажите хотя бы один экран')
     if (ids.length > MAX) throw new AppError(400, `В одной теме не больше ${MAX} экранов: разделите вопрос`)
     return ids
   }
@@ -149,7 +150,8 @@ export class Themes {
       if (n.issue) throw new AppError(400, 'Это замечание к приложению: у него свой ход работы')
       if (n.shots) throw new AppError(400, 'Здесь решают о снимке одного экрана')
       if (n.decision) throw new AppError(409, 'По этой ветке уже решили')
-      const screens = this.ids([n.screen_id, ...(Array.isArray(p.screens) ? p.screens : [])])
+      const scheme = this.core.schemePlace(id), more = Array.isArray(p.screens) ? p.screens : []
+      const screens = scheme ? this.ids(more.filter((x) => x !== n.screen_id), 1) : this.ids([n.screen_id, ...more])
       this.save(id, { title, screens, decision: null, draft: null, past: [] })
       this.db.prepare('UPDATE notes SET resolved_at = NULL, resolved_by = NULL WHERE id = ?').run(id)
       this.core.log(me, 'theme', n.screen_id, { note_id: id, title, screens, text: n.text.slice(0, 200), from_note: true })
@@ -180,7 +182,7 @@ export class Themes {
           if (t.decision) delete t.decision.points[x]
           changes.push(`убран ${this.name(x)}`)
         }
-        const next = this.ids([...t.screens, ...((p.add as unknown[]) ?? [])])
+        const next = this.ids([...t.screens, ...((p.add as unknown[]) ?? [])], this.core.schemePlace(id) ? 1 : 2)
         for (const x of next) if (!t.screens.includes(x)) {
           changes.push(`добавлен ${this.name(x)}`)
           if (t.decision) t.decision.points[x] = null

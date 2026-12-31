@@ -14,6 +14,7 @@ import { Files } from './files.ts'
 import { readSchemes } from './penpot.ts'
 import { Pieces } from './pieces.ts'
 import { Processes } from './processes.ts'
+import { Talks } from './talks.ts'
 
 const [cmd, sub, arg, ...rest] = process.argv.slice(2)
 mkdirSync(dirname(config.dbPath), { recursive: true })
@@ -113,7 +114,10 @@ try {
     for (const s of schemes) console.log(`${s.id}. ${s.title}: ${s.sheets.map((x) => `«${x.title}» шагов ${x.nodes.filter((n) => n.kind === 'step').length}, стрелок ${x.edges.length}`).join('; ')}`)
     if (warnings.length) console.log(`\nНе понял, проверьте в Penpot:\n${warnings.map((w) => `  ${w}`).join('\n')}`)
     const core = new Core(db, [...users.values()])
-    if (arg === 'yes') new Processes(core, new Pieces(core, new Files(config.hubDir)), config.hubDir).save(schemes)
+    const processes = new Processes(core, new Pieces(core, new Files(config.hubDir)), config.hubDir)
+    const lost = new Talks(core, processes).losses(schemes)
+    if (lost.length) console.log(`\nЭти ветки потеряют свой блок. Они останутся, привязать их к другому можно на странице «Процессы»:\n${lost.map((x) => `  ${x}`).join('\n')}`)
+    if (arg === 'yes') processes.save(schemes)
     console.log(arg === 'yes' ? '\nСхемы записаны' : '\nЭто проверка, ничего не записано. Записать: та же команда и слово yes в конце')
   } else if (cmd === 'load') {
     await load(config, db, auth)

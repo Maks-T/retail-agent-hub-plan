@@ -65,7 +65,7 @@ const TEXT: Record<string, (d: any) => string> = {
   proposed: (d) => `предложение, редакция ${d.n}${d.why ? `: ${d.why}` : ''}`,
   vote: (d) => (d.vote === 'yes' ? `согласие с ТЗ, редакция ${d.n}` : `против редакции ${d.n}: ${d.reason}`), vote_back: () => 'голос отозван',
   accepted: (d) => (d.skip ? 'все согласились: экран не делаем' : `все согласились, действует редакция ${d.n}`), rejected: (d) => `отклонена редакция ${d.n}: ${d.reason}`,
-  note: (d) => d.text || 'приложены файлы', note_edit: () => 'комментарий исправлен', note_deleted: () => 'комментарий удалён', talk_deleted: () => 'обсуждения экрана очищены',
+  note: (d) => d.text || 'приложены файлы', note_edit: () => 'комментарий исправлен', note_moved: (d) => `ветка перенесена: ${d.to_place}`, note_deleted: () => 'комментарий удалён', talk_deleted: () => 'обсуждения экрана очищены',
   note_resolved: (d) => `обсуждение закрыто: ${d.text || 'комментарий'}`, note_reopened: (d) => `обсуждение снова открыто: ${d.text || 'комментарий'}`,
   react: (d) => (d.reaction ? `${{ yes: 'согласен', no: 'не согласен', seen: 'принято к сведению' }[d.reaction as string]}: «${d.text}»` : 'реакция убрана'),
   shots: (d) => `предложен новый снимок: ${d.text}`, shots_set: (d) => (d.take ? `снимок заменён: ${d.text}` : `снимок не подошёл: ${d.reason}`),
@@ -184,10 +184,12 @@ export class Push {
     const d = e.data as Row
     const s = e.screen_id && (this.db.prepare('SELECT id, title FROM screens WHERE id = ?').get(e.screen_id) as Row | undefined)
     const title = s ? (isScreen(s.id) ? `№${s.id}. ${s.title}` : s.title) : e.kind === 'groups' ? 'Схема' : e.kind === 'plan' ? 'План' : e.kind === 'table' ? 'Таблицы' : e.kind === 'prototype' ? 'Прототип' : 'Vistegra'
+    const scheme = d.note_id && !e.kind.endsWith('_deleted') ? this.core.schemeLink(d.note_id) : null
     const at = e.kind.endsWith('_deleted') ? '' : d.note_id ? `/note-${d.note_id}` : d.poll_id ? `/poll-${d.poll_id}` : ''
-    const url = s ? `/#/s/${encodeURIComponent(s.id)}${at}` : e.kind === 'groups' ? '/#/flow' : e.kind === 'plan' ? '/#/plan' : e.kind === 'table' ? `/#/tables/${d.table_id}` : e.kind === 'prototype' ? '/#/proto' : '/#/news'
+    const link = s ? `/#/s/${encodeURIComponent(s.id)}${at}` : e.kind === 'groups' ? '/#/flow' : e.kind === 'plan' ? '/#/plan' : e.kind === 'table' ? `/#/tables/${d.table_id}` : e.kind === 'prototype' ? '/#/proto' : '/#/news'
+    const url = scheme && e.kind !== 'theme' ? `/${scheme.path}` : link
     const text = (TEXT[e.kind] ?? (() => 'новое событие'))(d)
-    return { title: cut(title, 80), body: e.kind === 'accepted' ? cut(text) : cut(`${this.core.users.get(e.actor)?.name ?? e.actor}: ${text}`), url, tag: `e${e.id}` }
+    return { title: cut(scheme?.title ?? title, 80), body: e.kind === 'accepted' ? cut(text) : cut(`${this.core.users.get(e.actor)?.name ?? e.actor}: ${text}`), url, tag: `e${e.id}` }
   }
   event(e: Event) {
     const people = this.db.prepare('SELECT DISTINCT user_id FROM push_subs').all() as Row[]

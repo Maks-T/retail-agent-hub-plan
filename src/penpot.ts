@@ -75,6 +75,8 @@ function notes(id: string, list: { s: Row; b: Box }[], kids: (s: Row) => Row[], 
   const texts = list.filter((x) => x.s.type === 'text').map((x) => ({ ...x, t: textOf(x.s) }))
   const below = (b: Box) => texts.filter((x) => x.b.y > b.y + 4 && x.b.y < b.y + 60 && Math.abs(x.b.x - b.x) < 4).sort((p, q) => p.b.y - q.b.y)[0]?.t.text ?? ''
   for (const x of texts) {
+    // на общей схеме номер пометки: просто цифра слева от заголовка
+    if (/^Номер \d+$/.test(x.s.name) && /^\d{1,2}$/.test(x.t.text)) { const t = texts.find((q) => q !== x && q.b.x > x.b.x + x.b.w && q.b.x < x.b.x + x.b.w + 40 && Math.abs(q.b.y - x.b.y) < 16); if (t) out.push({ code: `${id}-${x.t.text}`, title: t.t.text, text: below(t.b) }) }
     const m = x.t.text.match(/^(П\d+-[НИВ]\d+)\s+(.+)$/s)
     if (m) out.push({ code: m[1], title: m[2].trim(), text: below(x.b) })
   }
@@ -94,14 +96,14 @@ function sheet(id: string, f: Row, kids: (s: Row) => Row[], warnings: string[]):
   const node = (s: Row, kind: SchemeNode['kind'], x: Partial<SchemeNode>, look: Row = s) => out.nodes.push({ id: s.id.slice(-12), kind, code: null, marks: [], title: '', text: '', tag: '', screens: [], ...at(box(s)), fill: fill(look), stroke: stroke(look), ...x })
   const circles: { b: Box; code: string }[] = []
   const arrows: Row[] = []
-  const free: { b: Box; t: ReturnType<typeof textOf> }[] = []
+  const free: { name: string; b: Box; t: ReturnType<typeof textOf> }[] = []
   const list = kids(f)
   const plates = list.filter((s) => s.type === 'rect' && !stroke(s) && s.name === 'Подложка подписи').map(box)
   for (const s of list) {
     const inner = kids(s), names = new Set(inner.map((c) => c.name))
     const get = (n: string) => { const c = inner.find((q) => q.name === n); return c ? textOf(c).text : '' }
     if (s.type === 'path' && s.name === 'Стрелка') arrows.push(s)
-    else if (s.type === 'text') free.push({ b: box(s), t: textOf(s) })
+    else if (s.type === 'text') free.push({ name: s.name, b: box(s), t: textOf(s) })
     else if (s.type === 'rect' && stroke(s)) node(s, 'group', {})
     else if (s.type !== 'frame') continue
     else if (names.has('Название') && names.has('Верх')) {
@@ -123,6 +125,7 @@ function sheet(id: string, f: Row, kids: (s: Row) => Row[], warnings: string[]):
   }
   // на общей схеме блок это прямоугольник, а надписи лежат поверх него
   for (const x of free) {
+    if (/^Номер \d+$/.test(x.name) && /^\d{1,2}$/.test(x.t.text)) { circles.push({ b: x.b, code: x.t.text }); continue }
     const b = at(x.b), mid: Point = [x.b.x + x.b.w / 2, x.b.y + x.b.h / 2]
     const g = out.nodes.find((n) => n.kind === 'group' && inside([mid[0] - o.x, mid[1] - o.y], n))
     if (g) {
@@ -157,7 +160,7 @@ function join(out: Sheet, arrows: Row[], o: Box, where: string, warnings: string
   }).filter((p) => p.pts.length > 1)
   // подпись стоит на линии или у места, где стрелку прервали
   const on = (p: Point[], b: Box) => p.slice(1).some((q, i) => { const a = p[i]; for (let t = 0; t <= 1; t += 0.05) if (inside([a[0] + (q[0] - a[0]) * t, a[1] + (q[1] - a[1]) * t], b, 6)) return true; return false })
-  for (const l of out.labels) { if (/^[НИВ]\d+$/.test(l.text)) continue; const hit = parts.filter((p) => on(p.pts, l)); for (const p of hit) p.label = [p.label, l.text].filter(Boolean).join(', ') }
+  for (const l of out.labels) { if (/^[НИВ]?\d{1,2}$/.test(l.text)) continue; const hit = parts.filter((p) => on(p.pts, l)); for (const p of hit) p.label = [p.label, l.text].filter(Boolean).join(', ') }
   const nearest = (p: Point) => out.nodes.map((n) => ({ n, d: away(p, n) })).filter((x) => x.d <= NEAR).sort((a, b) => a.d - b.d)[0]?.n ?? null
   const used = new Set<Part>()
   for (const p of parts) {

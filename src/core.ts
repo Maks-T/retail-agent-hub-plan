@@ -9,7 +9,7 @@ import { Links } from './links.ts'
 import { Themes } from './themes.ts'
 import { Groups } from './groups.ts'
 import { History } from './history.ts'
-import { isScreen, type Mark, isGuest, APP, AppError, DATA, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Place, type Spot, type Decision, type ShotsOffer } from './types.ts'
+import { isScreen, type Mark, isGuest, APP, AppError, DATA, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Place, type SchemePlace, type SchemeSpot, type Spot, type Decision, type ShotsOffer } from './types.ts'
 
 type Row = Record<string, any>
 type Screen = { id: string; title: string; grp: string; priority: number | null; sort: number; base: string; dev: DevStatus; spec_changed: boolean }
@@ -262,7 +262,7 @@ export class Core {
   }
   private noteView(n: Row): Note {
     const { theme, ...x } = n
-    return { ...x, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), place: this.placeOf(n.id), decision: this.decision(n), mark: this.markOf(n), shots: this.offer(n), suggest: n.parent_id && theme ? JSON.parse(theme) : null } as Note
+    return { ...x, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), place: this.placeOf(n.id), scheme: this.schemeOf(n.id), decision: this.decision(n), mark: this.markOf(n), shots: this.offer(n), suggest: n.parent_id && theme ? JSON.parse(theme) : null } as Note
   }
   private markOf(n: Row): Mark | null {
     if (!n.mark) return null
@@ -271,6 +271,28 @@ export class Core {
     const l = m.link_id ? (this.db.prepare('SELECT to_id, no_screen FROM links WHERE id = ?').get(m.link_id) as Row | undefined) : null
     // связь указали, убрали или решили, что экран не нужен: пробела больше нет
     return { ...m, to: l?.to_id ?? null, done: !!m.link_id && (!l || !!l.to_id || !!l.no_screen) }
+  }
+  /** Подставляет Talks: жив ли блок и какие у него экраны. */
+  schemeMore: ((p: SchemePlace) => SchemeSpot) | null = null
+  schemePlace(id: number): SchemePlace | null {
+    const r = this.db.prepare('SELECT process, sheet, node, title, x, y FROM scheme_places WHERE note_id = ?').get(id) as Row | undefined
+    return r ? ({ ...r } as SchemePlace) : null
+  }
+  schemeOf(id: number): SchemeSpot | null {
+    const p = this.schemePlace(id)
+    return p && (this.schemeMore?.(p) ?? { ...p, lost: null, like: [], screens: [] })
+  }
+  savePlace(id: number, p: SchemePlace) {
+    this.db.prepare('INSERT OR REPLACE INTO scheme_places VALUES (?,?,?,?,?,?,?)').run(id, p.process, p.sheet, p.node, p.title, p.x, p.y)
+  }
+  placeName(p: SchemePlace) {
+    return `${p.process === 'Общая' ? 'Общая схема' : p.process}, ${p.title ? `«${p.title}»` : p.x === null ? 'вся схема' : 'место на схеме'}`
+  }
+  /** Ветка схемы: подпись и адрес вместо карточки «общие». */
+  schemeLink(note: number): { title: string; path: string } | null {
+    const n = this.db.prepare('SELECT parent_id FROM notes WHERE id = ?').get(note) as Row | undefined
+    const p = n && this.schemePlace(n.parent_id ?? note)
+    return p ? { title: this.placeName(p), path: `#/schemes/${encodeURIComponent(p.process)}/note-${note}` } : null
   }
   private placeOf(id: number): Place | null {
     const r = this.db.prepare('SELECT build, state, x, y FROM note_places WHERE note_id = ?').get(id) as Row | undefined
@@ -322,7 +344,7 @@ export class Core {
     const rows = this.db.prepare("SELECT n.*, s.title FROM notes n JOIN screens s ON s.id = n.screen_id WHERE n.mark IS NOT NULL AND n.parent_id IS NULL AND n.resolved_at IS NULL AND n.issue IS NULL AND n.theme IS NULL AND (n.text <> '' OR n.files <> '[]') ORDER BY n.id DESC").all() as Row[]
     return rows.filter((n) => (!q.screen || n.screen_id === q.screen) && (!q.author || n.author === q.author)).map((n) => ({ n, m: this.markOf(n)! })).filter(({ m }) => !m.done && (!q.kind || m.kind === q.kind)).map(({ n, m }) => {
       const replies = this.db.prepare("SELECT author, text, at FROM notes WHERE parent_id = ? AND text <> '' ORDER BY id").all(n.id) as Row[]
-      return { note_id: n.id as number, screen_id: n.screen_id as string, title: n.title as string, kind: m.kind, action: m.action, text: n.text as string, author: n.author as string, at: n.at as string, files: (JSON.parse(n.files) as FileRef[]).length, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, replies: replies.length, last: replies.length ? { ...replies.at(-1)! } : null }
+      return { note_id: n.id as number, screen_id: n.screen_id as string, title: (this.schemeLink(n.id)?.title ?? n.title) as string, scheme: this.schemeOf(n.id), kind: m.kind, action: m.action, text: n.text as string, author: n.author as string, at: n.at as string, files: (JSON.parse(n.files) as FileRef[]).length, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, replies: replies.length, last: replies.length ? { ...replies.at(-1)! } : null }
     })
   }
   private offer(n: Row): ShotsOffer | null {
@@ -459,7 +481,7 @@ export class Core {
       const own = theme ? theme.screens : [n.screen_id as string]
       const refs = refsIn(list.map((x) => x.text).join('\n'), has).filter((x) => !own.includes(x))
       if (!fits(own, refs, [theme?.title ?? '', titles.get(n.screen_id), ...list.map((x) => x.text)].join(' '))) return []
-      return { refs, kind: theme ? 'theme' : 'note', theme, id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, mark: n.issue || n.theme ? null : this.markOf(n), shots: n.shots ? (JSON.parse(n.shots) as ShotsOffer).state : null, voted: [] as string[] }
+      return { scheme: this.schemeOf(n.id), refs, kind: theme ? 'theme' : 'note', theme, id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, mark: n.issue || n.theme ? null : this.markOf(n), shots: n.shots ? (JSON.parse(n.shots) as ShotsOffer).state : null, voted: [] as string[] }
     })
     const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).flatMap((p) => {
       const votes = this.pollVotes(p.id)
@@ -514,7 +536,7 @@ export class Core {
         const root = n?.parent_id ? (this.db.prepare('SELECT * FROM notes WHERE id = ?').get(n.parent_id) as Row) : n
         if (!root) return e
         const last = this.decision(root)
-        return { ...e, about: { ref: JSON.parse(root.ref ?? 'null') as SpecRef | null, spot: JSON.parse(root.spot ?? 'null') as Spot | null, theme: root.theme ? (JSON.parse(root.theme).title as string) : null, theme_id: root.theme ? (root.id as number) : null, topic: n!.parent_id ? (root.text as string).slice(0, 200) : null, decision: e.kind === 'note_resolved' && last ? last.text : null, offer: e.kind.startsWith('shots') && root.shots ? (JSON.parse(root.shots) as ShotsOffer) : null } }
+        return { ...e, about: { scheme: this.schemeLink(d.note_id), ref: JSON.parse(root.ref ?? 'null') as SpecRef | null, spot: JSON.parse(root.spot ?? 'null') as Spot | null, theme: root.theme ? (JSON.parse(root.theme).title as string) : null, theme_id: root.theme ? (root.id as number) : null, topic: n!.parent_id ? (root.text as string).slice(0, 200) : null, decision: e.kind === 'note_resolved' && last ? last.text : null, offer: e.kind.startsWith('shots') && root.shots ? (JSON.parse(root.shots) as ShotsOffer) : null } }
       }
       const ed = Number.isInteger(d.n) ? all(e.screen_id).find((x) => x.n === d.n) : undefined
       if (!ed) return e
@@ -883,7 +905,7 @@ export class Core {
   }
 
   /** Ответы лежат одним уровнем: ответ на ответ попадает в ту же ветку. */
-  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown, spot?: unknown, mark?: unknown, quote?: unknown, at?: Place | null) {
+  addNote(me: User, screen: string, body: string, files: string[] = [], reply_to?: number | null, about?: unknown, spot?: unknown, mark?: unknown, quote?: unknown, at?: Place | null, scheme?: SchemePlace) {
     return this.tx(() => {
       if (at && reply_to) throw new AppError(400, 'Место в прототипе указывают у новой темы, а не у ответа')
       const m = mark === undefined || mark === null ? null : (mark as Mark)
@@ -892,7 +914,10 @@ export class Core {
       if (m?.kind === 'gap' && typeof m.action === 'string' && m.action.trim() && !String(body ?? '').trim()) body = `Не хватает экрана после «${m.action.trim()}»`
       const ref = about === undefined || about === null ? null : this.refTo(screen, about, reply_to)
       const place = spot === undefined || spot === null ? null : this.spotOn(screen, spot, reply_to)
-      const { to: _, ...r } = this.noteIn(me, screen, body, files, reply_to)
+      const { to, ...r } = this.noteIn(me, screen, body, files, reply_to, true)
+      if (scheme) this.savePlace(r.note_id, scheme)
+      // событие пишем после места: уведомление сразу ведёт на схему
+      this.log(me, 'note', this.note(r.note_id).screen_id, { note_id: r.note_id, text: this.note(r.note_id).text.slice(0, 200), files: files.length, to: to.length ? to : undefined, reply_to: this.note(r.note_id).parent_id ?? undefined })
       if (place) this.db.prepare('UPDATE notes SET spot = ? WHERE id = ?').run(JSON.stringify(place), r.note_id)
       if (at) this.db.prepare('INSERT INTO note_places VALUES (?,?,?,?,?)').run(r.note_id, at.build, at.state, at.x, at.y)
       if (ref) this.db.prepare('UPDATE notes SET ref = ? WHERE id = ?').run(JSON.stringify(ref), r.note_id)
@@ -1007,7 +1032,7 @@ export class Core {
 
   /** Обращения, на которые человек или агент ещё не ответил. */
   mentions(me: User) {
-    return (this.db.prepare('SELECT n.id note_id, n.screen_id, s.title, n.author, n.at, n.text FROM mentions m JOIN notes n ON n.id = m.note_id JOIN screens s ON s.id = n.screen_id WHERE m.user_id = ? AND (m.done_at IS NULL OR (? AND json_extract(n.shots, \'$.state\') = \'waiting\')) ORDER BY n.id').all(me.id, me.human && this.ownsShots(me) ? 1 : 0) as Row[]).map((r) => ({ ...r })) as { note_id: number; screen_id: string; title: string; author: string; at: string; text: string }[]
+    return (this.db.prepare('SELECT n.id note_id, n.screen_id, s.title, n.author, n.at, n.text FROM mentions m JOIN notes n ON n.id = m.note_id JOIN screens s ON s.id = n.screen_id WHERE m.user_id = ? AND (m.done_at IS NULL OR (? AND json_extract(n.shots, \'$.state\') = \'waiting\')) ORDER BY n.id').all(me.id, me.human && this.ownsShots(me) ? 1 : 0) as Row[]).map((r) => { const l = this.schemeLink(r.note_id); return { ...r, ...(l && { title: l.title, path: l.path }) } }) as { note_id: number; screen_id: string; title: string; author: string; at: string; text: string; path?: string }[]
   }
   mentionDone(me: User, note: number) {
     this.db.prepare('UPDATE mentions SET done_at = ? WHERE note_id = ? AND user_id = ? AND done_at IS NULL').run(this.now(), note, me.id)

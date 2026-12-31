@@ -5,6 +5,8 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
+import { readSchemes } from '../src/penpot.ts'
+import { penpot, process1 } from './penpot.ts'
 import { ORDER, site, USERS } from './pieces.ts'
 
 const old = process.env.OLD_PLAN && resolve(process.env.OLD_PLAN)
@@ -23,6 +25,7 @@ async function run(dbPath: string, hubDir: string) {
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`, authorization = `Bearer ${app.auth.addToken('agent-maxim')}`
   for (const p of ['/health', '/api/screens', '/api/screens/34', '/api/screens/data', '/api/plan', '/api/prototype', '/api/export', '/api/events', '/api/topics']) assert.equal((await fetch(base + p, { headers: { authorization } })).status, 200, p)
   const u = (id: string) => app.core.users.get(id)
+  assert.ok(app.core.getScreen('общие').notes.some((n: any) => n.text === 'Ветка схемы'))
   const r = app.core.propose(u('andrey'), '41', { base_n: app.core.getScreen('41').latest_n, spec: { goal: `Правка из прежней версии ${Date.now()}` }, why: 'проверка' })
   for (const id of ['vitaly', 'andrey', 'maxim']) app.core.vote(u(id), r.edition_id, 'yes')
   assert.ok(app.core.getScreen('41').actual)
@@ -41,6 +44,8 @@ test('прежняя версия работает на новой базе и �
   const parts = JSON.stringify(s.app.builds.compose())
   s.app.core.db.prepare("INSERT INTO builds VALUES (1, 'main', NULL, 'k', ?, '{}', '[]', 1, 1, 'maxim', '2026-12-31T00:00:00.000Z')").run(parts)
   s.app.core.addNote(s.app.core.users.get('maxim')!, '34', 'Место', [], null, undefined, undefined, undefined, undefined, { build: 1, state: 'paid', x: 0.5, y: 0.5 })
+  s.app.processes.save(readSchemes(penpot({ 'П1. Заказ': process1() })).schemes)
+  const talk = s.app.talks.add(s.app.core.users.get('maxim')!, { process: 'П1', step: 'П1-И5' }, { text: 'Ветка схемы' }).note_id
   const plan = (ops: object[]) => s.app.core.plan.update(s.app.core.users.get('maxim')!, ops)
   plan([{ op: 'add', title: 'Прежний', screens: ['34'] }])
   plan([{ op: 'archive' }])
@@ -54,6 +59,7 @@ test('прежняя версия работает на новой базе и �
   // вернулись на новую: кусочки на месте, правка прежней версии тоже
   s = await site(hub, db)
   for (const id of ORDER) assert.ok(s.app.pieces.current(id), id)
+  assert.equal(s.app.core.schemeOf(talk)!.title, 'Выдача и оплата')
   assert.deepEqual([s.app.core.plan.blocks()[0].key, s.app.core.plan.archive()[0].title, s.app.builds.last()!.n, s.app.core.getScreen('34').notes[0].place!.state], ['orders', 'Прежний', 1, 'paid'])
   assert.match(s.app.core.getScreen('41').actual!.spec.goal, /прежней версии/)
   await s.app.close()

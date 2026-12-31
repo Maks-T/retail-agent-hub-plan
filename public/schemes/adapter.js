@@ -82,16 +82,47 @@ export function drawing(CB, sheet) {
   return doc
 }
 
-/** Показывает схему. pick получает id блока. Стили библиотеки страница вставить не даёт, поэтому подключаем их листом стилей. */
-export function show(CB, el, sheet, pick) {
+/** При этом масштабе мелкий текст блока ещё читается. */
+const READ = 0.72
+/**
+ * Показывает схему. pick получает id блока, moved зовётся при каждом сдвиге и увеличении.
+ * Стили библиотеки страница вставить не даёт, поэтому подключаем их листом стилей.
+ * Поставить вид библиотека не умеет: меняем её поле view. Версия закреплена, проверка в test/schemes.test.ts.
+ */
+export function show(CB, el, sheet, pick, moved) {
   const styles = new CSSStyleSheet()
-  const viewer = new CB.CadViewer(el, drawing(CB, sheet), { fitMargin: 12, maxZoom: 12 })
+  const viewer = new CB.CadViewer(el, drawing(CB, sheet), { fitMargin: 16, maxZoom: 14 })
   const css = [...el.querySelectorAll('style')].map((s) => s.textContent).join('\n').replace(/@(import|font-face)[^;{]*(\{[^}]*\}|;)/g, '')
   const bold = viewer.result?.layerClasses?.get?.('Жирный')
   styles.replaceSync(`#scheme{${css}${bold ? `.${bold}{font-weight:700}` : ''} [data-id]{cursor:pointer}}`)
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, styles]
-  // на телефоне схема целиком нечитаема: начинаем с её начала крупнее
-  if (el.clientWidth < 600) viewer.zoomBy(3, { x: 12, y: el.clientHeight / 2 })
-  viewer.on((e) => { if (e.type === 'select' && e.id) pick(e.id) })
-  return { viewer, close() { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== styles); viewer.destroy() } }
+  const scale = () => viewer.size.width / viewer.view.width
+  const set = (v) => { viewer.view = v; viewer.applyView() }
+  /** Схема не помещается так, чтобы её прочесть: открываем с начала пути. */
+  const open = () => {
+    if (scale() >= READ) return
+    const s = viewer.size, a = sheet.nodes.find((n) => n.kind === 'start') ?? sheet.nodes[0]
+    if (a) set({ x: Math.max(0, a.x - 40), y: Math.max(0, a.y + a.h / 2 - s.height / READ / 2), width: s.width / READ, height: s.height / READ })
+  }
+  open()
+  // при новом размере библиотека держит середину, а нам нужно прежнее место у левого верхнего края
+  let size = viewer.size, kept = viewer.view
+  viewer.on((e) => {
+    if (e.type === 'select' && e.id) return pick(e.id)
+    if (e.type !== 'view') return
+    if (viewer.size.width !== size.width || viewer.size.height !== size.height) {
+      size = viewer.size
+      return set({ ...viewer.view, x: kept.x, y: kept.y })
+    }
+    kept = viewer.view
+    moved?.()
+  })
+  return {
+    viewer, scale,
+    /** Точка листа на экране и обратно. */
+    at: (x, y) => [(x - viewer.view.x) * scale(), (y - viewer.view.y) * scale()],
+    from: (px, py) => [Math.round(viewer.view.x + px / scale()), Math.round(viewer.view.y + py / scale())],
+    center: (x, y) => set({ ...viewer.view, x: x - viewer.view.width / 2, y: y - viewer.view.height / 2 }),
+    close() { document.adoptedStyleSheets = document.adoptedStyleSheets.filter((x) => x !== styles); viewer.destroy() },
+  }
 }
