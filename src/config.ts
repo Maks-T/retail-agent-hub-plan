@@ -16,6 +16,8 @@ export const config = {
   dbPath: resolve(root, env.DB_PATH ?? 'data/plan.db'),
   hubDir: resolve(root, env.HUB_DIR ?? 'data/hub'),
   gitPush: env.GIT_PUSH === '1',
+  /** Файл-сокет службы сборки. Службы нет: платформа работает без сборки. */
+  buildSocket: env.BUILD_SOCKET ?? '/run/plan-build/build.sock',
   usersFile: resolve(root, env.USERS_FILE ?? 'config/users.json'),
 }
 export type Config = typeof config

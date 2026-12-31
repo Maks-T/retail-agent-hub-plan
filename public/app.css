@@ -628,3 +628,16 @@ input[type=search]+.chips{margin-top:12px}
 .msgacts{display:flex;flex-wrap:wrap;align-items:center;gap:4px}.react.replybtn{gap:6px;width:auto;padding:0 8px;color:var(--mute);font-size:13px}.react.replybtn:hover{color:var(--ink)}
 .quote.reply{width:fit-content;max-width:100%;margin:6px 0 2px;border-color:#b9c3d6;background:var(--side)}.quote.reply>button:first-child{padding:6px 12px}.quote.reply>button:disabled{cursor:default}.composer .quote.reply{width:auto}
 .react.replybtn{opacity:.85}
+/* собранный прототип во весь экран */
+.playing{overflow:hidden}
+#play{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;background:var(--bg)}
+#play .pbar{display:flex;flex-direction:column;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--card)}
+#play .pbar .grow{min-width:0;display:flex;flex-direction:column}
+#play .ptitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#play select{max-width:240px;min-height:36px}
+#play .pframe{position:relative;flex:1;min-height:0}
+#play iframe{display:block;width:100%;height:100%;border:0;background:#fff}
+#play.folded .pbar{display:none}
+#play .ppull{display:none;position:absolute;top:40%;right:0;z-index:2;width:28px;height:56px;padding:0;border:1px solid var(--line);border-right:0;border-radius:14px 0 0 14px;background:var(--card);color:var(--ink);opacity:.75;align-items:center;justify-content:center}
+#play.folded .ppull{display:flex}
+@media (max-width:760px){#play select{flex:1 1 40%;max-width:none}}

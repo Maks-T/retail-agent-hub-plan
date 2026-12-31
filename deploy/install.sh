@@ -151,10 +151,16 @@ if [[ -f $DATA/plan.db ]]; then
 fi
 for d in $APP $MCP; do rm -rf $d.old; [[ ! -d $d ]] || mv $d $d.old; mv $d.new $d; done
 units() {
-  for s in plan-app plan-mcp; do
-    sed "s#^ExecStart=.*#ExecStart=$NODE_DIR/bin/node src/index.ts#; s#^ProtectHome=.*#ProtectHome=true\nInaccessiblePaths=-/var/www#" /opt/$s/deploy/$s.service > /etc/systemd/system/$s.service
+  local s f
+  for s in plan-app plan-mcp plan-build; do
+    f=/opt/$s/deploy/$s.service; [[ $s != plan-build ]] || f=$APP/deploy/$s.service
+    # в прежней версии службы сборки нет
+    [[ -f $f ]] || { systemctl disable -q --now $s 2>/dev/null || true; rm -f /etc/systemd/system/$s.service; continue; }
+    sed "s#^ExecStart=[^ ]*#ExecStart=$NODE_DIR/bin/node#; s#^ProtectHome=.*#ProtectHome=true\nInaccessiblePaths=-/var/www#" "$f" > /etc/systemd/system/$s.service
   done
   systemctl daemon-reload; systemctl enable -q plan-app plan-mcp; systemctl restart plan-app plan-mcp
+  # без сборки платформа работает, поэтому её сбой обновление не отменяет
+  if [[ -f /etc/systemd/system/plan-build.service ]]; then { systemctl enable -q plan-build && systemctl restart plan-build; } || warn 'Служба сборки не запустилась: journalctl -u plan-build'; fi
 }
 healthy() { local _; for _ in $(seq 30); do curl -fs -m 2 http://127.0.0.1:8790/health >/dev/null && curl -fs -m 2 http://127.0.0.1:8791/health >/dev/null && return 0; sleep 1; done; return 1; }
 units

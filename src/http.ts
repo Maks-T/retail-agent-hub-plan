@@ -1,6 +1,6 @@
 import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { extname, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import { Auth } from './auth.ts'
 import type { Config } from './config.ts'
 import { Core } from './core.ts'
@@ -9,6 +9,7 @@ import { collect, toMarkdown, toZip } from './export.ts'
 import { Files } from './files.ts'
 import { guide, guideText } from './guide.ts'
 import { Hub } from './hub.ts'
+import { type Build, Builds } from './builds.ts'
 import { PieceError, Pieces } from './pieces.ts'
 import { Push } from './push.ts'
 import { board } from './board.ts'
@@ -24,6 +25,8 @@ const APP_CSP = "default-src 'self'; img-src 'self' blob: data:; style-src 'self
 const CODE = /^GET \/(pieces|kit|screens\/[^/]+\/piece)$/
 const GUEST = /^((PUT|POST|DELETE) \/push|POST \/(logout|seen|push\/test|links|issues|themes|themes\/\d+\/suggest|notes\/\d+\/theme|screens\/[^/]+\/(notes|polls|shots)|notes\/\d+\/(done|reaction)|polls\/\d+\/close)|PUT \/files|PATCH \/(notes|polls|issues|themes)\/\d+|DELETE \/(notes|polls)\/\d+)$/
 
+/** Прототип из кусочков: только свой код и свои картинки. Вторая политика лежит в самом файле. */
+const BUILD_CSP = "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 const SHIM = `<script>(()=>{const mk=()=>{const m=new Map;return{getItem:k=>m.has(String(k))?m.get(String(k)):null,setItem:(k,v)=>{m.set(String(k),String(v))},removeItem:k=>{m.delete(String(k))},clear:()=>m.clear(),key:i=>[...m.keys()][i]??null,get length(){return m.size}}};for(const n of['localStorage','sessionStorage'])Object.defineProperty(window,n,{value:mk(),configurable:true});const w=()=>new Promise(()=>{});try{Object.defineProperty(navigator,'serviceWorker',{configurable:true,value:{controller:null,ready:w(),register:w,getRegistration:async()=>undefined,getRegistrations:async()=>[],addEventListener(){},removeEventListener(){}}})}catch{}})()</script>`
 
 /** Путь к экрану внутри прототипа: walk.js нажимает кнопки за человека, walk.json хранит шаги для каждого экрана. */
@@ -35,6 +38,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const auth = new Auth(db, core.users)
   const files = new Files(cfg.hubDir)
   const pieces = new Pieces(core, files)
+  const builds = new Builds(core, pieces, cfg.dbPath && cfg.dbPath !== ':memory:' ? join(dirname(cfg.dbPath), 'builds') : join(cfg.hubDir, '.git-ignored-tmp', 'builds'), cfg.buildSocket ?? '')
   const hub = new Hub(core, cfg.hubDir, cfg.gitPush)
   const push = new Push(core, cfg.publicUrl)
   const live = new Set<ServerResponse>()
@@ -114,6 +118,8 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
 
   /** Адрес, по которому прототип сам дойдёт до экрана. w меняется вместе с walk.js: старую страницу браузер держит в памяти. */
   const walkTo = (id: string) => {
+    // в собранном прототипе экран открывается прямой ссылкой, шаги нужны только старому
+    if (builds.last()?.parts.some((x) => x.id === id)) return `/#/play/${encodeURIComponent(id)}`
     const p = STEPS[id] && core.prototypes()[0]
     return p ? `/files/${p.sha}?w=1#walk=${encodeURIComponent(id)}.${Buffer.from(JSON.stringify(STEPS[id])).toString('base64url')}` : null
   }
@@ -147,6 +153,22 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       return void createReadStream(path, { start: from, end: to }).on('error', () => res.destroy()).pipe(res)
     }
     res.writeHead(200, { ...head, 'content-length': size })
+    createReadStream(path).on('error', () => res.destroy()).pipe(res)
+  }
+
+  const buildView = (b: Build, me: User, via: string) => {
+    const url = `${cfg.publicUrl}/#/play/${b.screen ? encodeURIComponent(b.screen) : ''}?build=${b.n}`
+    return { ...builds.view(b), url, ...(via === 'token' ? { download_url: cfg.publicUrl + auth.sign('GET', `/builds/${b.n}/raw`, me) } : {}) }
+  }
+  /** Собранный прототип отдаём только в рамку на странице платформы: без неё переход на чужой адрес не остановить. */
+  const sendBuild = async (req: IncomingMessage, res: ServerResponse, n: number, raw: boolean) => {
+    if (!raw && req.headers['sec-fetch-dest'] !== 'iframe') { builds.get(n); return void res.writeHead(302, { location: `/#/play/?build=${n}`, 'cache-control': 'no-store', vary: 'Sec-Fetch-Dest' }).end() }
+    const path = await builds.html(n)
+    const st = statSync(path)
+    const etag = `"b${n}-${Math.round(st.mtimeMs)}"`
+    const head = { etag, vary: 'Sec-Fetch-Dest', 'cache-control': 'private, no-cache', ...(raw ? { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="vistegra-prototype-b${n}.html"` } : { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': BUILD_CSP }) }
+    if (req.headers['if-none-match'] === etag) return void res.writeHead(304, head).end()
+    res.writeHead(200, { ...head, 'content-length': st.size })
     createReadStream(path).on('error', () => res.destroy()).pipe(res)
   }
 
@@ -251,6 +273,11 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       throw new AppError(400, 'format: md, json или zip')
     }
 
+    if (key === 'GET /builds') { const b = builds.last(); return json(res, 200, { ready: await builds.ready(), guest: isGuest(me), last: b && buildView(b, me, via), list: builds.list() }) }
+    if (key === 'POST /builds') { const b = await body(req); const r = await builds.make(me, b.draft === undefined ? undefined : String(b.draft)); return json(res, 200, { fresh: r.fresh, build: buildView(r.build, me, via) }) }
+    const bm = p.match(/^\/builds\/(\d+)(\/publish)?$/)
+    if (bm && req.method === 'GET' && !bm[2]) return json(res, 200, buildView(builds.get(Number(bm[1])), me, via))
+    if (bm?.[2] && req.method === 'POST') return json(res, 200, buildView(builds.publish(me, Number(bm[1]), (await body(req)).on !== false), me, via))
     if (key === 'GET /pieces') return json(res, 200, pieces.list({ process: q.get('process') ?? undefined }))
     if (key === 'GET /kit') return json(res, 200, pieces.kit(q.get('name') ?? undefined))
 
@@ -373,6 +400,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       if (url.pathname === '/health') return json(res, 200, { ok: true })
       if (url.pathname.startsWith('/api/')) await api(req, res, url)
       else if (/^\/files\/[0-9a-f]{64}(\/raw)?$/.test(url.pathname) && req.method === 'GET') { who(req, url); sendFile(req, res, url.pathname.slice(7, 71), url.pathname.endsWith('/raw')) }
+      else if (/^\/builds\/\d+(\/raw)?$/.test(url.pathname) && req.method === 'GET') { who(req, url); await sendBuild(req, res, Number(url.pathname.split('/')[2]), url.pathname.endsWith('/raw')) }
       else page(req, res, url)
     } catch (e: any) {
       if (!(e instanceof AppError)) console.error(e)
@@ -391,5 +419,5 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     await new Promise((r) => { server.close(r); server.closeIdleConnections() })
     await hub.close()
   }
-  return { server, core, auth, files, pieces, hub, push, close }
+  return { server, core, auth, files, pieces, builds, hub, push, close }
 }

@@ -1,5 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { type ChildProcess, spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { openDb } from '../src/db.ts'
 import { createApp } from '../src/http.ts'
@@ -55,3 +57,12 @@ export async function site(hubDir: string, dbPath = ':memory:', extra: Record<st
   }
   return { app, base, call, put, latest, agree, screens, fill, heads }
 }
+
+/** Служба сборки отдельным процессом, как на сервере. */
+export async function builder(socket: string, env: Record<string, string> = {}): Promise<ChildProcess> {
+  const p = spawn(process.execPath, ['--no-warnings', join(root, 'src/build/service.ts')], { env: { PATH: process.env.PATH, BUILD_SOCKET: socket, ...env }, stdio: ['ignore', 'pipe', 'inherit'] })
+  await new Promise<void>((ok, no) => { p.stdout!.once('data', () => ok()); p.once('exit', (c) => no(new Error(`служба сборки вышла: ${c}`))) })
+  return p
+}
+/** Браузер есть не везде: без него проверки в браузере пропускаются. */
+export const chromium = (() => { try { return createRequire(import.meta.url)('playwright').chromium } catch { return null } })()

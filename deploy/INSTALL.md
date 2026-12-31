@@ -60,7 +60,7 @@ plan token revoke agent-vitaly
 ```
 
 ```bash
-journalctl -u plan-app -u plan-mcp -n 50 --no-pager
+journalctl -u plan-app -u plan-mcp -u plan-build -n 50 --no-pager
 ```
 
 ## Восстановление

@@ -887,6 +887,7 @@ async function screenPage(id) {
             shots.length > 0 && h('p', { cls: 'markhint small', role: 'status', hidden: true }, matchMedia('(pointer: coarse)').matches ? 'Коснитесь нужного места на снимке' : 'Обведите место на снимке мышью. Отменить: Esc'),
             shots.length > 0 && h('button', { cls: 'btn ghost sm markbtn', 'aria-pressed': 'false', onclick: (e) => marking(e.currentTarget.getAttribute('aria-pressed') !== 'true') }, ic('spot'), 'Отметить место'),
             id !== KIT && S.me.canVote && (ownsShots() || !shots.length) && h('button', { cls: 'btn ghost sm', onclick: () => metaDialog(s, true) }, ic('image'), shots.length ? 'Заменить снимки' : 'Добавить снимки'),
+            !isGuestMe() && ed?.piece_sha && tab === 'new' && h('button', { cls: 'btn ghost sm', onclick: act(async () => { toast('Собираю предложение'); const r = await api('POST', '/builds', { draft: id }); location.hash = `#/play/${encodeURIComponent(id)}?build=${r.build.n}` }) }, ic('proto'), 'Посмотреть предложение'),
             s.walk && h('a', { cls: 'btn ghost sm', href: s.walk, target: '_blank', rel: 'noopener' }, ic('open'), 'Открыть в прототипе'),
             id !== KIT && !ownsShots() && shots.length > 0 && h('button', { cls: 'btn ghost sm', onclick: () => suggestDialog(s) }, ic('image'), 'Предложить снимок')), isScreen(id) && linksBox(s))),
         h('div', null,
@@ -1625,7 +1626,7 @@ function evMark(e) {
 // ---------- прототип ----------
 const mb = (n) => `${(n / 1048576).toFixed(1).replace('.', ',')} МБ`
 async function protoPage() {
-  const [last, ...old] = await api('GET', '/prototype')
+  const [[last, ...old], built, kit] = await Promise.all([api('GET', '/prototype'), api('GET', '/builds'), playKit()])
   const base_n = last?.n ?? 0
   const links = (p, main) => [h('a', { cls: main ? 'btn pri' : 'btn ghost sm', href: `/files/${p.sha}`, target: '_blank', rel: 'noopener' }, ic('open'), main ? 'Открыть прототип' : 'Открыть'), h('a', { cls: main ? 'btn' : 'btn ghost sm', href: `/files/${p.sha}/raw`, download: `vistegra-prototype-v${p.n}.html` }, ic('download'), main ? `Скачать, ${mb(p.size)}` : 'Скачать')]
   const publish = (sha, title, preset) => new Promise((done) => {
@@ -1638,6 +1639,7 @@ async function protoPage() {
   })
   const choose = () => { const i = h('input', { type: 'file', accept: '.html,.htm', onchange: async () => { if (!i.files[0]) return; try { toast('Загружаю файл'); const f = await upload(i.files[0]); if (f.mime !== 'text/html') throw new Error('Прототип: один файл HTML'); await publish(f.sha, `Версия ${base_n + 1}`) } catch (e) { toast(e.message) } } }); i.click() }
   return () => shell('proto', h('div', { cls: 'row nav' }, h('h1', { cls: 'grow' }, 'Прототип'), S.me.canVote && h('button', { cls: 'btn', onclick: choose }, ic('upload'), 'Загрузить новую версию')),
+    kit.panel(built, refresh), last && built.last && h('h2', { cls: 'sub' }, 'Прежний прототип одним файлом'),
     last ? h('section', { cls: 'panel proto' }, h('div', { cls: 'row' }, h('h2', null, `Версия ${last.n}`), h('span', { cls: 'tag ok' }, ic('check'), 'Последняя')), h('div', { cls: 'post' }, avatar(last.author), h('div', { cls: 'row small' }, h('b', null, name(last.author)), h('span', { cls: 'role' }, role(last.author)), h('span', { cls: 'mute' }, when(last.at))), h('p', null, linkify(last.why))),
       h('div', { cls: 'row' }, links(last, true)), h('p', { cls: 'mute small' }, 'Прототип показывает вид и поведение. Разрабатывают по согласованному ТЗ.')) : h('div', { cls: 'empty' }, ic('proto'), 'Прототип ещё не загрузили'),
     old.length > 0 && h('section', { cls: 'panel' }, h('h2', null, ic('history'), 'Прежние версии'), old.map((p) => h('div', { cls: 'post' }, avatar(p.author), h('div', { cls: 'row small' }, h('b', null, `Версия ${p.n}`), h('span', { cls: 'mute' }, `${name(p.author)}, ${when(p.at)}`)), h('p', null, linkify(p.why)),
@@ -2130,6 +2132,10 @@ function jump(at) {
 }
 /** Чем пользуется страница «Схема»: она лежит отдельно и грузится, только когда её открыли. */
 const FLOW = { startTheme, mapSwitch, mapFilter, copyText, S, h, ic, api, act, act2, ask, combo, menu, iconBtn, openDialog, shell, toast, plural, full, url, refresh, linkDialog, redraw: () => view.render() }
+const isGuestMe = () => !!S.me.guest || (S.me.human && !S.me.canVote)
+/** Собранный прототип: грузится, когда его открыли. */
+let playing = null
+const playKit = async () => (playing ??= (await import('/play.js')).default({ S, h, ic, api, act, toast, full, url, name, when, moved: () => { oldHash = location.hash; if (view) view.key = location.hash.slice(1) } }))
 let run = 0
 async function route(keep = false) {
   if (!S.me) return
@@ -2139,6 +2145,7 @@ async function route(keep = false) {
   const y = scrollY
   if (!keep && view?.key === '/') S.scroll = y
   let render
+  if (!path.startsWith('/play')) playing?.close()
   try {
     if (m) render = await (m[2] === 'edit' && S.me.canVote ? editPage : screenPage)(decodeURIComponent(m[1]))
     else if (path === '/new' && S.me.canVote) render = await editPage(null)
@@ -2152,6 +2159,7 @@ async function route(keep = false) {
     else if (path === '/guide') render = await guidePage()
     else if (path === '/settings') render = await settingsPage()
     else if (/^\/flow(\/(all|g-(\d+|none)|s-[^/]+|p-[^/]+))?$/.test(path)) render = await (await import('/flow.js')).flowPage(FLOW, path)
+    else if (/^\/play(\/|$)/.test(path)) { await (await playKit()).open(path); render = await protoPage() }
     else if (path === '/proto') render = await protoPage()
     else if (/^\/t\/\d+(\/(note|poll)-\d+)?$/.test(path)) render = await (await themeKit()).page(path.split('/')[2])
     else if (path === '/talk') render = await talkPage()
