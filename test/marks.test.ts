@@ -44,7 +44,8 @@ const send = async (p: any, text: string) => { await win(p).locator('textarea').
 const box = (p: any) => p.evaluate((d: number[]) => { const v = document.querySelector('#scheme svg') as any, o = v.getBoundingClientRect(), [x, y, w] = v.getAttribute('viewBox').split(' ').map(Number), k = o.width / w, a = [o.left - x * k, o.top - y * k], l = Math.max(o.left, a[0]), t = Math.max(o.top, a[1]); return { x: l, y: t, width: Math.min(o.right, a[0] + d[0] * k) - l, height: Math.min(document.querySelector('.mtb')!.getBoundingClientRect().top - 8, a[1] + d[1] * k) - t } }, [s.app.processes.raw('П1').sheets[0].w, s.app.processes.raw('П1').sheets[0].h])
 const drag = async (p: any, a: number[], c: number[]) => { await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move((a[0] + c[0]) / 2, (a[1] + c[1]) / 2); await p.mouse.move(...c); await p.mouse.up() }
 /** Палец: настоящие касания, мышь здесь ни при чём. */
-const swipe = async (p: any, a: number[], c: number[]) => { const t = await p.context().newCDPSession(p), at = ([x, y]: number[]) => [{ x, y }]; await t.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(a) }); for (const k of [0.4, 0.8, 1]) await t.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at([a[0] + (c[0] - a[0]) * k, a[1] + (c[1] - a[1]) * k]) }); await t.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) }
+// с настоящей скоростью пальца: после мгновенного рывка браузер пропускает следующее нажатие
+const swipe = async (p: any, a: number[], c: number[]) => { const t = await p.context().newCDPSession(p), at = ([x, y]: number[]) => [{ x, y }]; await t.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(a) }); for (const k of [0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 1]) await new Promise((r) => setTimeout(r, 16)), await t.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at([a[0] + (c[0] - a[0]) * k, a[1] + (c[1] - a[1]) * k]) }); await new Promise((r) => setTimeout(r, 60)); await t.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await t.detach() }
 const last = () => s.app.core.getScreen('общие').notes.at(-1)!
 
 test('данные: область и стрелка держатся за блок, едут с ним, переживают хаб; неверное отклоняется', async () => {
@@ -257,4 +258,18 @@ test('агент ставит область и стрелку через add_no
   const id = (await s.call('agent-vitaly', 'POST', '/api/screens/34/notes', { text: 'В шторке', place: { build: s.app.builds.last()!.n, state: 'default', x: 0.2, y: 10.12, w: 0.5, h: 0.04 } })).body.note_id
   assert.equal(s.app.core.getScreen('34').notes.find((n) => n.id === id)!.place!.y, 10.12)
   assert.match(s.app.talks.text('П1'), /экран №34, состояние default, область 20% по ширине, 120 px от верха окна/)
+})
+
+test('меню панели не закрывается, когда приходит чужое сообщение', { skip }, async () => {
+  wipe()
+  const p = await open('maxim', 390, 1), dock = p.getByRole('toolbar', { name: 'Инструменты' })
+  await dock.getByRole('button', { name: 'Ещё инструменты' }).tap()
+  const item = p.getByRole('menuitem', { name: 'Стрелка' })
+  await item.waitFor()
+  await s.call('vitaly', 'POST', '/api/screens/общие/notes', { text: 'Чужое', scheme: { process: 'П1' } })
+  await p.waitForTimeout(900)
+  assert.equal(await item.isVisible(), true)
+  await item.tap()
+  await p.getByText('Проведите от одного места к другому', { exact: false }).first().waitFor()
+  await p.context().close()
 })

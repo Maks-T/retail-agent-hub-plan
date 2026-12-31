@@ -286,6 +286,9 @@ export function board(K, o) {
     const d = h('dialog', { onclose: () => d.remove() }, h('h2', null, 'Клавиши'), h('dl', { cls: 'keys' }, l.map(([k, t]) => [h('dt', null, k), h('dd', null, t)])), h('p', { cls: 'mute small' }, 'Работают и в русской раскладке. В полях ввода не срабатывают.')); openDialog(d)
   }
   const tools = () => {
+    // пришли свежие данные, а меню открыто: не закрываем его, перерисуем после
+    const shown = dock.querySelector(':popover-open')
+    if (shown) { if (!shown.later) { shown.later = true; shown.addEventListener('toggle', () => { shown.later = false; tools() }, { once: true }) } return }
     const undo = act('undo', m.undo.length ? `Отменить: ${m.undo.at(-1).text.toLowerCase()}` : 'Отменить', 'Ctrl+Z', () => back(m.undo, m.redo), { disabled: !m.undo.length }), redo = act('undo', m.redo.length ? `Вернуть: ${m.redo.at(-1).text.toLowerCase()}` : 'Вернуть', 'Ctrl+Shift+Z', () => back(m.redo, m.undo), { disabled: !m.redo.length, cls: 'icon redo' })
     const g = (...x) => h('span', { cls: 'tg' }, x), full = act('desktop', 'Весь экран', 'Shift+F', o.full)
     const rows = small()

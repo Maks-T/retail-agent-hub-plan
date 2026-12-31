@@ -140,7 +140,7 @@ test('путь по процессу: шаг, чужой процесс оста
   assert.equal(await inside(p).getByRole('dialog').count(), 1)
   await p.getByRole('button', { name: 'Начать заново' }).click()
   await inside(p).getByText('№101. Дрель').waitFor()
-  assert.match(decodeURIComponent(p.url()), /П1\/p-32/)
+  await p.waitForURL((u: URL) => /П1\/p-32/.test(decodeURIComponent(u.href)))
   await p.context().close()
 })
 
