@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -7,6 +7,7 @@ import { toMarkdown } from '../src/export.ts'
 import { openDb } from '../src/db.ts'
 import { Hub, restore } from '../src/hub.ts'
 import { Core } from '../src/core.ts'
+import { Pieces } from '../src/pieces.ts'
 import { unzip, zip } from '../src/zip.ts'
 import { ORDER, piece, PNG, site, type Site, USERS } from './pieces.ts'
 
@@ -198,6 +199,17 @@ test('компоненты UI kit: список и один подробно', a
   assert.match(b.props, /'main' \| 'plain'/)
   assert.match(b.about, /Главная на экране одна/)
   assert.match((await s.call('agent-vitaly', 'GET', '/api/kit?name=X')).body.error, /Есть: Button/)
+})
+
+test('архив кусочка пропал: карта, карточка экрана и список открываются', async () => {
+  const sha = s.app.core.getScreen('32').proposal!.piece_sha!, path = s.app.files.path({ sha, mime: 'application/zip' })
+  const data = readFileSync(path)
+  const fresh = new Pieces(s.app.core, s.app.files)
+  rmSync(path)
+  assert.equal(fresh.contract(sha), null)
+  assert.ok(fresh.list().some((x) => x.id === '32' && x.piece))
+  assert.throws(() => fresh.view('32', { file: 'screen.tsx' }), /не найден в хранилище/)
+  writeFileSync(path, data)
 })
 
 test('архивы: чужой ZIP не роняет платформу', () => {

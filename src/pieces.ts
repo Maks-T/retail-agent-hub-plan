@@ -50,8 +50,11 @@ export class Pieces {
   }
   contract(sha: string): Contract | null {
     if (!this.heads.has(sha)) {
-      const raw = this.read(sha).get('screen.json')
-      this.heads.set(sha, raw ? (JSON.parse(raw.toString('utf8')) as Contract) : null)
+      // потерянный архив не должен закрывать карту и карточку экрана
+      try {
+        const raw = this.read(sha).get('screen.json')
+        this.heads.set(sha, raw ? (JSON.parse(raw.toString('utf8')) as Contract) : null)
+      } catch (e: any) { console.error('Кусочек:', e.message); return null }
     }
     return this.heads.get(sha)!
   }

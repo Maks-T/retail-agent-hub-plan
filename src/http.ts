@@ -13,6 +13,7 @@ import { type Build, Builds } from './builds.ts'
 import { PieceError, Pieces } from './pieces.ts'
 import { Push } from './push.ts'
 import { Views } from './views.ts'
+import { Processes } from './processes.ts'
 import { board } from './board.ts'
 import { appVersion } from './version.ts'
 import { toCsv, toTsv } from './tables.ts'
@@ -41,6 +42,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   const pieces = new Pieces(core, files)
   const builds = new Builds(core, pieces, cfg.dbPath && cfg.dbPath !== ':memory:' ? join(dirname(cfg.dbPath), 'builds') : join(cfg.hubDir, '.git-ignored-tmp', 'builds'), cfg.buildSocket ?? '')
   const views = new Views(core, files, pieces, builds)
+  const processes = new Processes(core, pieces, cfg.hubDir)
   const hub = new Hub(core, cfg.hubDir, cfg.gitPush)
   const push = new Push(core, cfg.publicUrl)
   const live = new Set<ServerResponse>()
@@ -296,6 +298,9 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     if (bm && req.method === 'GET' && !bm[2]) return json(res, 200, buildView(builds.get(Number(bm[1])), me, via))
     if (bm?.[2] && req.method === 'POST') return json(res, 200, buildView(builds.publish(me, Number(bm[1]), (await body(req)).on !== false), me, via))
     if (key === 'PUT /views') return json(res, 201, views.take(me, int(q.get('build'), 'build'), q.get('screen') ?? '', await raw(req, 41 << 20)))
+    if (key === 'GET /processes') return json(res, 200, processes.list())
+    const pm = p.match(/^\/processes\/([^/]{1,40})$/)
+    if (pm && req.method === 'GET') return json(res, 200, processes.get(decodeURIComponent(pm[1])))
     if (key === 'GET /pieces') return json(res, 200, pieces.list({ process: q.get('process') ?? undefined }))
     if (key === 'GET /kit') return json(res, 200, pieces.kit(q.get('name') ?? undefined))
 
@@ -304,7 +309,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
       let id: string
       try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
       const k = `${req.method} ${m[2] ?? ''}`
-      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), looks: views.pairs(core.getScreen(id).id), walk: walkTo(id) })
+      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), looks: views.pairs(core.getScreen(id).id), steps: processes.stepsOf(core.getScreen(id).id), walk: walkTo(id) })
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
       if (k === 'GET /piece') return json(res, 200, { ...pieces.view(id, { file: q.get('file') ?? undefined, part: q.get('part') ? int(q.get('part'), 'part') : undefined, n: q.get('n') ? int(q.get('n'), 'n') : undefined }), link: linkTo(id) })
@@ -400,7 +405,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
 
   const page = (req: IncomingMessage, res: ServerResponse, url: URL) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') throw new AppError(405, 'Только чтение')
-    const name = /^\/[\w-]+\.(m?js|css|svg|png|webp|woff2|webmanifest)$/.test(url.pathname) ? url.pathname.slice(1) : 'index.html'
+    const name = /^\/(schemes\/)?[\w.-]+\.(m?js|css|svg|png|webp|woff2|webmanifest)$/.test(url.pathname) ? url.pathname.slice(1) : 'index.html'
     const photo = name.startsWith('ava-')
     if (photo) who(req, url) // фото участников видят только вошедшие
     let data: Buffer
@@ -437,5 +442,5 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
     await new Promise((r) => { server.close(r); server.closeIdleConnections() })
     await hub.close()
   }
-  return { server, core, auth, files, pieces, builds, views, hub, push, close }
+  return { server, core, auth, files, pieces, builds, views, processes, hub, push, close }
 }

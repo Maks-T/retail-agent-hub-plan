@@ -1,7 +1,7 @@
 import { isScreen } from './types.ts'
 import { randomInt } from 'node:crypto'
 import { createInterface } from 'node:readline/promises'
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { Auth } from './auth.ts'
 import { backup, clean, summary } from './clean.ts'
@@ -10,6 +10,10 @@ import { Core } from './core.ts'
 import { openDb } from './db.ts'
 import { guide, guideText } from './guide.ts'
 import { load } from './load.ts'
+import { Files } from './files.ts'
+import { readSchemes } from './penpot.ts'
+import { Pieces } from './pieces.ts'
+import { Processes } from './processes.ts'
 
 const [cmd, sub, arg, ...rest] = process.argv.slice(2)
 mkdirSync(dirname(config.dbPath), { recursive: true })
@@ -104,6 +108,13 @@ try {
     const r = core.plan.update(who, [{ op: 'archive' }], 'Вместо приоритетов теперь блоки', sub !== 'yes')
     console.log(r.changes.join('\n').replaceAll(', «', '\n  «'))
     console.log(sub === 'yes' ? '\nПеренесено. Экраны, ТЗ и обсуждения не изменились. Вернуть: страница «План», «Архив»' : '\nЭто проверка, ничего не изменилось. Перенести: plan archive yes')
+  } else if (cmd === 'processes' && sub) {
+    const { schemes, warnings } = readSchemes(readFileSync(sub))
+    for (const s of schemes) console.log(`${s.id}. ${s.title}: ${s.sheets.map((x) => `«${x.title}» шагов ${x.nodes.filter((n) => n.kind === 'step').length}, стрелок ${x.edges.length}`).join('; ')}`)
+    if (warnings.length) console.log(`\nНе понял, проверьте в Penpot:\n${warnings.map((w) => `  ${w}`).join('\n')}`)
+    const core = new Core(db, [...users.values()])
+    if (arg === 'yes') new Processes(core, new Pieces(core, new Files(config.hubDir)), config.hubDir).save(schemes)
+    console.log(arg === 'yes' ? '\nСхемы записаны' : '\nЭто проверка, ничего не записано. Записать: та же команда и слово yes в конце')
   } else if (cmd === 'load') {
     await load(config, db, auth)
   } else if (cmd === 'guide' && sub) {
@@ -122,6 +133,7 @@ try {
   npm run cli -- guide <участник>          инструкция без пароля и токена
   npm run cli -- plan                      план: приоритеты, сроки, готовность
   npm run cli -- archive                   что уйдёт в архив плана, archive yes: перенести
+  npm run cli -- processes <файл.penpot>   схемы процессов из Penpot: проверить, с yes в конце записать
   npm run cli -- load                      занести в платформу файлы из папки inbox хаба
   npm run cli -- screen delete <номер>     удалить тестовый экран со всем содержимым
   npm run cli -- clean <номер>             очистить обсуждения экрана, ТЗ останется
