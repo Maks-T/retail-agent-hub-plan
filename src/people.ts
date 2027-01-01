@@ -140,6 +140,18 @@ export class People {
     } catch (e) { this.db.exec('ROLLBACK'); throw e }
     return { id, title, at: now }
   }
+  /** Человек сам решает, как подписан его агент: хоть «Агент Максима (ночной)». Имя общее для всех проектов и для прежних сообщений. */
+  nameAgent(me: User, v: unknown) {
+    const id = `agent-${me.id}`, name = text(v, 'Имя агента', 40).replace(/\s+/g, ' ').trim(), flat = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+    if (!me.human || !this.all.has(id)) throw new AppError(403, 'Имя агенту даёт его человек')
+    if (!/^[\p{L}\d][\p{L}\p{N} .,:+()/-]*$/u.test(name) || flat(name).length < 2) throw new AppError(400, 'Имя агента: буквы, цифры, пробел, скобки, точка, запятая и дефис')
+    // чужим именем, даже с точкой на конце, не назваться
+    if ([...this.all.values()].some((u) => u.id !== id && flat(u.name) === flat(name))) throw new AppError(409, 'Так уже зовут другого участника')
+    this.db.prepare('UPDATE people SET name = ? WHERE id = ?').run(name, id)
+    this.read()
+    for (const p of this.projects()) if (this.members(p.id).some((u) => u.id === id)) this.onChange(p.id)
+    return { ok: true, name }
+  }
   rename(id: string, title: unknown) {
     this.db.prepare('UPDATE projects SET title = ? WHERE id = ?').run(text(title, 'Название', 60), id)
     this.onChange(id)

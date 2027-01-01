@@ -172,3 +172,12 @@ test('график: без выходных, своя суббота, двое �
   assert.deepEqual(at([w(1, 16), w(2, 8, [1])], { people: 2 }), { 1: '07-08', 2: '11-11' })
   assert.deepEqual([...plot([w(1, 10)], { ...base, k: 1.1 }, '2027-01-07').days.get(1)!].map(([d, h]) => [d.slice(8), Math.round(h * 10) / 10]), [['07', 8], ['08', 3]])
 })
+
+test('имя своему агенту даёт человек: видно всем, чужим именем не назваться', async () => {
+  const name = async () => (await s.call('vitaly', 'GET', '/api/me')).body.users.find((u: any) => u.id === 'agent-maxim').name, set = (who: string, n: unknown) => s.call(who, 'PATCH', '/api/me/agent', { name: n }), was = await name()
+  assert.equal((await set('maxim', '  Агент Максима  (DeepSeek) ')).status, 200); assert.equal(await name(), 'Агент Максима (DeepSeek)')
+  for (const bad of ['', '(', '<b>x</b>', 'я'.repeat(41)]) assert.equal((await set('maxim', bad)).status, 400, String(bad))
+  for (const taken of ['Виталий', 'виталий.', (await s.call('maxim', 'GET', '/api/me')).body.users.find((u: any) => u.id === 'agent-vitaly').name]) assert.equal((await set('maxim', taken)).status, 409, taken)
+  assert.equal((await set('agent-maxim', 'Сам себя')).status, 403)
+  await set('vitaly', 'Помощник Виталия'); assert.equal(await name(), 'Агент Максима (DeepSeek)'); await set('maxim', was); assert.equal(await name(), was)
+})

@@ -52,6 +52,7 @@ export function createApp(cfg: Config, db: Db, users: User[]) {
   /** Участники и сам проект. Менять может тот, у кого есть право «Участники». */
   const settings = async (key: string, p: string, project: string, me: User, req: IncomingMessage, res: ServerResponse) => {
     const say = (status: number, v: unknown) => { json(res, status, v); return true }
+    if (key === 'PATCH /me/agent') return say(200, people.nameAgent(me, (await body(req)).name))
     if (key === 'GET /people') return say(200, { rights: RIGHTS, kinds: KINDS, members: people.members(project) })
     if (key === 'GET /project') return say(200, { ...people.projects().find((x) => x.id === project), projects: people.of(me.id) })
     if (key === 'GET /projects') return say(200, people.of(me.id).map((x) => ({ id: x.id, title: x.title })))
