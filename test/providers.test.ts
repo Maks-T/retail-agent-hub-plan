@@ -197,3 +197,11 @@ test('статистика сервиса: остаток и расход, бе�
   s.app.core.db.exec('DELETE FROM providers'); await add('b', { ...N, key: 'key-old' }); statsBad = 401; assert.deepEqual((await get(0)).body, { error: 'ключ не подошёл' }); statsBad = 0
   assert.equal((await s.call('maxim', 'GET', '/api/providers')).status, 200)
 })
+
+test('ключ узнаём по началу и концу: целиком его нет, короткий почти скрыт, видит только архитектор', async () => {
+  await add('a', { kind: 'nararouter' }); await s.call('maxim', 'POST', '/api/providers/keys', { kind: 'nararouter', title: 'Второй', key: 'key-two' })
+  const r = await s.call('maxim', 'GET', '/api/providers'), t = JSON.stringify(r.body)
+  assert.deepEqual(r.body.limits[0].keys.map((k: any) => k.hint), ['sk-very-sec…1222', 'k…']); assert.equal(r.body.list[0].hint, 'sk-very-sec…1222')
+  assert.ok(!t.includes(KEY) && !t.includes('key-two') && !/"key":/.test(t))
+  for (const who of ['vitaly', 'andrey', 'agent-maxim']) assert.equal((await s.call(who, 'GET', '/api/providers')).status, 403)
+})

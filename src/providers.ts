@@ -141,16 +141,21 @@ export class Providers {
   /** Ключа здесь нет ни целиком, ни частями: только есть он или нет. */
   view() {
     const use = new Map((this.db.prepare('SELECT provider_id, count FROM provider_use WHERE month = ?').all(this.month()) as Row[]).map((r) => [r.provider_id, r.count])), now = this.core.now()
-    return { running: this.running, limits: this.keys(), kinds: KINDS.filter((k) => !k.local || this.local.length).map((k) => (k.local ? { ...k, url: `${this.local[0]}/v1` } : k)), safe: this.secret.ready, list: this.rows().map((r) => { const ms = this.gates.has(r.kind) && !(r.rest && r.rest > now) ? this.soon(r) : 0; if (ms > 1000) { const k = this.slots(r)[0], g = `${k.gate}|${r.model}`; r.rest = new Date(Date.now() + ms).toISOString(); r.error = this.gates.why(this.gates.wait(g) ? g : k.gate) } return { id: r.id, kind: r.kind, title: r.title, type: r.type, url: r.url, model: r.model, on: !!r.on_, data: !!r.data, free: !!r.free, has_key: !!r.key, state: !this.ready(r) ? 'ключ не задан' : r.rest && r.rest > now ? `${r.error ?? 'отдыхает'}, попробуем в ${r.rest}` : r.error ? 'последний раз не ответил' : 'работает', rest: r.rest && r.rest > now ? r.rest : null, error: r.error, error_at: r.error_at, count: use.get(r.id) ?? 0 } }) }
+    return { running: this.running, limits: this.keys(), kinds: KINDS.filter((k) => !k.local || this.local.length).map((k) => (k.local ? { ...k, url: `${this.local[0]}/v1` } : k)), safe: this.secret.ready, list: this.rows().map((r) => { const ms = this.gates.has(r.kind) && !(r.rest && r.rest > now) ? this.soon(r) : 0; if (ms > 1000) { const k = this.slots(r)[0], g = `${k.gate}|${r.model}`; r.rest = new Date(Date.now() + ms).toISOString(); r.error = this.gates.why(this.gates.wait(g) ? g : k.gate) } return { id: r.id, kind: r.kind, title: r.title, type: r.type, url: r.url, model: r.model, on: !!r.on_, data: !!r.data, free: !!r.free, has_key: !!r.key, hint: this.hint(r.key), state: !this.ready(r) ? 'ключ не задан' : r.rest && r.rest > now ? `${r.error ?? 'отдыхает'}, попробуем в ${r.rest}` : r.error ? 'последний раз не ответил' : 'работает', rest: r.rest && r.rest > now ? r.rest : null, error: r.error, error_at: r.error_at, count: use.get(r.id) ?? 0 } }) }
   }
-  /** Ключи сервисов с лимитами: название и расход, самого ключа нет. */
+  /** Начало и конец ключа, чтобы узнать свой. У короткого показываем меньше, целиком не отдаём никогда. */
+  private hint(box: string | null): string | null {
+    if (!box) return null
+    try { const k = this.secret.open(box); return k.length >= 24 ? `${k.slice(0, 11)}…${k.slice(-4)}` : `${k.slice(0, Math.min(3, k.length >> 2))}…` } catch { return null }
+  }
+  /** Ключи сервисов с лимитами: название, расход и края ключа. */
   private keys() {
     const out: Row[] = []
     for (const k of KINDS.filter((x) => x.limits)) {
       const rows = this.rows().filter((r) => r.kind === k.id)
       if (!rows.length) continue
-      const more = this.db.prepare('SELECT id, title FROM provider_keys WHERE kind = ? ORDER BY id').all(k.id) as Row[]
-      out.push({ kind: k.id, title: k.title, stats: !!k.stats, ...k.limits, keys: [...(rows.some((r) => r.key) ? [{ id: 0, title: (this.db.prepare('SELECT value FROM meta WHERE key = ?').get(`key_title:${k.id}`) as Row | undefined)?.value ?? 'Ключ 1' }] : []), ...more].map((x) => ({ ...x, ...this.gates.view(x.id ? `${k.id}#${x.id}` : k.id) })) })
+      const more = (this.db.prepare('SELECT id, title, key FROM provider_keys WHERE kind = ? ORDER BY id').all(k.id) as Row[]).map(({ key, ...x }) => ({ ...x, hint: this.hint(key) })), first = rows.find((r) => r.key)
+      out.push({ kind: k.id, title: k.title, stats: !!k.stats, ...k.limits, keys: [...(first ? [{ id: 0, hint: this.hint(first.key), title: (this.db.prepare('SELECT value FROM meta WHERE key = ?').get(`key_title:${k.id}`) as Row | undefined)?.value ?? 'Ключ 1' }] : []), ...more].map((x) => ({ ...x, ...this.gates.view(x.id ? `${k.id}#${x.id}` : k.id) })) })
     }
     return out
   }
