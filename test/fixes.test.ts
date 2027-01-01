@@ -190,3 +190,12 @@ test('агент спрашивает и сверяет с процессом: �
   // сходится: вопросов нет, вариант принят сразу
   const c = await start(); await c.go('POST', '/process', { fits: true, why: 'Порядок тот же' }); assert.equal((await variant(c.go)).status, 200); assert.deepEqual(await q(c.id), [])
 })
+
+test('экран берёт новое из общей части той же правки: «Принять» и возврат проходят, экран стоит в списке первым', async () => {
+  const src = (id: string, f: string) => s.app.pieces.read(s.app.pieces.current(id, true)!.sha).get(f)!.toString(), kit = src('ui-kit', 'index.tsx'), was = src('32', 'screen.tsx'), imp = was.split('\n').find((l) => l.includes("from 'ui-kit'"))!
+  const f = (await s.call('maxim', 'POST', '/api/fixes', { screen_id: '32', text: 'Новая общая часть' })).body, go = link(f.url); await go('POST', '/process', { fits: true, why: 'x' })
+  const r = await go('POST', '/variant', { about: 'x', files: { '32/screen.tsx': was.replace(imp, imp.replace('import { ', 'import { Fresh, ')).replace(/return \(?\s*<[A-Z]\w*[^>]*>/, (x) => `${x}<Fresh />`), 'ui-kit/index.tsx': `${kit}\nexport function Fresh() { return <b>Новое</b> }\n` } })
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(Object.keys(JSON.parse((s.app.core.db.prepare('SELECT files FROM fixes WHERE id = ?').get(f.id) as any).files))[0], '32')
+  const ok = await s.call('maxim', 'POST', `/api/fixes/${f.id}/accept`, {}); assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.match(src('32', 'screen.tsx'), /<Fresh \/>/); assert.match(src('ui-kit', 'index.tsx'), /function Fresh/)
+  const back = await s.call('maxim', 'POST', `/api/fixes/${f.id}/back`, {}); assert.equal(back.status, 200, JSON.stringify(back.body)); assert.equal(src('32', 'screen.tsx'), was); assert.equal(src('ui-kit', 'index.tsx'), kit)
+})

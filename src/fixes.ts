@@ -286,7 +286,7 @@ export class Fixes {
     this.asks.settled(id)
     const ch = this.changes(r), why = `Быстрая правка З-${id}: ${r.text.slice(0, 200)}`
     return this.core.tx(() => {
-      const done = Object.entries(ch).map(([pid, c]) => this.apply(me, pid, this.pieces.read(c.base), this.pieces.read(c.sha), why))
+      const done = this.apply(me, Object.entries(ch).map(([pid, c]) => [pid, c.base, c.sha]), why)
       this.revokeAll(id)
       this.set(id, 'accepted', { done_by: me.id, done_at: this.core.now(), editions: JSON.stringify({ build: JSON.parse(r.editions).build, done }) })
       this.event(id, { kind: 'accepted', title: `${me.name}: принято`, own: true })
@@ -305,7 +305,7 @@ export class Fixes {
     if (boss && isBoss(boss) && boss.id !== me.id && !isBoss(me)) throw new AppError(403, 'Это принял архитектор, вернуть может только он')
     const ch = this.changes(r), t = text(why, 'Почему возвращаем', 1000, false)
     return this.core.tx(() => {
-      for (const [pid, c] of Object.entries(ch)) this.apply(me, pid, this.pieces.read(c.sha), this.pieces.read(c.base), `Вернули как было, правка З-${id}${t ? `: ${t}` : ''}`)
+      this.apply(me, Object.entries(ch).map(([pid, c]) => [pid, c.sha, c.base]), `Вернули как было, правка З-${id}${t ? `: ${t}` : ''}`)
       this.openTalks(me, id)
       this.asks.unmark(me, id)
       this.set(id, 'back')
@@ -314,8 +314,15 @@ export class Fixes {
       return { ok: true }
     })
   }
-  /** Переносит разницу from → to на нынешний кусочек. Принятая карточка остаётся принятой, предложение остаётся предложением. */
-  private apply(me: User, id: string, from: PieceFiles, to: PieceFiles, why: string) {
+  /** Кладёт правку на нынешние кусочки: [кусочек, что было, что стало]. Проверяем все вместе: экран может брать новое из общей части этой же правки. */
+  private apply(me: User, list: [string, string, string][], why: string) {
+    const next = list.map(([id, a, b]) => this.over(id, this.pieces.read(a), this.pieces.read(b)))
+    for (const pick of [(x: (typeof next)[number]) => x.bare ?? x.open, (x: (typeof next)[number]) => x.open ?? x.bare]) { const p = this.pieces.checkAll(new Map(next.map((x) => [x.id, pick(x)!]))); if (p.length) throw new PieceError(p) }
+    const put = (id: string, files: PieceFiles) => { const f = this.pieces.files.store(this.pieces.pack(files), `${id}.zip`, 'application/zip'); this.core.addFile(me, f); return f.sha }
+    return next.map(({ id, bare, open }) => ({ piece: id, accepted: !!bare || !this.core.editionsNow(id).open, ...this.core.decisions.patch(me, id, bare && put(id, bare), open && put(id, open), why) }))
+  }
+  /** Разница from → to поверх нынешнего кусочка. Принятая карточка остаётся принятой, предложение остаётся предложением. */
+  private over(id: string, from: PieceFiles, to: PieceFiles) {
     const change = [...new Set([...from.keys(), ...to.keys()])].filter((f) => !from.has(f) || !to.has(f) || !from.get(f)!.equals(to.get(f)!))
     const on = (cur: PieceFiles) => {
       const out: PieceFiles = new Map(cur)
@@ -329,11 +336,8 @@ export class Fixes {
       }
       return out
     }
-    const s = this.core.editionsNow(id), put = (files: PieceFiles) => { const f = this.pieces.files.store(this.pieces.pack(files), `${id}.zip`, 'application/zip'); this.core.addFile(me, f); return f.sha }
-    const both = new Map([[id, new Map() as PieceFiles]])
-    const bare = s.actual?.piece_sha ? on(this.pieces.read(s.actual.piece_sha)) : null, open = s.open?.piece_sha ? on(this.pieces.read(s.open.piece_sha)) : null
-    for (const x of [bare, open]) if (x) { both.set(id, x); const p = this.pieces.checkAll(both); if (p.length) throw new PieceError(p) }
-    return { piece: id, accepted: !!bare || !s.open, ...this.core.decisions.patch(me, id, bare && put(bare), open ? put(open) : !bare ? put(on(new Map())) : null, why) }
+    const s = this.core.editionsNow(id), bare = s.actual?.piece_sha ? on(this.pieces.read(s.actual.piece_sha)) : null, open = s.open?.piece_sha ? on(this.pieces.read(s.open.piece_sha)) : null
+    return { id, bare, open: open ?? (bare ? null : on(new Map())) }
   }
 }
 
