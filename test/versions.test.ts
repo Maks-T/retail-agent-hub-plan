@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test'
 import type { Scheme } from '../src/penpot.ts'
 import { readScheme, schemeKey } from '../src/schemes.ts'
 import { readTidy, tidy } from '../src/tidy.ts'
+import { browser, narrow, skip } from './browser.ts'
 import { type Site, site } from './pieces.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'ver-'))
@@ -63,4 +64,26 @@ test('повтор экрана открывает другой, вернуть 
   assert.equal((await s.call('vitaly', 'POST', '/api/screens/41/moved', { to: '34' })).status, 403)
   await s.call('andrey', 'POST', '/api/screens/41/moved', { to: '34' }); assert.deepEqual(await m(), { 41: '34' })
   await s.call('maxim', 'POST', '/api/screens/41/moved', { to: null }); assert.deepEqual(await m(), {})
+})
+test('черновик схемы виден в меню: точка, кнопка, после публикации пропадают', { skip }, async () => {
+  const one = (await draft('agent-maxim', { scheme: scheme([node('a', 'Взять', 0), node('b', 'Отдать сразу', 300)]) })).body.version_id, w = await browser(s)
+  const dot = (p: any) => p.getByRole('navigation', { name: 'Разделы' }).getByRole('img', { name: 'Черновик схемы ждёт публикации' })
+  try {
+    const p = await w.open('maxim', 1280, `/p/${encodeURIComponent('А1')}`), link = p.getByRole('link', { name: 'Черновик схемы', exact: true })
+    await dot(p).waitFor(); assert.equal(await dot(p).count(), 1)
+    // список свёрнут: точка переходит на сам раздел
+    await p.getByRole('button', { name: 'Свернуть процессы' }).click(); assert.equal(await dot(p).count(), 1)
+    await p.getByRole('button', { name: 'Показать процессы' }).click()
+    if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/dot.png` })
+    await link.click(); await p.waitForURL(new RegExp(`#/draft/${one}$`))
+    await p.getByRole('button', { name: 'Опубликовать' }).click(); await p.getByText('Схема опубликована').waitFor()
+    await dot(p).waitFor({ state: 'detached' }); assert.equal(await link.count(), 0)
+    // кто не публикует, точку не видит
+    await draft('agent-maxim', { scheme: scheme([node('a', 'Взять', 0), node('b', 'Отдать потом', 300)]) })
+    const v = await w.open('vitaly', 1280, `/p/${encodeURIComponent('А1')}`); await v.waitForLoadState('networkidle'); assert.equal(await dot(v).count(), 0)
+    const m = await w.open('maxim', 390, `/p/${encodeURIComponent('А1')}`); await m.getByRole('link', { name: 'Черновик схемы', exact: true }).waitFor(); await narrow(m)
+    if (process.env.SHOTS) await m.screenshot({ path: `${process.env.SHOTS}/dot-m.png` })
+    const z = await w.open('maxim', 1000); await z.getByRole('link', { name: /Процессы.*черновик схемы/ }).first().waitFor()
+    w.clean()
+  } finally { await w.b.close() }
 })

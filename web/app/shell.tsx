@@ -1,7 +1,7 @@
 import { Bell, Bot, BookOpen, ChevronRight, ChevronsUpDown, CircleCheck, Columns3, LogOut, Menu, MessagesSquare, Monitor, MoonStar, MoreHorizontal, Newspaper, PanelLeft, Plus, Puzzle, Search, Server, Settings, Smartphone, Sparkles, Sun, SunMoon, UserRound, Workflow } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { api, base, useData } from '../lib/api'
-import { type Screen, useAtlas, useMe, useScreens, useTheme } from '../lib/model'
+import { can, type Screen, useAtlas, useMe, useScreens, useTheme } from '../lib/model'
 import { go, useRoute } from '../lib/router'
 import { cn, useKeep, usePhone } from '../lib/util'
 import { Badge, Button, Dropdown, Face, IconButton, Side, Tip } from '../ui/kit'
@@ -9,15 +9,23 @@ import { Palette, palette } from './palette'
 import { AgentBanner } from './agent'
 import { Assistant, askAssistant } from './assistant'
 
-type Row = { to: string; icon: any; label: string; n?: number; tone?: 'solid' | 'grey'; on: (p: string[]) => boolean; sub?: string; title?: string }
+type Row = { to: string; icon: any; label: string; n?: number; tone?: 'solid' | 'grey'; on: (p: string[]) => boolean; sub?: string; title?: string; draft?: boolean }
 const NAV = { work: 'Работа', proto: 'Прототип', tools: 'Инструменты' }
+
+/** Черновики схем, которые может опубликовать этот человек. */
+export function useDrafts(): { id: number; process: string; why: string }[] {
+  const list = useData<any[]>('/schemes/drafts').data, me = useMe()?.me
+  return can(me, 'schemes') ? (list ?? []) : []
+}
+/** Оранжевая точка: схема процесса ждёт публикации. */
+export const DraftDot = ({ className }: { className?: string }) => <Tip text="Черновик схемы ждёт публикации" side="right"><i role="img" aria-label="Черновик схемы ждёт публикации" className={cn('size-2 shrink-0 rounded-full bg-warn', className)} /></Tip>
 
 /** Сколько ждёт меня: принять и ответить. */
 export function useWaits() {
   const list = useScreens(), me = useMe()?.me, mentions = useData<any[]>('/mentions').data ?? [], issues = useData<any[]>('/issues').data ?? [], fixes = useData<any[]>('/fixes').data ?? []
-  const drafts = useData<any[]>('/schemes/drafts').data
+  const schemes = useDrafts()
   const accept = list.filter((s) => s.waits_me), polls = list.filter((s) => s.polls_wait_me > 0)
-  const bugs = issues.filter((x) => x.waits_me), ready = fixes.filter((f) => f.state === 'sent' && me?.rights.includes('decide')), schemes = me?.rights.includes('schemes') ? (drafts ?? []) : []
+  const bugs = issues.filter((x) => x.waits_me), ready = fixes.filter((f) => f.state === 'sent' && me?.rights.includes('decide'))
   return { accept, answer: mentions.length + polls.length + bugs.length + ready.length + schemes.length, mentions, polls, bugs, ready, schemes }
 }
 function useRows(): { work: Row[]; proto: Row[]; tools: Row[] } {
@@ -43,21 +51,23 @@ function useRows(): { work: Row[]; proto: Row[]; tools: Row[] } {
 const item = 'group flex min-h-10 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-[15px] font-medium text-ink no-underline transition-colors hover:bg-soft aria-[current=page]:bg-on aria-[current=page]:text-main2 [&>svg]:size-[18px] [&>svg]:shrink-0'
 
 function Link({ r, small, parts }: { r: Row; small: boolean; parts: string[] }) {
-  const on = r.on(parts), a = <a href={`#${r.to}`} aria-current={on ? 'page' : undefined} aria-label={small ? `${r.label}${r.n ? `, ${r.n}` : ''}` : undefined} className={cn(item, small && 'relative size-10 justify-center px-0')}><r.icon aria-hidden />{small ? !!r.n && <i className={cn('absolute top-1.5 right-1.5 size-2 rounded-full', r.tone === 'solid' ? 'bg-main' : 'bg-field')} /> : <><span className="min-w-0 flex-1 leading-tight">{r.label}{r.sub && <small className="block truncate text-xs font-normal text-mute">{r.sub}</small>}</span>{!!r.n && <Badge tone={r.tone ?? 'grey'}>{r.n}</Badge>}</>}</a>
+  const on = r.on(parts), a = <a href={`#${r.to}`} aria-current={on ? 'page' : undefined} aria-label={small ? `${r.label}${r.n ? `, ${r.n}` : ''}${r.draft ? ', черновик схемы ждёт публикации' : ''}` : undefined} className={cn(item, small && 'relative size-10 justify-center px-0')}><r.icon aria-hidden />{small ? (!!r.n || r.draft) && <i className={cn('absolute top-1.5 right-1.5 size-2 rounded-full', r.draft ? 'bg-warn' : r.tone === 'solid' ? 'bg-main' : 'bg-field')} /> : <><span className="min-w-0 flex-1 leading-tight">{r.label}{r.sub && <small className="block truncate text-xs font-normal text-mute">{r.sub}</small>}</span>{!!r.n && <Badge tone={r.tone ?? 'grey'}>{r.n}</Badge>}</>}</a>
   return small ? <Tip text={r.label} side="right">{a}</Tip> : a
 }
 /** Процессы внутри пункта «Процессы»: число это экраны, которые ждут меня. */
 export const procTabs = (a: ReturnType<typeof useAtlas>, list: Screen[]) => { const wait = new Set(list.filter((s) => s.waits_me).map((s) => s.id)); return (a?.processes ?? []).map((p) => ({ id: p.id, title: p.title, n: p.screens.filter((x) => wait.has(x)).length, total: p.screens.length })) }
 
 function Nav({ small, done }: { small: boolean; done?: () => void }) {
-  const { parts } = useRoute(), rows = useRows(), a = useAtlas(), list = useScreens()
+  const { parts } = useRoute(), rows = useRows(), a = useAtlas(), list = useScreens(), drafts = useDrafts()
   const [open, setOpen] = useKeep('nav.processes', true), [tools, setTools] = useKeep('nav.tools', true)
   const at = parts[0] === 'p' ? parts[1] : parts[0] === 'screens' ? '-' : null
+  // у процесса из списка точка своя, у общей схемы и нового процесса строки нет
+  const hidden = (x: string) => small || !open || !a?.processes.some((p) => p.id === x), up = drafts.some((d) => hidden(d.process))
   return <nav aria-label="Разделы" className="noscroll flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 pb-3" onClick={(e) => (e.target as Element).closest('a') && done?.()}>
     {!small && <div className="px-2.5 pt-2 pb-1 text-xs font-semibold text-mute">{NAV.work}</div>}
-    {rows.work.map((r) => r.to !== '/' || small || !a?.processes.length ? <Link key={r.to} r={r} small={small} parts={parts} /> : <div key="p">
-      <div className="relative"><Link r={r} small={false} parts={at ? ['-'] : parts} /><button type="button" aria-expanded={open} aria-label={open ? 'Свернуть процессы' : 'Показать процессы'} onClick={(e) => { e.stopPropagation(); setOpen(!open) }} className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-[10px] text-mute hover:text-ink"><ChevronRight className={cn('size-4 transition-transform', open && 'rotate-90')} /></button></div>
-      {open && <div className="my-1 ml-4.5 grid grid-cols-[minmax(0,1fr)] gap-0.5 border-l border-line pl-2">{procTabs(a, list).map((p) => <a key={p.id} href={`#/p/${encodeURIComponent(p.id)}`} aria-current={at === p.id ? 'page' : undefined} className="flex min-h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-ink no-underline hover:bg-soft aria-[current=page]:bg-on aria-[current=page]:font-semibold aria-[current=page]:text-main2"><span className="text-xs text-mute">{p.id}</span><span className="min-w-0 flex-1 truncate">{p.title}</span>{p.n > 0 && <span className="text-xs text-mute" title={`Ждут вас: ${p.n}`}>{p.n}</span>}</a>)}
+    {rows.work.map((r) => r.to !== '/' || small || !a?.processes.length ? <Link key={r.to} r={r.to === '/' ? { ...r, draft: up } : r} small={small} parts={parts} /> : <div key="p">
+      <div className="relative"><Link r={r} small={false} parts={at ? ['-'] : parts} />{up && <DraftDot className="absolute top-1/2 right-11 -translate-y-1/2" />}<button type="button" aria-expanded={open} aria-label={open ? 'Свернуть процессы' : 'Показать процессы'} onClick={(e) => { e.stopPropagation(); setOpen(!open) }} className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-[10px] text-mute hover:text-ink"><ChevronRight className={cn('size-4 transition-transform', open && 'rotate-90')} /></button></div>
+      {open && <div className="my-1 ml-4.5 grid grid-cols-[minmax(0,1fr)] gap-0.5 border-l border-line pl-2">{procTabs(a, list).map((p) => <a key={p.id} href={`#/p/${encodeURIComponent(p.id)}`} aria-current={at === p.id ? 'page' : undefined} className="flex min-h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-ink no-underline hover:bg-soft aria-[current=page]:bg-on aria-[current=page]:font-semibold aria-[current=page]:text-main2"><span className="text-xs text-mute">{p.id}</span><span className="min-w-0 flex-1 truncate">{p.title}</span>{drafts.some((d) => d.process === p.id) && <DraftDot />}{p.n > 0 && <span className="text-xs text-mute" title={`Ждут вас: ${p.n}`}>{p.n}</span>}</a>)}
         {!!a.rest.length && <a href="#/screens" aria-current={at === '-' ? 'page' : undefined} className="flex min-h-8 items-center rounded-lg px-2 text-sm text-ink no-underline hover:bg-soft aria-[current=page]:bg-on aria-[current=page]:font-semibold aria-[current=page]:text-main2"><span className="flex-1">Остальные экраны</span><span className="text-xs text-mute">{a.rest.length}</span></a>}</div>}
     </div>)}
     {small ? <div className="mx-1 my-2 h-px bg-line" /> : <div className="px-2.5 pt-3 pb-1 text-xs font-semibold text-mute">{NAV.proto}</div>}
