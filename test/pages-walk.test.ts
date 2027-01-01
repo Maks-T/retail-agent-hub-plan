@@ -75,3 +75,13 @@ test('проект: порядок стрелкой и номером, отме�
 test('заказчик на телефоне: план читает, но не двигает', { skip }, async () => {
   const p = await c.open('vitaly', 390, '/project'); await p.getByText('Чат команды').first().waitFor(); assert.equal(await p.getByLabel(/^Место блока/).count(), 0); assert.equal(await p.getByRole('button', { name: 'Выше' }).count(), 0); await narrow(p); await p.context().close()
 })
+test('название экрана открывает плитки, выбранный экран открывается', { skip }, async () => {
+  for (const w of [1280, 390]) {
+    const p = await b.open('maxim', w, w > 700 ? `/p/${P}/proto/32` : `/p/${P}/proto/32?panel=spec`), card = (id: string) => p.getByRole('region', { name: new RegExp(`Карточка экрана №${id}`) })
+    await card('32').getByRole('heading', { level: 2 }).getByRole('button').click()
+    const box = p.getByRole('dialog', { name: 'Выберите экран' }); await box.waitFor()
+    assert.equal(await box.locator('[aria-current=true]').count(), 1); await narrow(p)
+    if (process.env.SHOTS) { await p.waitForTimeout(300); await p.screenshot({ path: `${process.env.SHOTS}/pick-${w}.png` }) }
+    await box.getByRole('button', { name: /№34/ }).click(); await box.waitFor({ state: 'detached' }); await p.waitForURL(/proto\/34/); await card('34').waitFor()
+  }
+})

@@ -1,10 +1,10 @@
-import { ArrowLeft, ArrowRight, BadgeRussianRuble, Check, CheckCheck, ChevronLeft, ChevronRight, CircleHelp, FileText, Flag, History, Image, Link2, ListChecks, MessageSquare, MessageSquareWarning, MonitorSmartphone, MoreHorizontal, Pencil, Plus, ScrollText, ShieldCheck, Sparkles, Target, ThumbsUp, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, BadgeRussianRuble, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, FileText, Flag, History, Image, Link2, ListChecks, MessageSquare, MessageSquareWarning, MonitorSmartphone, MoreHorizontal, Pencil, Plus, ScrollText, ShieldCheck, Sparkles, Target, ThumbsUp, Undo2, X } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { api, base, refresh, useData } from '../lib/api'
 import { can, homes, isScreen, label, pic, useAtlas, useMe, useName, useScreenMap, useUser } from '../lib/model'
 import { at, go, href, query, useRoute } from '../lib/router'
 import { cn, copy, plural, when } from '../lib/util'
-import { ask, attempt, Badge, Button, Dropdown, Empty, Face, Field, H3, Help, IconButton, type Item, Loading, Modal, Note, Oops, Seg, Textarea, toast, useBusy } from '../ui/kit'
+import { ask, attempt, Badge, Button, Dropdown, Empty, Face, Field, H3, Help, IconButton, Input, type Item, Loading, Modal, Note, Oops, Seg, Textarea, toast, useBusy } from '../ui/kit'
 import { undoable } from './board'
 import { Rich, ScreenLink } from './rich'
 import { Composer, NewPoll, PollCard, Thread, threads } from './talk'
@@ -18,20 +18,33 @@ export function Panel({ id, order, close, move, here }: { id: string; order: str
   const { q } = useRoute(), { data: s, error, reload } = useData<any>(`/screens/${encodeURIComponent(id)}`), me = useMe()!.me, map = useScreenMap()
   const tab = q.get('panel') ?? 'spec', i = order.indexOf(id), near = (d: number) => order[i + d], title = map.get(id)
   const open = s?.notes.filter((n: any) => !n.parent_id && !n.resolved_at && !n.issue && (n.text || n.files.length)).length ?? 0
-  const [edit, setEdit] = useState(false), body = useRef<HTMLDivElement>(null)
+  const [edit, setEdit] = useState(false), [all, setAll] = useState(false), body = useRef<HTMLDivElement>(null)
   useEffect(() => { body.current?.scrollTo(0, 0); setEdit(false) }, [id, tab])
   useEffect(() => { if (q.get('edit')) setEdit(true) }, [q])
   const link = `${location.origin}${base}/#/s/${encodeURIComponent(id)}`
   const menu: Item[] = [{ label: 'Скопировать ссылку', icon: Link2, act: () => { void copy(link); toast('Ссылка скопирована') } }, me.canDev && { label: 'Изменить ТЗ', icon: Pencil, act: () => setEdit(true) }, { label: 'История и прежние версии', icon: History, act: () => query({ panel: 'history' }) }, { label: 'Открыть во всём приложении', icon: MonitorSmartphone, href: `#${href.app(id)}` }]
   return <section aria-label={`Карточка экрана ${label(title, id)}`} className="flex h-full min-h-0 flex-col bg-card">
-    <div className="flex items-start gap-1 px-3.5 pt-3 pb-2">{order.length > 1 && <IconButton label={near(-1) ? `Назад: ${label(map.get(near(-1)))}` : 'Это первый'} icon={ChevronLeft} disabled={!near(-1)} onClick={() => move(near(-1))} />}<h2 className="min-w-0 flex-1 px-1 pt-1 text-[17px] leading-tight font-bold">{label(title ?? s, id)}</h2>{order.length > 1 && <IconButton label={near(1) ? `Дальше: ${label(map.get(near(1)))}` : 'Это последний'} icon={ChevronRight} disabled={!near(1)} onClick={() => move(near(1))} />}<Dropdown items={menu} trigger={<IconButton label="Ещё" icon={MoreHorizontal} />} />{close && <IconButton label="Закрыть карточку" icon={X} onClick={close} />}</div>
+    <div className="flex items-start gap-1 px-3.5 pt-3 pb-2">{order.length > 1 && <IconButton label={near(-1) ? `Назад: ${label(map.get(near(-1)))}` : 'Это первый'} icon={ChevronLeft} disabled={!near(-1)} onClick={() => move(near(-1))} />}<h2 className="min-w-0 flex-1 px-1 pt-1 text-[17px] leading-tight font-bold">{order.length > 1 ? <button type="button" aria-haspopup="dialog" title="Выбрать другой экран" onClick={() => setAll(true)} className="-mx-1 rounded-lg px-1 text-left hover:bg-soft hover:text-main2">{label(title ?? s, id)}<ChevronDown className="ml-1 inline size-4 text-mute" aria-hidden /></button> : label(title ?? s, id)}</h2>{order.length > 1 && <IconButton label={near(1) ? `Дальше: ${label(map.get(near(1)))}` : 'Это последний'} icon={ChevronRight} disabled={!near(1)} onClick={() => move(near(1))} />}<Dropdown items={menu} trigger={<IconButton label="Ещё" icon={MoreHorizontal} />} />{close && <IconButton label="Закрыть карточку" icon={X} onClick={close} />}</div>
     <div className="flex flex-wrap items-center gap-2 px-4 pb-2"><Seg label="Карточка" value={tab} set={(v) => query({ panel: v === 'spec' ? null : v, note: null })} items={[['spec', 'ТЗ'], ['talk', 'Обсуждение', open], ['history', 'История']]} />{title && <Badge tone={stateOf(title)[1]}>{stateOf(title)[0]}</Badge>}<Help article="tz" label="Что такое ТЗ экрана" /></div>
     <div ref={body} className="min-h-0 flex-1 overflow-auto px-4 pb-5">{error ? <Oops error={error} retry={reload} /> : !s ? <Loading /> : <>{tab === 'spec' && <SpecView s={s} here={here} />}{tab === 'talk' && <TalkTab s={s} />}{tab === 'history' && <HistoryTab s={s} />}</>}</div>
     {s && tab !== 'history' && <Footer s={s} next={near(1)} order={order} move={move} />}
+    {all && <Pick id={id} order={order} close={() => setAll(false)} move={(x) => { setAll(false); if (x !== id) move(x) }} />}
     {s && edit && <SpecForm s={s} close={() => { setEdit(false); query({ edit: null }) }} />}
   </section>
 }
 
+/** Экраны плитками: выбрать другой, не листая по одному. */
+function Pick({ id, order, close, move }: { id: string; order: string[]; close: () => void; move: (id: string) => void }) {
+  const map = useScreenMap(), [find, setFind] = useState(''), q = find.trim().toLowerCase().replace(/^[№#]/, '')
+  const list = order.flatMap((x) => map.get(x) ?? []).filter((s) => !q || s.id.startsWith(q) || s.title.toLowerCase().includes(q))
+  return <Modal open close={close} wide title="Выберите экран" text={plural(order.length, 'экран', 'экрана', 'экранов')}>
+    {order.length > 8 && <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Номер или название" aria-label="Найти экран" />}
+    {!list.length && <p className="py-6 text-center text-mute">Такого экрана здесь нет</p>}
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(130px,1fr))] gap-2.5 pb-2">{list.map((s) => { const sha = s.cover ?? s.phone_sha, now = s.id === id; return <button key={s.id} type="button" aria-current={now || undefined} ref={(el) => { if (now && !q) el?.scrollIntoView({ block: 'nearest' }) }} onClick={() => move(s.id)} className={cn('flex flex-col overflow-hidden rounded-xl border border-line bg-card text-left hover:border-main hover:shadow-two', now && 'border-main ring-2 ring-main/30')}>
+      <span className="grid h-32 w-full shrink-0 place-items-center overflow-hidden bg-stage">{sha ? <img src={pic(sha)} alt="" loading="lazy" className="w-full self-start" /> : <b className="text-xl text-ink/50">№{s.id}</b>}</span>
+      <span className="grid gap-1 px-2.5 py-2 text-[13px] leading-tight font-semibold"><small className="text-xs font-normal text-mute">№{s.id}{now && ', открыт сейчас'}</small>{s.title}<Badge tone={stateOf(s)[1]} className="justify-self-start">{stateOf(s)[0]}</Badge></span></button> })}</div>
+  </Modal>
+}
 /** Пункт ТЗ: код, «обсудить» и «ссылка». */
 function Point({ text, n, id, field, hot, tone, notes }: { text: string; n?: number; id: string; field: string; hot?: boolean; tone?: 'add' | 'cut'; notes: number }) {
   const ref = useRef<HTMLLIElement>(null)
