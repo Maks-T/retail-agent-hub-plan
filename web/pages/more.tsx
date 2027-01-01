@@ -7,7 +7,7 @@ import { cn, useKeep, useMedia, useTitle } from '../lib/util'
 import { attempt, Button, Card, Check2, Empty, Face, Field, H3, Input, Loading, Logo, Note, Seg, toast, useBusy } from '../ui/kit'
 import { Panel } from '../app/panel'
 import { Body, Head, themes } from '../app/shell'
-import { Stage } from '../app/stage'
+import { Stage, useMarkShown } from '../app/stage'
 import { Grip } from './process'
 import { Side } from '../ui/kit'
 import { FileText } from 'lucide-react'
@@ -19,7 +19,8 @@ export function Whole({ screen }: { screen?: string }) {
   const first = info?.screens.find((s: any) => s.piece)?.id, start = info && !info.screens.length ? '' : (screen ?? (() => { try { return sessionStorage.getItem('v2.app') } catch { return null } })() ?? '5'), cur = info?.screens.some((s: any) => s.id === start) ? start : (first ?? '')
   useTitle('Всё приложение')
   useEffect(() => { if (cur) try { sessionStorage.setItem('v2.app', cur) } catch {} }, [cur])
-  useEffect(() => { if (q.get('panel') || q.get('note') || q.get('point') || q.get('edit')) { setShut(false); if (!wide) setSheet(true) } }, [q])
+  const shown = useMarkShown(() => { if (!wide) setSheet(false) })
+  useEffect(() => { if (q.get('panel') || q.get('note') || q.get('point') || q.get('edit')) { setShut(false); if (!wide && !shown()) setSheet(true) } }, [q])
   if (!info) return <Loading />
   const open = (id: string) => { const p = q.get('panel'); go(`/app/${encodeURIComponent(id)}${p ? `?panel=${p}` : ''}`) }, card = cur ? <Panel key={cur} id={cur} order={info.screens.map((s: any) => s.id)} move={open} close={() => { wide ? setShut(true) : setSheet(false); query({ panel: null, note: null, point: null }) }} /> : null
   return <>{!full && <Head title="Всё приложение" right={cur && <Button size="sm" icon={FileText} onClick={() => (wide ? setShut(!shut) : setSheet(true))}>{wide && !shut ? 'Скрыть ТЗ' : 'ТЗ экрана'}</Button>} />}<div className="flex min-h-0 flex-1 border-t border-line"><div className="min-w-0 flex-1"><Stage at={{ id: cur, state }} onAt={(x) => { setState(x.state); if (x.id !== cur) open(x.id) }} full={full} setFull={setFull} note={Number(q.get('note')) || null} force={Number(q.get('build')) || null} /></div>{wide && !shut && !full && card && <><Grip w={w} set={setW} /><div className="shrink-0 border-l border-line" style={{ width: w }}>{card}</div></>}</div>{!wide && card && <Side open={sheet} close={() => { setSheet(false); query({ panel: null, note: null, point: null, edit: null }) }} side="bottom" label="ТЗ экрана" className="h-[82dvh]">{card}</Side>}</>

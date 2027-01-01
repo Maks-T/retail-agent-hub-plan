@@ -70,9 +70,27 @@ export function Toolbar({ tool, setTool, hide, setHide, fix, device, setDevice, 
   </div>
 }
 
-/** Место прототипа в точки рамки и обратно. В шторке y считаем от её верха: 10 + пиксели / 1000. */
-export const overFrame = (look: Look, k: number, send: (m: object) => void): Face => ({
-  to: (x, y) => { const py = y >= 10 ? (look.in ? look.in.y - look.in.top + (y - 10) * 1000 : null) : y * look.doc - look.top; return py === null || py < -20 || py > look.h + 20 ? null : [x * look.w * k, py * k] },
+/** Показать отметку на экране. Прототипа на странице нет: false, тогда идём по ссылке. */
+export const showMark = (id: number) => !dispatchEvent(new CustomEvent('mark-show', { detail: id, cancelable: true }))
+/** На телефоне карточка закрывает экран: показали отметку, карточку убираем. Вернёт true, если она только что убрана. */
+export function useMarkShown(hide: () => void) {
+  const at = useRef(0)
+  useEffect(() => { const f = () => { at.current = Date.now(); hide() }; addEventListener('mark-show', f); return () => removeEventListener('mark-show', f) })
+  return () => Date.now() - at.current < 600
+}
+/** Прокручивает к отметке, когда рамка готова. */
+function Reveal({ y, send }: { y: number; send: (m: object) => void }) {
+  useEffect(() => { const t = setTimeout(() => send({ show: { y } }), 350); return () => clearTimeout(t) }, [])
+  return null
+}
+/** Запоминает, что экран это страница: шторка на ней открылась потом. Экран, который сам шторка, сюда не попадает. */
+function Plain({ on, set }: { on: boolean; set: () => void }) {
+  useEffect(() => { if (!on) return; const t = setTimeout(set, 500); return () => clearTimeout(t) }, [on])
+  return null
+}
+/** Место прототипа в точки рамки и обратно. В шторке y считаем от её верха: 10 + пиксели / 1000. plain: отметки страницы открытая шторка закрывает. */
+export const overFrame = (look: Look, k: number, send: (m: object) => void, plain = false): Face => ({
+  to: (x, y) => { const q = look.in, sy = y * look.doc - look.top; if (plain && q && y < 10 && x * look.w >= q.x && x * look.w <= q.x + q.w && sy >= q.y && sy <= q.y + q.h) return null; const py = y >= 10 ? (look.in ? look.in.y - look.in.top + (y - 10) * 1000 : null) : y * look.doc - look.top; return py === null || py < -20 || py > look.h + 20 ? null : [x * look.w * k, py * k] },
   from: (a, b) => { const x = a / k, y = b / k, q = look.in, own = q && x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h; return [Math.min(1, Math.max(0, x / look.w)), own ? 10 + Math.max(0, y - q.y + q.top) / 1000 : Math.min(1, Math.max(0, (y + look.top) / look.doc))] },
   size: (p) => [(p.w ?? 0) * look.w * k, (p.h ?? 0) * (p.y >= 10 ? 1000 : look.doc) * k],
   wheel: (_, dy) => send({ scroll: dy }),
@@ -94,28 +112,36 @@ export function useBuild() {
 
 /** Прототип целиком: рамка, отметки, инструменты. */
 export function Stage({ at, onAt, left, right, full, setFull, force, glow, top, note, lead, onRoom }: { at: At; onAt: (a: At) => void; left?: ReactNode; right?: ReactNode; full?: boolean; setFull?: (v: boolean) => void; force?: number | null; glow?: boolean; top?: ReactNode; note?: number | null; lead?: ReactNode; onRoom?: (v: boolean) => void }) {
-  const b = useBuild(), me = useMe()!.me, name = useName(), phone = usePhone(), [room, setRoom] = useState(false), box = useRef<HTMLDivElement>(null), [device, setDevice] = useKeep<Device>('device', 'phone'), [hide, setHide] = useKeep('marks.hide', false), [tool, setTool] = useState<Tool>('pick'), [draft, setDraft] = useState<(Spot & { tool: Tool }) | null>(null), [vers, setVers] = useState(false)
+  const b = useBuild(), me = useMe()!.me, name = useName(), phone = usePhone(), [room, setRoom] = useState(false), box = useRef<HTMLDivElement>(null), [device, setDevice] = useKeep<Device>('device', 'phone'), [hide, setHide] = useKeep('marks.hide', false), [tool, setTool] = useState<Tool>('pick'), [draft, setDraft] = useState<(Spot & { tool: Tool }) | null>(null), [vers, setVers] = useState(false), [seen, setSeen] = useState<{ id: number; y: number; n: number } | null>(null), [flash, setFlash] = useState<number | null>(null), [plain, setPlain] = useState(false)
   const parts = usePartStates()
   // хватает ли места по бокам рамки: меню и ТЗ могут быть открыты или свёрнуты
   useEffect(() => { const el = box.current; if (!el) return; const o = new ResizeObserver(() => { const v = el.clientWidth >= 640; setRoom(v); onRoom?.(v) }); o.observe(el); return () => o.disconnect() }, [!!b.info && !!(force ?? b.build)])
   const s = useData<any>(at.id ? `/screens/${encodeURIComponent(at.id)}` : null).data, build = force ?? b.build
-  useEffect(() => { setDraft(null) }, [at.id, at.state])
+  useEffect(() => { setDraft(null); setPlain(false) }, [at.id, at.state])
   // отметка стоит на своём виде: на другой ширине место было бы чужим. Открыли обсуждение: включаем вид, где его поставили
   const all: any[] = (s?.notes ?? []).filter((n: any) => !n.parent_id && n.place && (!n.place.state || n.place.state === at.state) && (!n.resolved_at || n.id === note)), marks: Partial<Record<Device, number>> = {}, turned = useRef<number | null>(null)
   for (const n of all) marks[sideOf(n.place)] = (marks[sideOf(n.place)] ?? 0) + 1
   useEffect(() => { if (!note) { turned.current = null; return } const n = s?.notes.find((x: any) => x.id === note), root = n?.parent_id ? s.notes.find((x: any) => x.id === n.parent_id) : n; if (!root || turned.current === note) return; turned.current = note; if (root.place) setDevice(sideOf(root.place)) }, [note, s])
+  // «Показать на экране»: тот же вид и состояние, рамка открывается заново без лишних шторок
+  useEffect(() => {
+    const show = (e: Event) => { const id = (e as CustomEvent).detail as number, n = s?.notes.find((x: any) => x.id === id); if (!n?.place || !build) return; e.preventDefault(); setHide(false); setTool('pick'); setDevice(sideOf(n.place)); if (n.place.state && n.place.state !== at.state) onAt({ id: at.id, state: n.place.state }); if (note !== id) query({ note: String(id) }); setSeen((x) => ({ id, y: n.place.y, n: (x?.n ?? 0) + 1 })); setFlash(id) }
+    addEventListener('mark-show', show); return () => removeEventListener('mark-show', show)
+  })
+  useEffect(() => { if (!flash) return; const t = setTimeout(() => setFlash(null), 3500); return () => clearTimeout(t) }, [flash, seen?.n])
+  useEffect(() => { setSeen((x) => (x && note !== x.id ? null : x)) }, [note])
   const pins: Pin[] = all.filter((n) => sideOf(n.place) === device).map((n: any) => ({ id: n.id, text: n.text || 'Файл', author: name(n.author), done: !!n.resolved_at, mine: me.canVote || n.author === me.id, kind: n.mark?.kind, ...n.place }))
   const place = (d: Spot) => ({ build, state: at.state, x: d.x, y: d.y, ...(d.w ? { w: d.w, h: d.h } : {}), ...(d.to ? { to: d.to } : {}), side: device })
   const save = async (text: string, files: any[]) => { const r = await api('POST', `/screens/${encodeURIComponent(at.id)}/notes`, { text, files: files.map((f) => f.sha), place: place(draft!) }); setDraft(null); setTool('pick'); undoable('отметку', async () => { await api('DELETE', `/notes/${r.note_id}`); await refresh() }); await refresh(); query({ panel: 'talk', note: String(r.note_id) }) }
   const fix = async (text: string, files: any[]) => { const r = await api('POST', '/fixes', { screen_id: at.id, text, files: files.map((f: any) => f.sha), place: place(draft!) }); setDraft(null); setTool('pick'); try { sessionStorage.setItem(`v2.fix.${r.id}`, r.url) } catch {} await refresh(); goTo(`/fix/${r.id}`) }
   const move = (p: Pin, to: Spot) => attempt(async () => { const was = s.notes.find((n: any) => n.id === p.id).place, put = async (x: Spot) => { await api('PATCH', `/notes/${p.id}`, { place: { build: was.build, state: was.state, side: was.side ?? 'phone', x: Math.min(1, Math.max(0, x.x)), y: Math.max(0, x.y), ...(p.w ? { w: p.w, h: p.h } : {}), ...(x.to ? { to: { x: Math.min(1, Math.max(0, x.to.x)), y: Math.max(0, x.to.y) } } : {}) } }); await refresh() }; await put(to); undoable('перенос отметки', () => put(was)) })
+  const turn = useRef(0); if (seen && seen.n > turn.current) turn.current = seen.n
   const form = draft && (draft.tool === 'fix' ? <><b className="mb-2 block">Что изменить?</b><Composer id={`fix${at.id}`} auto rows={3} label="Решено, агенту" icon={Zap} place="Коротко: что должно стать" cancel={() => { setDraft(null); setTool('pick') }} send={fix} /></> : <><b className="mb-2 block">{draft.to ? 'Что здесь должно происходить?' : 'Что не так с этим местом?'}</b><Composer id={`mark${at.id}`} auto label="Отправить" cancel={() => { setDraft(null); setTool('pick') }} send={save} /></>)
   if (!b.info) return <div className="size-full animate-pulse bg-stage" />
   if (!build) return <div className="grid size-full place-items-center bg-stage"><Empty icon={Smartphone} title={b.busy ? 'Собираем прототип' : b.info.missing.length === b.info.screens.length ? 'Прототипа пока нет' : b.info.ready ? 'Прототип ещё не собран' : 'Служба сборки не отвечает'} text={b.busy ? 'Обычно это несколько секунд' : b.info.missing.length === b.info.screens.length ? 'Экраны появятся здесь, когда агент пришлёт первый. Схемы и обсуждения работают и без него.' : b.info.ready ? undefined : 'Схемы, ТЗ и обсуждения работают. Архитектору: проверьте службу plan-build на сервере.'}>{b.info.ready && b.mayBuild && <Button look="main" icon={RefreshCw} busy={b.busy} onClick={b.make}>Собрать</Button>}</Empty></div>
   return <div ref={box} className="relative flex size-full min-h-0 flex-col bg-stage">{top}
     <div className="flex min-h-0 flex-1">
       {room && device === 'phone' && left && !full && <div className="flex min-w-[124px] flex-1 flex-col items-end gap-2 overflow-auto px-3 py-4 text-right">{left}</div>}
-      <div className={cn('min-w-0 px-2 pt-3 max-md:px-0 max-md:pt-0', room && device === 'phone' && (left || right) && !full ? 'w-[380px] shrink-0' : 'flex-1')}><Frame build={build} at={at} device={device} onAt={onAt} glow={glow} parts={parts} demo={!force}>{({ look, scale, send }) => <Board face={overFrame(look, scale, send)} pins={pins} tool={tool} setTool={setTool} draft={draft} setDraft={setDraft} open={note ?? null} pick={(id) => query({ panel: 'talk', note: String(id) })} move={move} form={form} hidden={hide} />}</Frame></div>
+      <div className={cn('min-w-0 px-2 pt-3 max-md:px-0 max-md:pt-0', room && device === 'phone' && (left || right) && !full ? 'w-[380px] shrink-0' : 'flex-1')}><Frame key={turn.current} build={build} at={at} device={device} onAt={onAt} glow={glow} parts={parts} demo={!force}>{({ look, scale, send }) => <><Plain on={!look.in} set={() => setPlain(true)} />{seen && <Reveal key={seen.n} y={seen.y} send={send} />}<Board face={overFrame(look, scale, send, plain)} flash={flash} pins={pins} tool={tool} setTool={setTool} draft={draft} setDraft={setDraft} open={note ?? null} pick={(id) => query({ panel: 'talk', note: String(id) })} move={move} form={form} hidden={hide} /></>}</Frame></div>
       {room && device === 'phone' && right && !full && <div className="flex min-w-[124px] flex-1 flex-col items-start gap-2 overflow-auto px-3 py-4">{right}</div>}
     </div>
     <div className="grid shrink-0 justify-items-center gap-1.5 px-2 py-2.5 max-md:py-1.5">{tool !== 'pick' && !draft && <p role="status" className="rounded-lg bg-[#0b1930] px-3 py-1.5 text-[13px] text-white">{tool === 'point' ? 'Нажмите на место' : tool === 'arrow' ? 'Проведите стрелку' : 'Обведите место на экране'}. Esc: отмена</p>}

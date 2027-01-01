@@ -11,7 +11,9 @@ export type Tool = 'pick' | 'point' | 'area' | 'arrow' | 'fix'
 const arrow = ([x, y]: number[], [a, b]: number[]) => { const n = Math.hypot(a - x, b - y) || 1, u = [(a - x) / n, (b - y) / n], s = 12, w = 6; return `M${x} ${y}L${a} ${b}M${a - u[0] * s - u[1] * w} ${b - u[1] * s + u[0] * w}L${a} ${b}L${a - u[0] * s + u[1] * w} ${b - u[1] * s - u[0] * w}` }
 
 const pale = (c: string) => `color-mix(in srgb, ${c} 9%, transparent)`
-export function Board({ face, pins, tool, setTool, draft, setDraft, open, pick, move, form, hidden }: { face: Face; pins: Pin[]; tool: Tool; setTool: (t: Tool) => void; draft: (Spot & { tool: Tool }) | null; setDraft: (d: (Spot & { tool: Tool }) | null) => void; open: number | null; pick: (id: number) => void; move?: (p: Pin, to: Spot) => void; form: ReactNode; hidden?: boolean }) {
+/** Цвет отметки один и на экране, и в обсуждении. */
+export const pinColor = (p: { done?: boolean; kind?: string | null }) => (p.done ? '#64748b' : p.kind === 'ask' ? '#b45309' : p.kind === 'fix' ? '#c0262d' : 'var(--c-main)')
+export function Board({ face, pins, tool, setTool, draft, setDraft, open, pick, move, form, hidden, flash }: { /** Номер отметки, которую только что показали. */ flash?: number | null; face: Face; pins: Pin[]; tool: Tool; setTool: (t: Tool) => void; draft: (Spot & { tool: Tool }) | null; setDraft: (d: (Spot & { tool: Tool }) | null) => void; open: number | null; pick: (id: number) => void; move?: (p: Pin, to: Spot) => void; form: ReactNode; hidden?: boolean }) {
   const layer = useRef<HTMLDivElement>(null), [drag, setDrag] = useState<[number, number, number, number] | null>(null), [held, setHeld] = useState<{ id: number; dx: number; dy: number } | null>(null), [hint, setHint] = useState<Pin | null>(null)
   const draw = tool !== 'pick' && !draft
   const at = (e: { clientX: number; clientY: number }): [number, number] => { const r = layer.current!.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] }
@@ -27,7 +29,7 @@ export function Board({ face, pins, tool, setTool, draft, setDraft, open, pick, 
   }
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && (draft || tool !== 'pick') && !(e.target as Element)?.closest?.('[role=dialog]')) { setDraft(null); setTool('pick') } }; addEventListener('keydown', k); return () => removeEventListener('keydown', k) })
   const box = (p: Spot) => { const a = face.to(p.x, p.y); if (!a) return null; const [w, h] = face.size(p); return { left: a[0], top: a[1], width: w, height: h } }
-  const color = (p: { done?: boolean; kind?: string | null }) => (p.done ? '#64748b' : p.kind === 'ask' ? '#b45309' : p.kind === 'fix' ? '#c0262d' : 'var(--c-main)')
+  const color = pinColor
   const line = (p: Spot, key: string, c: string, on: boolean) => { const a = face.to(p.x, p.y), b = p.to && face.to(p.to.x, p.to.y); return a && b ? <path key={key} d={arrow(a, b)} fill="none" stroke={c} strokeWidth={on ? 4 : 3} strokeLinecap="round" strokeLinejoin="round" /> : null }
   return <div ref={layer} className={cn('absolute inset-0 overflow-hidden', draw ? 'z-20 cursor-crosshair touch-none bg-main/5' : 'pointer-events-none z-10')}
     onPointerDown={(e) => { if (!draw || e.button) return; e.preventDefault(); e.stopPropagation(); layer.current!.setPointerCapture(e.pointerId); const [x, y] = at(e); setDrag([x, y, x, y]) }}
@@ -43,7 +45,7 @@ export function Board({ face, pins, tool, setTool, draft, setDraft, open, pick, 
             const go = (x: PointerEvent) => { if (!far && Math.hypot(x.clientX - sx, x.clientY - sy) < 6) return; far = true; setHint(null); setHeld({ id: p.id, dx: x.clientX - sx, dy: x.clientY - sy }) }
             const up = (x: PointerEvent) => { el.removeEventListener('pointermove', go); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); setHeld(null); if (!far || x.type === 'pointercancel') return; const o = face.to(p.x, p.y)!, [nx, ny] = face.from(o[0] + x.clientX - sx, o[1] + x.clientY - sy); move(p, { ...p, x: nx, y: ny, to: p.to ? { x: p.to.x + nx - p.x, y: p.to.y + ny - p.y } : p.to }) }
             el.addEventListener('pointermove', go); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up) }}
-          onClick={() => pick(p.id)}>{p.id}</button> })}
+          onClick={() => pick(p.id)}>{flash === p.id && <i aria-hidden className="pointer-events-none absolute inset-0 animate-ping rounded-full" style={{ background: color(p) }} />}<span className="relative">{p.id}</span></button> })}
       {hint && !held && (() => { const a = face.to(hint.x + (hint.w ?? 0), hint.y); return a && <span className="pointer-events-none absolute z-30 max-w-64 rounded-lg bg-[#0b1930] px-2.5 py-1.5 text-[13px] text-white shadow-two" style={{ left: Math.max(8, a[0] - 60), top: a[1] + 20 }}><b>{hint.author}.</b> {hint.text.slice(0, 120)}</span> })()}
     </>}
     {draft && (() => { const c = draft.tool === 'fix' ? '#d6336c' : 'var(--c-main)'; if (draft.to) return <svg className="absolute inset-0 size-full">{line(draft, 'd', c, true)}</svg>; if (draft.w) { const b = box(draft); return b && <span className="absolute rounded-lg border-[3px]" style={{ ...b, borderColor: c, background: pale(c) }} /> } const a = face.to(draft.x, draft.y); return a && <span className="absolute size-7 -translate-1/2 rounded-full rounded-bl-sm ring-2 ring-white" style={{ left: a[0], top: a[1], background: c }} /> })()}

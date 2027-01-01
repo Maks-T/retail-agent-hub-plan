@@ -7,7 +7,8 @@ import { cn, copy, plural, when } from '../lib/util'
 import { ask, attempt, Badge, Button, Dropdown, Empty, Face, Field, H3, Help, IconButton, Input, type Item, Loading, Modal, Note, Oops, Seg, Textarea, toast, useBusy } from '../ui/kit'
 import { undoable } from './board'
 import { Rich, ScreenLink } from './rich'
-import { DEVICES, sideOf } from './stage'
+import { pinColor } from './board'
+import { DEVICES, showMark, sideOf } from './stage'
 import { Composer, NewPoll, PollCard, Thread, threads } from './talk'
 
 export const FIELDS: [string, string, any, string][] = [['goal', 'Зачем', Target, 'Цель'], ['screen', 'Что на экране', MonitorSmartphone, 'Что на экране'], ['rules', 'Правила', ListChecks, 'Правила'], ['access', 'Права и журнал', ShieldCheck, 'Права и журнал действий'], ['accept', 'Как проверить', CheckCheck, 'Приёмка'], ['ask', 'Решить', CircleHelp, 'Решить']]
@@ -93,13 +94,15 @@ function TalkTab({ s }: { s: any }) {
   return <div className="grid gap-3">
     <div className="rounded-2xl bg-soft p-3">{point && <p className="mb-2 flex items-start gap-2 border-l-2 border-main pl-2 text-[13px]"><span className="flex-1">{point}</span><IconButton label="Убрать пункт" icon={X} className="-my-1" onClick={() => query({ about: null })} /></p>}<Composer id={`s${s.id}${about ?? ''}`} auto={!!about} label={point ? 'Обсудить пункт' : 'Написать'} place={point ? 'Что не так с этим пунктом' : 'Замечание или вопрос. @имя позовёт человека'} send={async (text, files) => { const r = await api('POST', `/screens/${encodeURIComponent(s.id)}/notes`, { text, files: files.map((x) => x.sha), ...(point ? { about: { field: f, text: point } } : {}) }); undoable('сообщение', async () => { await api('DELETE', `/notes/${r.note_id}`); await refresh() }); query({ about: null }); await refresh() }} extra={null} /><button type="button" className="mt-2 text-[13px] font-semibold text-main2" onClick={() => setPoll(true)}>Сделать опрос</button></div>
     {s.polls.filter((p: any) => !p.theme_id).map((p: any) => <PollCard key={p.id} p={p} />)}
-    {show.map((l) => <Thread key={l[0].id} list={l} open={l === hit} where={placeBadge(l[0])} />)}
+    {show.map((l) => <Thread key={l[0].id} list={l} open={l === hit} where={l[0].source && placeBadge({ source: l[0].source })} spot={placeLink(l[0])} />)}
     {!list2.length && !s.polls.length && <p className="py-6 text-center text-mute">Здесь пока тихо. Замечание можно поставить и прямо на экран: «Точка» внизу.</p>}
     {closed.length > 0 && !all && <Button look="ghost" onClick={() => setAll(true)}>Закрытые обсуждения: {closed.length}</Button>}
     {s.issues_open > 0 && <a className="text-sm font-semibold text-main2" href="#/talk/issues">Заявки по приложению: {s.issues_open}</a>}
     {poll && <NewPoll screen={s.id} close={() => setPoll(false)} />}
   </div>
 }
+/** Отметка в обсуждении: тот же значок и номер, что на экране. Нажали: экран открывается на этом месте. */
+export const placeLink = (n: any) => { const text = n.place && `Показать на экране: ${SPOTS[spotOf(n.place)!].toLowerCase()}, ${DEVICES[sideOf(n.place)][2].toLowerCase()}`; return <>{n.place && <a href={`#/s/${encodeURIComponent(n.screen_id)}?panel=talk&note=${n.id}`} title={text} aria-label={text} onClick={(e) => { if (showMark(n.id)) e.preventDefault() }} className="grid size-7 shrink-0 place-items-center rounded-full rounded-bl-sm text-[11px] font-bold text-white no-underline shadow-two ring-2 ring-white transition-transform hover:scale-110" style={{ background: pinColor({ done: !!n.resolved_at, kind: n.mark?.kind }) }}>{n.id}</a>}</> }
 export const placeBadge = (n: any) => <>{n.place && <Badge tone="main">{createElement(DEVICES[sideOf(n.place)][3], { 'aria-hidden': true })}{SPOTS[spotOf(n.place)!].toLowerCase()}, {DEVICES[sideOf(n.place)][2].toLowerCase()}</Badge>}{n.source && <Badge>{n.source.url ? <a href={n.source.url} target="_blank" rel="noopener noreferrer" className="text-inherit">из {n.source.source}</a> : `из ${n.source.source}`}</Badge>}</>
 
 /** Прежний вид: картинки до прототипа из кусочков. */

@@ -114,3 +114,10 @@ test('службы сборки нет: страница объясняет, с�
   const c = await browser(two)
   try { const p = await c.open('vitaly', 1280, `/p/${P}/proto`); await p.getByText(/Служба сборки не отвечает|Прототип ещё не собран/).waitFor(); await p.goto(`${two.base}/#/p/${P}/scheme`); await p.getByRole('button', { name: /Выдача и оплата/ }).first().waitFor(); c.clean() } finally { await c.b.close(); two.app.server.closeAllConnections(); await two.app.close() }
 })
+
+test('значок отметки в обсуждении: тот же номер, нажали и видим место на нужном виде', { skip }, async () => {
+  const add = (text: string, place?: object) => s.app.core.addNote(s.app.core.users.get('vitaly')!, '34', text, [], null, undefined, undefined, undefined, undefined, place ? { build: 1, state: 'default', x: .3, y: .6, ...place } as any : null).note_id
+  const id = add('Место на планшете', { side: 'tablet', w: .3, h: .1 }); add('Без места')
+  const p = await b.open('maxim', 1280, `/p/${P}/proto/34?panel=talk`); await frame(p); const icon = p.getByRole('link', { name: 'Показать на экране: область, планшет' }), pin = p.getByRole('button', { name: new RegExp(`^Отметка ${id}:`) })
+  await icon.waitFor(); assert.equal(await icon.innerText(), String(id)); assert.equal(await pin.count(), 0); await icon.click(); await pin.waitFor(); assert.match(p.url(), new RegExp(`note=${id}`))
+})

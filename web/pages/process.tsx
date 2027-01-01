@@ -10,7 +10,7 @@ import { Likes, Panel, placeBadge, stateOf } from '../app/panel'
 import { Rich, ScreenLink } from '../app/rich'
 import { Mini, SchemeView } from '../app/scheme'
 import { Body, DraftDot, Head, procTabs, useDrafts, useSmallNav } from '../app/shell'
-import { Stage, Toolbar } from '../app/stage'
+import { Stage, Toolbar, useMarkShown } from '../app/stage'
 import { EditText, Versions } from './draft'
 import { Composer, Thread, threads } from '../app/talk'
 
@@ -80,7 +80,8 @@ export function Process({ id, view, screen }: { id: string; view: V; screen?: st
   const cur = screen && a?.moved[screen] ? a.moved[screen] : (screen ?? p?.screens[0] ?? ''), [state, setState] = useState(q.get('state') ?? ''), node = q.get('node')
   useTitle(p ? `${p.id}. ${p.title}` : 'Процесс')
   useEffect(() => { try { sessionStorage.setItem('v2.last', id) } catch {} }, [id])
-  useEffect(() => { if (q.get('panel') || q.get('note') || q.get('point') || q.get('edit')) { setShut(false); if (!wide) setSheet(true) } }, [q])
+  const shown = useMarkShown(() => { if (!wide) setSheet(false) })
+  useEffect(() => { if (q.get('panel') || q.get('note') || q.get('point') || q.get('edit')) { setShut(false); if (!wide && !shown()) setSheet(true) } }, [q])
   useEffect(() => { setState(q.get('state') ?? '') }, [cur])
   const w = useMemo(() => where(p, cur, node), [p, cur, node])
   if (!a) return <Loading />
