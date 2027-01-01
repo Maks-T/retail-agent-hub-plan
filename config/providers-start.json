@@ -1,0 +1,17 @@
+[
+ {
+  "kind": "nararouter",
+  "title": "GLM 5.3 Flash",
+  "model": "glm-5.3-flash-free"
+ },
+ {
+  "kind": "nararouter",
+  "title": "Mistral Medium",
+  "model": "mistral-medium-free"
+ },
+ {
+  "kind": "nararouter",
+  "title": "Liquid LFM 3",
+  "model": "lfm3-1.7b"
+ }
+]

@@ -1,6 +1,6 @@
 {
   "name": "retail-agent-hub-plan",
-  "version": "1.10.0",
+  "version": "2.0.0",
   "private": true,
   "description": "Актуальные ТЗ по экранам: редакции, обсуждение, согласование",
   "type": "module",
@@ -10,13 +10,23 @@
   "scripts": {
     "start": "node src/index.ts",
     "cli": "node src/cli.ts",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "web": "node web/build.mjs"
   },
-  "released": "2026-12-31T21:09:59.386Z",
+  "released": "2027-01-01T14:07:03.000Z",
   "dependencies": {
     "@babel/parser": "8.1.9",
     "esbuild": "0.28.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@base-ui/react": "1.10.0",
+    "@tailwindcss/cli": "4.3.5",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "lucide-react": "1.98.0",
+    "tailwind-merge": "3.7.3",
+    "tailwindcss": "4.3.5"
   }
 }

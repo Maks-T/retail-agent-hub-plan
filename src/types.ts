@@ -1,6 +1,7 @@
 import { isScreen } from '../public/refs.js'
+import type { Kind, Right } from './roles.ts'
 
-export type User = { id: string; name: string; role: string; human: boolean; canVote: boolean; canDev: boolean; guest?: boolean; ownsShots?: boolean }
+export type User = { id: string; name: string; role: string; human: boolean; canVote: boolean; canDev: boolean; guest?: boolean; ownsShots?: boolean; /** Роль и права в проекте. */ kind?: Kind; rights?: Right[]; /** Вход закрыт, имя в истории остаётся. */ off?: boolean; photo?: boolean }
 /** Участник обсуждений: человек без права голоса или его агент (guest). Читает и пишет комментарии, но ничего не решает, и его ответа никто не ждёт. */
 export const isGuest = (u: User) => !!u.guest || (u.human && !u.canVote)
 
@@ -44,7 +45,7 @@ export type FileRef = { sha: string; name: string; mime: string; size: number }
 /** Что это за тема: ask вопрос, fix исправить, gap после кнопки action нет экрана. to: куда кнопка ведёт теперь, done: экран уже указан или не нужен. */
 export type Mark = { kind: 'ask' | 'fix' | 'gap'; action?: string; link_id?: number | null; to?: string | null; done?: boolean }
 /** Место на экране собранного прототипа: доли ширины и высоты страницы. */
-export type Place = { build: number; state: string; x: number; y: number; side?: 'tablet'; /** Область: ширина и высота долями страницы. */ w?: number; h?: number }
+export type Place = { build: number; state: string; x: number; y: number; side?: 'tablet'; /** Область: ширина и высота долями страницы. */ w?: number; h?: number; /** Конец стрелки. */ to?: { x: number; y: number } }
 /** Место на схеме процесса. node: блок, без него точка x, y или весь лист. title: название блока на день комментария. */
 export type SchemePlace = { process: string; sheet: string; node: string | null; title: string | null; x: number | null; y: number | null; shape?: Shape }
 /** Отметка на схеме сложнее точки. x и y от угла блока node, без него от угла листа: блок сдвинули, отметка едет с ним. */
@@ -91,7 +92,7 @@ export const KIT_LABELS: Record<keyof Spec, string> = {
 }
 export const labelsFor = (id: string) => (id === KIT ? KIT_LABELS : SPEC_LABELS)
 export const SPEC_KEYS = Object.keys(SPEC_LABELS) as (keyof Spec)[]
-/** Этап экрана и доля готовности. Процент никто не вводит: он следует из ТЗ, согласия троих и статуса разработки. */
+/** Этап экрана и доля готовности. Процент никто не вводит: он следует из ТЗ, решения и статуса разработки. */
 export const STEPS = { empty: 0, spec: 10, agreed: 25, doing: 50, review: 80, done: 100 } as const
 export type Step = keyof typeof STEPS
 export const average = (list: { percent: number }[]) => (list.length ? Math.floor(list.reduce((a, s) => a + s.percent, 0) / list.length) : 0)

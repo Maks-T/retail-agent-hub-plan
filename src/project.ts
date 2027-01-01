@@ -58,7 +58,7 @@ export class Project {
   /** Правка часов и факта блока. Догадок нет: без «осталось» дата не считается верной, поэтому просим оба числа. */
   set(me: User, id: number, title: string, op: WorkFields, today: string): string[] {
     if (!KEYS.some((k) => op[k] !== undefined)) return []
-    if (!me.canDev) throw new AppError(403, 'Часы и ход работ вносят Андрей, Максим и агент Максима')
+    if (!me.canDev) throw new AppError(403, 'Часы и ход работ вносят архитектор, менеджер и их агенты')
     const old = this.row(id)
     const w = old ? { ...old } : { hours: null, spent: null, left: null, fresh: false, began: null, ended: null, proto: null, aside: false, touched: null, by: null }
     if (op.hours !== undefined) w.hours = op.hours === null ? null : num(op.hours, 'hours, часы блока', 0, 5000)
@@ -82,7 +82,7 @@ export class Project {
     return changed.length ? [`«${title}»: ${changed.map(say).join(', ')}`] : []
   }
   configure(me: User, op: Row): string[] {
-    if (!me.canDev) throw new AppError(403, 'Настройки расчёта меняют Андрей, Максим и агент Максима')
+    if (!me.canDev) throw new AppError(403, 'Настройки расчёта меняют архитектор, менеджер и их агенты')
     const s = { ...this.settings }, out: string[] = []
     if (op.k !== undefined) s.k = num(op.k, 'k, запас на общие работы', 1, 3)
     if (op.cap !== undefined) s.cap = num(op.cap, 'cap, часов в день', 1, 24)
@@ -98,7 +98,7 @@ export class Project {
   }
   /** Исходный план: с ним сравнивают отставание. */
   fix(me: User, live = true): string[] {
-    if (!me.canDev) throw new AppError(403, 'Исходный план фиксируют Андрей, Максим и агент Максима')
+    if (!me.canDev) throw new AppError(403, 'Исходный план фиксируют архитектор, менеджер и их агенты')
     const d = live ? this.dates() : this.dates(this.settings.start)
     if (!d.size) throw new AppError(409, 'Ни у одного блока нет часов: фиксировать нечего')
     this.store('base', { at: this.core.now(), dates: Object.fromEntries(d) } satisfies Base)

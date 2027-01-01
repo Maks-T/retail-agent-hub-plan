@@ -15,7 +15,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'build-'))
 const hub = join(tmp, 'hub'), socket = join(tmp, 'b.sock')
 let s: Site, service: ChildProcess
 const make = (body: object = {}, who = 'agent-maxim') => s.call(who, 'POST', '/api/builds', body)
-const cache = () => readdirSync(join(tmp, 'builds')).sort()
+const cache = () => readdirSync(join(tmp, 'builds')).filter((f) => f.endsWith('.html')).sort()
 before(async () => {
   service = await builder(socket)
   s = await site(hub, join(tmp, 'plan.db'), { buildSocket: socket })
@@ -145,75 +145,3 @@ test('служба не отвечает или не успевает: плат�
   assert.equal((await make()).status, 200)
 })
 
-test('в браузере: одно приложение, общий заказ, прямая ссылка, экрана ещё нет', { skip: !chromium }, async () => {
-  const b = await chromium.launch()
-  try {
-    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
-    const [name, value] = s.heads.maxim.cookie.split('=')
-    await ctx.addCookies([{ name, value, url: s.base }])
-    const page = await ctx.newPage()
-    const errors: string[] = []
-    page.on('pageerror', (e: Error) => errors.push(e.message))
-    page.on('console', (m: any) => { if (m.type() === 'error') errors.push(m.text()) })
-    const f = page.frameLocator('#play iframe')
-    await page.goto(`${s.base}/#/play/34?state=deposit`)
-    await f.getByText('Депозит 100 BYN').first().waitFor()
-    assert.equal(await page.locator('#play.folded').count(), 1)
-    const box = await page.locator('#play iframe').boundingBox()
-    assert.deepEqual([box.width, box.height], [390, 844])
-    await page.goto(`${s.base}/#/play/34?state=paid`)
-    await f.getByText('Заказ уже оплачен').waitFor()
-    await page.goto(`${s.base}/#/play/32`)
-    await f.getByRole('button', { name: /№101/ }).click()
-    await f.getByRole('button', { name: 'Способ оплаты' }).click()
-    await f.getByRole('button', { name: 'Карта' }).click()
-    await f.getByRole('button', { name: /№101.*Выдан/ }).waitFor()
-    assert.match(page.url(), /#\/play\/32\?state=default$/)
-    await page.goto(`${s.base}/#/play/41`)
-    await f.getByText('Экран №41 пока не готов').waitFor()
-    await f.getByRole('button', { name: 'Назад' }).click()
-    await f.getByRole('button', { name: /№101/ }).waitFor()
-    await page.goto(`${s.base}/builds/1`)
-    await page.waitForURL(/#\/play\//)
-    assert.deepEqual(errors, [])
-  } finally { await b.close() }
-})
-
-test('в браузере: из прототипа наружу не уходит ничего', { skip: !chromium }, async () => {
-  const hits: string[] = []
-  const spy = createServer((q, r) => { hits.push(q.url!); r.writeHead(200, { 'access-control-allow-origin': '*' }).end('x') })
-  await new Promise<void>((r) => spy.listen(0, '127.0.0.1', r))
-  const out = `http://127.0.0.1:${(spy.address() as AddressInfo).port}`
-  // проверка запретов это не пропустит, поэтому кладём в кэш вредную сборку напрямую
-  const evil = `import { useEffect } from 'react'
-export default function X() {
-  useEffect(() => {
-    const go = (f) => { try { const r = f(); if (r && r.catch) r.catch(() => {}) } catch {} }
-    go(() => fetch('${out}/fetch', { mode: 'no-cors' })); go(() => { new Image().src = '${out}/img' }); go(() => navigator.sendBeacon('${out}/beacon'))
-    go(() => new WebSocket('${out.replace('http', 'ws')}/ws')); go(() => new EventSource('${out}/es')); go(() => window.open('${out}/open'))
-    go(() => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '${out}/css'; document.head.append(l) })
-    go(() => { const f = document.createElement('iframe'); f.src = '${out}/frame'; document.body.append(f) })
-    setTimeout(() => go(() => document.querySelector('form').submit()), 200)
-    setTimeout(() => go(() => document.querySelector('a').click()), 400)
-    setTimeout(() => go(() => { window.top.location = '${out}/top' }), 600)
-    setTimeout(() => go(() => { location.href = '${out}/nav' }), 800)
-  }, [])
-  return <div><b>злой экран</b><form method="post" action="${out}/form"><input name="a" /></form><a href="${out}/link" target="_blank">x</a></div>
-}`
-  const last = (await s.call('maxim', 'GET', '/api/builds')).body.last.n
-  const bad = await bundle({ build: String(last), titles: {}, items: [{ id: '32', title: 'x', accepted: true }], files: new Map([['32/screen.json', Buffer.from('{"states":{"default":"x"}}')], ['32/screen.tsx', Buffer.from(evil)]]) })
-  s.app.builds['store'](last, bad.html)
-  const b = await chromium.launch()
-  try {
-    const ctx = await b.newContext()
-    const [name, value] = s.heads.maxim.cookie.split('=')
-    await ctx.addCookies([{ name, value, url: s.base }])
-    const page = await ctx.newPage()
-    await page.goto(`${s.base}/#/play/32`)
-    await page.frameLocator('#play iframe').getByText('злой экран').waitFor()
-    await page.waitForTimeout(2000)
-    assert.deepEqual(hits, [])
-    assert.equal(ctx.pages().length, 1)
-    assert.ok(page.url().startsWith(s.base))
-  } finally { await b.close(); spy.close() }
-})

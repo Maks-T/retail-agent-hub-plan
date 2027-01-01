@@ -55,6 +55,8 @@ echo "Node $("$NODE_DIR/bin/node" -v) в $NODE_DIR"
 say '2/8 Пользователь и папки'
 id plan &>/dev/null || useradd --system --home-dir $DATA --shell /usr/sbin/nologin plan
 install -d -o plan -g plan -m 700 $DATA $DATA/.ssh
+# демо-серверу свой пользователь: правила прототипа не должны дотянуться до данных платформы
+id plan-demo &>/dev/null || useradd --system --home-dir /var/lib/plan-demo --no-create-home --gid plan --shell /usr/sbin/nologin plan-demo
 
 say '3/8 Доступ к GitHub'
 # один ключ на все репозитории. Другой: SSH_KEY=/путь/к/ключу bash install.sh
@@ -147,20 +149,28 @@ if [[ -f $DATA/plan.db ]]; then
   systemctl stop plan-app
   install -d -o plan -g plan -m 700 $DATA/backup
   as_plan "$NODE_DIR/bin/node" --no-warnings -e "const {DatabaseSync}=require('node:sqlite');new DatabaseSync('$DATA/plan.db').exec(\"VACUUM INTO '$DATA/backup/plan-$(date +%Y%m%d-%H%M%S).db'\")"
+  # у каждого проекта своя база
+  for p in $DATA/projects/*/plan.db; do
+    [[ -f $p ]] || continue; n=$(basename "$(dirname "$p")")
+    as_plan "$NODE_DIR/bin/node" --no-warnings -e "const {DatabaseSync}=require('node:sqlite');new DatabaseSync('$p').exec(\"VACUUM INTO '$DATA/backup/project-$n-$(date +%Y%m%d-%H%M%S).db'\")"
+    find $DATA/backup -name "project-$n-*.db" -printf '%T@ %p\n' | sort -rn | tail -n +6 | cut -d' ' -f2- | xargs -r rm -f
+  done
   find $DATA/backup -name 'plan-*.db' -printf '%T@ %p\n' | sort -rn | tail -n +11 | cut -d' ' -f2- | xargs -r rm -f
 fi
 for d in $APP $MCP; do rm -rf $d.old; [[ ! -d $d ]] || mv $d $d.old; mv $d.new $d; done
 units() {
   local s f
-  for s in plan-app plan-mcp plan-build; do
-    f=/opt/$s/deploy/$s.service; [[ $s != plan-build ]] || f=$APP/deploy/$s.service
-    # в прежней версии службы сборки нет
+  for s in plan-app plan-mcp plan-build plan-demo; do
+    f=/opt/$s/deploy/$s.service; [[ $s == plan-app || $s == plan-mcp ]] || f=$APP/deploy/$s.service
+    # в прежней версии этих служб нет
     [[ -f $f ]] || { systemctl disable -q --now $s 2>/dev/null || true; rm -f /etc/systemd/system/$s.service; continue; }
     sed "s#^ExecStart=[^ ]*#ExecStart=$NODE_DIR/bin/node#; s#^ProtectHome=.*#ProtectHome=true\nInaccessiblePaths=-/var/www#" "$f" > /etc/systemd/system/$s.service
   done
   systemctl daemon-reload; systemctl enable -q plan-app plan-mcp; systemctl restart plan-app plan-mcp
-  # без сборки платформа работает, поэтому её сбой обновление не отменяет
-  if [[ -f /etc/systemd/system/plan-build.service ]]; then { systemctl enable -q plan-build && systemctl restart plan-build; } || warn 'Служба сборки не запустилась: journalctl -u plan-build'; fi
+  # без сборки и демо-сервера платформа работает, поэтому их сбой обновление не отменяет
+  for s in plan-build plan-demo; do
+    [[ ! -f /etc/systemd/system/$s.service ]] || { systemctl enable -q $s && systemctl restart $s; } || warn "Служба $s не запустилась: journalctl -u $s"
+  done
 }
 healthy() { local _; for _ in $(seq 30); do curl -fs -m 2 http://127.0.0.1:8790/health >/dev/null && curl -fs -m 2 http://127.0.0.1:8791/health >/dev/null && return 0; sleep 1; done; return 1; }
 units
@@ -183,12 +193,12 @@ fi
 
 cat > /usr/local/bin/plan <<W
 #!/bin/sh
-# plan update: обновить из GitHub. plan load: показать, что изменит папка inbox из хаба, plan load yes: занести. plan password vitaly, plan token add agent-vitaly, plan guide vitaly, plan user add anastasia Анастасия Дизайнер, plan screen delete 130, plan clean 41
+# plan update: обновить из GitHub. plan load: показать, что изменит папка inbox из хаба, plan load yes: занести. plan tidy: убрать старые обсуждения, сначала показать. plan ai key: ключ помощника. plan password vitaly, plan token add agent-vitaly, plan guide vitaly, plan user add anastasia Анастасия Дизайнер, plan screen delete 130, plan clean 41
 if [ "\$1" = update ]; then t=\$(mktemp) && cp $APP/deploy/install.sh "\$t" && exec bash "\$t"; fi
 cd $APP || exit 1
 runuser -u plan -- env HOME=$DATA PLAN_ENV=$DATA/app.env $NODE_DIR/bin/node --no-warnings src/cli.ts "\$@" || exit \$?
 # список участников служба читает при запуске, а после удаления заново собирает файлы хаба
-case "\$1" in user|screen|clean|archive|processes|blocks) [ -z "\$2" ] || systemctl restart plan-app;; talks) for a; do :; done; [ "\$a" != yes ] || systemctl restart plan-app;; esac
+case "\$1" in user|screen|clean|archive|processes|blocks|tidy|ai) [ -z "\$2" ] || systemctl restart plan-app;; talks) for a; do :; done; [ "\$a" != yes ] || systemctl restart plan-app;; esac
 W
 chmod 755 /usr/local/bin/plan
 

@@ -14,7 +14,7 @@ type Box = { x: number; y: number; w: number; h: number }
 
 const ROOT = '00000000-0000-0000-0000-000000000000'
 const LIMIT = { files: 200_000, bytes: 400 << 20 }
-const PAGE = /^(П\d{1,2})\.\s*(.+)$/
+const PAGE = /^([А-ЯA-Z]{1,3}\d{1,2})\.\s*(.+)$/
 const SERVICE = /обозначени|коды подпроцессов/i
 /** Насколько конец стрелки может не доставать до блока. */
 const NEAR = 18
@@ -22,7 +22,7 @@ const NEAR = 18
 export function readSchemes(file: Buffer): { schemes: Scheme[]; warnings: string[]; skipped: number } {
   const heads = unzip(file, LIMIT, (n) => /\/pages\/[^/]+\.json$/.test(n))
   const pages = [...heads].map(([name, d]) => ({ dir: `${name.slice(0, -5)}/`, name: String(JSON.parse(d.toString('utf8')).name).trim() })).filter((p) => PAGE.test(p.name) || p.name === 'Общая схема')
-  if (!pages.length) throw new AppError(400, 'В файле нет страниц «Общая схема» и «П1. …»')
+  if (!pages.length) throw new AppError(400, 'В файле нет страниц «Общая схема» и «А1. …»')
   const twice = pages.find((p, i) => pages.findIndex((q) => key(q.name) === key(p.name)) !== i)
   if (twice) throw new AppError(400, `Страница «${twice.name}» встречается дважды`)
   const all = unzip(file, LIMIT, (n) => pages.some((p) => n.startsWith(p.dir) && n.endsWith('.json')))
@@ -85,7 +85,7 @@ function notes(id: string, list: { s: Row; b: Box }[], kids: (s: Row) => Row[], 
   for (const x of texts) {
     // на общей схеме номер пометки: просто цифра слева от заголовка
     if (/^Номер \d+$/.test(x.s.name) && /^\d{1,2}$/.test(x.t.text)) { const t = texts.find((q) => q !== x && q.b.x > x.b.x + x.b.w && q.b.x < x.b.x + x.b.w + 40 && Math.abs(q.b.y - x.b.y) < 16); if (t) out.push({ code: `${id}-${x.t.text}`, title: t.t.text, text: below(t.b) }) }
-    const m = x.t.text.match(/^(П\d+-[НИВ]\d+)\s+(.+)$/s)
+    const m = x.t.text.match(/^([А-ЯA-Z]{1,3}\d+-[А-ЯA-Z]\d+)\s+(.+)$/s)
     if (m) out.push({ code: m[1], title: m[2].trim(), text: below(x.b) })
   }
   for (const { s, b } of list) {
@@ -117,16 +117,16 @@ function sheet(id: string, f: Row, kids: (s: Row) => Row[], warnings: string[]):
     else if (names.has('Название') && names.has('Верх')) {
       const top = kids(inner.find((c) => c.name === 'Верх')!)
       const top1 = (n: string) => { const c = top.find((q) => q.name === n); return c ? textOf(c).text : '' }
-      const code = top1('Код'), real = s.name.match(/^(П\d+(?:\.\d+)+)\s/)?.[1]
+      const code = top1('Код'), real = s.name.match(/^([А-ЯA-Z]{1,3}\d+(?:\.\d+)+)\s/)?.[1]
       // у новых шагов в поле кода остался образец «П1.1.1»: верим только имени блока
-      node(s, 'step', { code: real ?? null, title: get('Название'), text: get('Пояснение'), tag: real ? '' : /^П\d/.test(code) ? '' : code, screens: screensIn(top1('Экран')) })
+      node(s, 'step', { code: real ?? null, title: get('Название'), text: get('Пояснение'), tag: real ? '' : /^[А-ЯA-Z]{1,3}\d/.test(code) ? '' : code, screens: screensIn(top1('Экран')) })
     } else if (names.has('Ромб')) node(s, 'if', { title: get('Текст') }, inner.find((c) => c.name === 'Ромб'))
     else if (s.name === 'Номер пометки') circles.push({ b: box(s), code: inner.map((c) => textOf(c).text).join('').trim() })
     else if (names.has('Событие процесса')) node(s, 'end', { title: get('Текст') }, inner.find((c) => c.name === 'Событие процесса'))
     else if (/^(Начало|Конец|Обрыв)/.test(s.name) && !names.has('Текст')) node(s, s.name.startsWith('Начало') ? 'start' : s.name.startsWith('Конец') ? 'end' : 'break', {})
     else if (inner.length === 1 && names.has('Текст') && s.name !== 'Код процесса') {
       const t = textOf(inner[0]), b = at(box(s))
-      if (stroke(s) && /^(П\d+\.|Общая)/.test(t.text)) node(s, 'process', { title: t.text, text: t.text.match(/^П\d+/)?.[0] ?? 'Общая' })
+      if (stroke(s) && /^([А-ЯA-Z]{1,3}\d+\.|Общая)/.test(t.text)) node(s, 'process', { title: t.text, text: t.text.match(/^[А-ЯA-Z]{1,3}\d+/)?.[0] ?? 'Общая' })
       else if (stroke(s)) out.chips.push({ ...b, text: t.text, fill: fill(s), stroke: stroke(s) })
       else out.labels.push({ ...b, ...t })
     }
@@ -138,7 +138,7 @@ function sheet(id: string, f: Row, kids: (s: Row) => Row[], warnings: string[]):
     const g = out.nodes.find((n) => n.kind === 'group' && inside([mid[0] - o.x, mid[1] - o.y], n))
     if (g) {
       if (!g.title) g.title = x.t.text
-      else if (/№\s*\d/.test(x.t.text) && x.t.text.length < 120) { g.screens = screensIn(x.t.text); g.code = x.t.text.match(/^П\d+/)?.[0] ?? null }
+      else if (/№\s*\d/.test(x.t.text) && x.t.text.length < 120) { g.screens = screensIn(x.t.text); g.code = x.t.text.match(/^[А-ЯA-Z]{1,3}\d+/)?.[0] ?? null }
       else g.text = [g.text, x.t.text].filter(Boolean).join('\n')
     } else if (plates.some((p) => inside(mid, p))) out.labels.push({ ...b, ...x.t })
     else if (!out.title && x.t.size >= 24) out.title = x.t.text

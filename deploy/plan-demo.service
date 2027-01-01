@@ -1,0 +1,39 @@
+[Unit]
+Description=Vistegra Discussion Platform: демо-сервер
+# правила берутся из прототипа, их пишут агенты: у службы свой пользователь, нет сети, базы платформы, хаба и ключей
+
+[Service]
+User=plan-demo
+# группа общая только ради сокета: в папку платформы группе входа нет
+Group=plan
+WorkingDirectory=/opt/plan-app
+Environment=NODE_NO_WARNINGS=1 DEMO_SOCKET=/run/plan-demo/demo.sock DEMO_DIR=/var/lib/plan-demo
+ExecStart=/usr/bin/node --max-old-space-size=96 src/demo/service.ts
+Restart=always
+RestartSec=2
+TimeoutStopSec=5
+RuntimeDirectory=plan-demo
+RuntimeDirectoryMode=0750
+StateDirectory=plan-demo
+StateDirectoryMode=0700
+MemoryMax=256M
+MemorySwapMax=0
+CPUQuota=60%
+TasksMax=48
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+InaccessiblePaths=/var/lib/plan
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+CapabilityBoundingSet=
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target

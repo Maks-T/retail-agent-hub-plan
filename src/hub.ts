@@ -6,6 +6,7 @@ import { Core } from './core.ts'
 import type { Db } from './db.ts'
 import { dropNotes, oldPlan } from './old.ts'
 import type { User } from './types.ts'
+import { NEW } from './schema.ts'
 import { toTsv } from './tables.ts'
 import { fileKey, screenMarkdown } from './export.ts'
 
@@ -26,6 +27,8 @@ export class Hub {
   busy: Promise<void> = Promise.resolve()
   state: { ok: boolean; pending_since: string | null; error: string | null } = { ok: true, pending_since: null, error: null }
   onState: () => void = () => {}
+  /** Файлы новых разделов: имя и что в нём. Прежняя версия их не знает и не трогает. */
+  extra = new Map<string, () => string | null>()
 
   constructor(core: Core, dir: string, push: boolean) {
     this.core = core
@@ -96,6 +99,12 @@ export class Hub {
     }
     const protos = this.db.prepare('SELECT * FROM prototypes ORDER BY n').all() as Row[]
     if (protos.length) this.put('prototypes.jsonl', this.lines(protos))
+    for (const { file, table } of NEW) {
+      if (!file) continue
+      const rows = this.db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all() as Row[]
+      if (rows.length || existsSync(join(this.dir, file))) this.put(file, this.lines(rows))
+    }
+    for (const [file, text] of this.extra) { const t = text(); if (t !== null) this.put(file, t) }
     this.put('files/index.jsonl', this.lines(this.db.prepare('SELECT * FROM files ORDER BY at, sha').all() as Row[]))
     this.dirty.clear()
     this.months.clear()
@@ -256,6 +265,7 @@ export function restore(db: Db, dir: string, who?: User) {
     const builds = join(dir, 'builds.jsonl')
     if (existsSync(builds)) for (const b of jsonl(readFileSync(builds, 'utf8'))) ins('builds', b)
     for (const [file, table] of [['places.jsonl', 'note_places'], ['wide-places.jsonl', 'wide_places'], ['area-places.jsonl', 'area_places'], ['scheme-shapes.jsonl', 'scheme_shapes'], ['scheme-places.jsonl', 'scheme_places'], ['views.jsonl', 'views']]) if (existsSync(join(dir, file))) for (const r of jsonl(readFileSync(join(dir, file), 'utf8'))) ins(table, r)
+    for (const { file, table } of NEW) if (file && existsSync(join(dir, file))) for (const r of jsonl(readFileSync(join(dir, file), 'utf8'))) ins(table, r)
     const index = join(dir, 'files/index.jsonl')
     if (existsSync(index)) for (const f of jsonl(readFileSync(index, 'utf8'))) ins('files', f), count.files++
     db.exec('COMMIT')

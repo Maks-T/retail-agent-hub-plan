@@ -103,8 +103,8 @@ test('от факта: незаконченное не стоит в прошл�
 test('отказы: права, догадки, ручной срок, будущее', async () => {
   const id = (await get(5)).stage_id
   const no = async (who: string, op: object, status: number, re: RegExp) => { const r = await plan(who, [op]); assert.equal(r.status, status, JSON.stringify(r.body)); assert.match(r.body.error, re) }
-  await no('vitaly', { op: 'set', stage_id: id, left: 1 }, 403, /Часы и ход работ/)
-  await no('vitaly', { op: 'settings', cap: 5 }, 403, /Настройки расчёта/)
+  await no('vitaly', { op: 'set', stage_id: id, left: 1 }, 403, /План и блоки/)
+  await no('vitaly', { op: 'settings', cap: 5 }, 403, /План и блоки/)
   await no('maxim', { op: 'set', stage_id: id, spent: 5 }, 400, /укажите, сколько осталось/)
   await no('maxim', { op: 'set', stage_id: id, spent: -1, left: 1 }, 400, /число от 0/)
   await no('maxim', { op: 'set', stage_id: id, due: '2027-01-15' }, 409, /считается из часов/)

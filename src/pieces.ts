@@ -15,7 +15,8 @@ const LIMIT = { files: 200, bytes: 20 << 20 }
 const CODE_MAX = 200_000
 const NAME = /^[a-z0-9][\w.-]*(\/[a-z0-9][\w.-]*){0,3}$/i
 const IMG = /\.(png|jpe?g|webp|gif|svg)$/i
-export const PROCESS = /^П\d{1,2}(\.\d{1,2}){0,2}$|^П\d{1,2}-[ИНВ]\d{1,2}$/
+/** Код процесса, шага или правила. Какими буквами его пишут, решает проект. */
+export const PROCESS = /^(?![ИНВ]\d)[А-ЯA-Z]{1,3}\d{1,2}((\.\d{1,2}){0,2}|-[А-ЯA-Z]\d{1,2})$/
 const list = (v: unknown, name: string, max: number, ok: (x: string) => boolean, how: string, say: (t: string) => void): string[] => {
   if (v === undefined) return []
   if (!Array.isArray(v) || v.length > max || v.some((x) => typeof x !== 'string' || !ok(x))) { say(`${name}: ${how}`); return [] }
@@ -35,6 +36,16 @@ export class Pieces {
   constructor(core: Core, files: Files) {
     this.core = core
     this.files = files
+  }
+
+  /** Кусочки, которые меняются вместе: проверяем их друг с другом, а не с прежними. */
+  private beside: Map<string, PieceFiles> | null = null
+  checkAll(list: Map<string, PieceFiles>): Problem[] {
+    this.beside = list
+    try { return [...list].flatMap(([id, files]) => this.check(id, files).map((p) => ({ ...p, piece: id }))) } finally { this.beside = null }
+  }
+  pack(files: PieceFiles) {
+    return zip([...files].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, d]) => ({ name, data: d })), null)
   }
 
   read(sha: string): PieceFiles {
@@ -68,14 +79,14 @@ export class Pieces {
   /** Общие кусочки, рядом с которыми проверяется этот. */
   around(card: string, mine?: PieceFiles, opens?: Record<string, string>): Around {
     const get = (id: string) => {
-      const files = id === card ? mine : this.current(id, true) && this.read(this.current(id, true)!.sha)
+      const files = id === card ? mine : this.beside?.get(id) ?? (this.current(id, true) && this.read(this.current(id, true)!.sha))
       return files ? describe(files) : null
     }
     return { kit: get(KIT), app: get(APP), data: get(DATA), opens }
   }
 
   list(q: { process?: string } = {}) {
-    if (q.process !== undefined && !PROCESS.test(q.process)) throw new AppError(400, 'process: код со схемы, например П1-И5 или П1.2')
+    if (q.process !== undefined && !PROCESS.test(q.process)) throw new AppError(400, 'process: код со схемы, например А1-И5 или А1.2')
     const out: Row[] = []
     for (const s of this.core.listScreens()) {
       if (!isScreen(s.id) && !SHARED.includes(s.id)) continue
@@ -83,7 +94,7 @@ export class Pieces {
       const p = this.current(s.id)
       const c = p && this.contract(p.sha)
       // П1.2 находит и П1.2.3: это шаг внутри него
-      if (q.process && !c?.process.some((x) => x === q.process || x.startsWith(`${q.process}.`) || (/^П\d+$/.test(q.process!) && x.startsWith(`${q.process}-`)))) continue
+      if (q.process && !c?.process.some((x) => x === q.process || x.startsWith(`${q.process}.`) || (/^[А-ЯA-Z]{1,3}\d+$/.test(q.process!) && x.startsWith(`${q.process}-`)))) continue
       out.push({ id: s.id, title: s.title, block: c?.block ?? null, piece: !!p, accepted: !!p?.accepted, ...(q.process ? { process: c!.process } : {}) })
     }
     return out
@@ -147,7 +158,7 @@ export class Pieces {
     if (c.id !== card) say(`id: должно быть "${card}"`)
     if (typeof c.title !== 'string' || !c.title.trim() || c.title.length > 200) say('title: название экрана')
     if (c.block !== undefined && !/^[a-z][a-z0-9-]{0,39}$/.test(String(c.block))) say('block: короткий ключ блока, например orders')
-    list(c.process, 'process', 40, (x) => PROCESS.test(x), 'список кодов со схем, например "П1-И5" или "П1.2.3"', say)
+    list(c.process, 'process', 40, (x) => PROCESS.test(x), 'список кодов со схем, например "А1-И5" или "А1.2.3"', say)
     const states = dict(c.states, 'states', (k, x) => /^[a-z][\w-]{0,39}$/.test(k) && !!x.trim(), 'хотя бы одно состояние, ключ латиницей: { "default": "Обычный вид" }', say)
     if (c.states === undefined || !Object.keys(states).length) say('states: нужно хотя бы одно состояние, например { "default": "Обычный вид" }')
     list(c.data, 'data', 40, (x) => /^[a-z][\w-]{0,39}$/i.test(x), 'список разделов тестовых данных, например "orders"', say)
@@ -176,7 +187,7 @@ export class Pieces {
     if (isGuest(me)) throw new AppError(403, 'Кусочки меняют участники проекта. Напишите предложение комментарием')
     if (!isScreen(id) && !SHARED.includes(id)) throw new AppError(400, 'Кусочки бывают у экранов с номером, ui-kit, app и data')
     const own = id === APP || id === DATA
-    if (own && !me.canDev) throw new AppError(403, 'Общие кусочки app и data меняют Андрей, Максим и агент Максима')
+    if (own && !me.canDev) throw new AppError(403, 'Общие кусочки app и data меняют архитектор, менеджер и их агенты')
     if ((p.files === undefined) === (p.edits === undefined)) throw new AppError(400, 'Передайте одно из двух: files или edits')
     const made = own && !this.core.db.prepare('SELECT 1 FROM screens WHERE id = ?').get(id)
     if (made && p.base_n !== undefined && p.base_n !== 0) throw new AppError(409, 'Карточки ещё нет: base_n должен быть 0')
@@ -188,7 +199,7 @@ export class Pieces {
     const next = p.files ? this.put(old, p.files, p.replace === true) : this.edit(old, p.edits!)
     const problems = this.check(id, next)
     if (problems.length) throw new PieceError(problems)
-    const data = zip([...next].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, d]) => ({ name, data: d })), null)
+    const data = this.pack(next)
     const changed = [...new Set([...old.keys(), ...next.keys()])].filter((f) => !old.has(f) || !next.has(f) || !old.get(f)!.equals(next.get(f)!))
     if (p.dry_run === true) return { dry_run: true, ok: true, changed_files: changed }
     if (!changed.length && p.spec === undefined) return { unchanged: true, n: last?.n ?? 0 }
@@ -210,7 +221,7 @@ export class Pieces {
       return { ...r, changed_files: changed, votes_reset: lost, needs_spec: ed && !hasSpec(ed.spec) ? 'ТЗ пустое: согласовать экран нельзя. Передайте spec вместе с кусочком' : undefined, link_notes: c ? this.linkNotes(id, c.opens ?? {}) : [] }
     })
   }
-  private put(old: PieceFiles, files: Row, replace: boolean): PieceFiles {
+  put(old: PieceFiles, files: Row, replace: boolean): PieceFiles {
     if (typeof files !== 'object' || !files || Array.isArray(files) || !Object.keys(files).length) throw new AppError(400, 'files: { "screen.tsx": "текст", "фото.webp": { "sha": "…" }, "лишний.tsx": null }')
     const out: PieceFiles = new Map(replace ? [] : old)
     for (const [f, v] of Object.entries(files)) {
@@ -224,7 +235,7 @@ export class Pieces {
     }
     return out
   }
-  private edit(old: PieceFiles, edits: Row[]): PieceFiles {
+  edit(old: PieceFiles, edits: Row[]): PieceFiles {
     if (!old.size) throw new AppError(404, 'Кусочка ещё нет: сначала put_piece')
     if (!Array.isArray(edits) || !edits.length || edits.length > 100) throw new AppError(400, 'edits: от 1 до 100 замен { file, old, new }')
     const out: PieceFiles = new Map(old)

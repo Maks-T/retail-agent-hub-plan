@@ -14,7 +14,7 @@ const make = () => {
   const core = new Core(openDb(':memory:'), USERS)
   const u = (id: string) => core.users.get(id)!
   for (const [id, ask] of [['32', []], ['45', ['Что после «Не доставлен»?']], ['4а', []], ['46', []]] as [string, string[]][]) core.createScreen(u('andrey'), { id, title: `Экран ${id}`, group: 'Заказы', spec: { goal: `Цель ${id}`, rules: [`Правило ${id}`], ask } })
-  const yes = (id: string, who = ['vitaly', 'andrey', 'maxim']) => { for (const w of who) core.vote(u(w), core.getScreen(id).proposal!.id, 'yes') }
+  const yes = (id: string, who = ['vitaly', 'maxim']) => { for (const w of who) core.vote(u(w), core.getScreen(id).proposal!.id, 'yes') }
   const t = core.themes.add(u('maxim'), { title: 'Резерв курьеру', screens: ['32', '№45', '4а'], text: 'Как передать, @Виталий?' }).topic_id
   const bases = () => Object.fromEntries(core.themes.get(t).screens.map((s) => [s.id, s.latest_n]))
   const points = { 32: { field: 'rules', text: 'Есть «Передать курьеру»' }, 45: { field: 'rules', text: 'Возврат в резерв', ask: 'Что после «Не доставлен»?' }, '4а': null }
@@ -47,12 +47,12 @@ test('общая тема: видна на всех экранах, но не с
 
 test('общая тема: одно решение, свой пункт в каждом экране, закрывается после согласия', () => {
   const { core, u, yes, t, bases, points } = make()
-  yes('32', ['vitaly', 'andrey'])
-  assert.throws(() => core.themes.decide(u('agent-maxim'), t, { text: 'x', points, base_n: bases() }), err(403, /Виталий/))
+  yes('32', ['vitaly'])
+  assert.throws(() => core.themes.decide(u('agent-maxim'), t, { text: 'x', points, base_n: bases() }), err(403, /Решать/))
   // один экран успели изменить: не меняется ни один
-  assert.throws(() => core.themes.decide(u('vitaly'), t, { text: 'Можно', points, base_n: { ...bases(), 45: 7 } }), err(409, /уже изменили/))
+  assert.throws(() => core.themes.decide(u('andrey'), t, { text: 'Можно', points, base_n: { ...bases(), 45: 7 } }), err(409, /уже изменили/))
   assert.equal(core.getScreen('32').latest_n, 1)
-  const r = core.themes.decide(u('vitaly'), t, { text: 'Можно', points, base_n: bases() })
+  const r = core.themes.decide(u('andrey'), t, { text: 'Можно', points, base_n: bases() })
   assert.deepEqual(r.editions.map((e) => e.screen), ['32', '45'])
   const s = core.getScreen('32')
   assert.deepEqual(s.proposal!.spec.rules, ['Правило 32', 'Есть «Передать курьеру»'])
@@ -80,7 +80,7 @@ test('общая тема: одно решение, свой пункт в ка�
 
 test('общая тема: отклонили один экран, новое решение заменяет пункты, а не дописывает', () => {
   const { core, u, yes, t, bases, points } = make()
-  core.themes.decide(u('vitaly'), t, { text: 'Можно', points, base_n: bases() })
+  core.themes.decide(u('andrey'), t, { text: 'Можно', points, base_n: bases() })
   yes('32')
   core.reject(u('andrey'), core.getScreen('45').proposal!.id, 'Не так')
   assert.equal(core.themes.get(t).state, 'again')
@@ -102,7 +102,7 @@ test('общая тема: состав, предложенный экран, ч
   const { core, u, t } = make()
   const { note_id } = core.themes.suggest(u('agent-maxim'), t, { screen: '46', text: 'Затронет и его' })
   assert.equal(core.themes.get(t).notes.at(-1)!.suggest!.state, 'waiting')
-  assert.throws(() => core.themes.accept(u('agent-maxim'), note_id, true), err(403, /Виталий/))
+  assert.throws(() => core.themes.accept(u('agent-maxim'), note_id, true), err(403, /Решать/))
   core.themes.accept(u('maxim'), note_id, true)
   assert.equal(core.themes.get(t).screens.length, 4)
   assert.equal(core.themes.get(t).notes.at(-1)!.suggest!.state, 'added')
@@ -118,7 +118,7 @@ test('общая тема: состав, предложенный экран, ч
   assert.equal(core.getScreen('32').polls.length, 0)
   assert.throws(() => core.deleteNote(u('maxim'), t), err(409, /уже есть ответы/))
   // без пунктов ТЗ не меняется и согласовывать нечего
-  core.themes.decide(u('vitaly'), t, { text: 'Оставляем как есть', points: {} })
+  core.themes.decide(u('andrey'), t, { text: 'Оставляем как есть', points: {} })
   assert.equal(core.themes.get(t).state, 'closed')
   assert.throws(() => core.themes.draft(u('agent-andrey'), t, { text: 'x', points: {} }), err(409, /закрыта/))
 })
@@ -149,7 +149,7 @@ test('общая тема: гость начинает и предлагает �
   const t = core.themes.add(guest, { title: 'Стиль', screens: ['1', '2'], text: 'Кнопки разные' }).topic_id
   core.themes.suggest(guest, t, { screen: '3', text: 'И здесь' })
   core.themes.set(guest, t, { title: 'Кнопки' })
-  assert.throws(() => core.themes.decide(guest, t, { text: 'x', points: {} }), err(403, /Виталий/))
+  assert.throws(() => core.themes.decide(guest, t, { text: 'x', points: {} }), err(403, /Решать/))
   assert.throws(() => core.themes.draft(guest, t, { text: 'x', points: {} }), err(403, /готовят/))
   assert.throws(() => core.themes.set(guest, core.themes.add(u, { title: 'x', screens: ['1', '2'], text: 'x' }).topic_id, { title: 'y' }), err(403, /свою/))
 })

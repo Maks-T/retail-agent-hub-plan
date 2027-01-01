@@ -30,7 +30,7 @@ export class Drafts {
   }
 
   ask(me: User, p: { screen_id?: unknown; wish?: unknown; fields?: unknown }) {
-    if (!me.human || isGuest(me)) throw new AppError(403, 'Просить агента заполнить ТЗ могут Виталий, Андрей и Максим')
+    if (!me.human || isGuest(me)) throw new AppError(403, 'Просить агента заполнить ТЗ могут заказчик, менеджер и архитектор')
     const s = this.db.prepare('SELECT id FROM screens WHERE id = ?').get(String(p.screen_id ?? '')) as Row | undefined
     if (!s) throw new AppError(404, `Экрана №${p.screen_id} нет`)
     const wish = String(p.wish ?? '').trim()

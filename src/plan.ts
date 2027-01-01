@@ -104,7 +104,6 @@ export class Plan {
     if (!BLOCK.some((k) => op[k] !== undefined)) return []
     const old = this.block(id)
     const b = old ? { ...old } : { key: null, gives: '', ready: '', launch: true, depends: [] as number[], process: [] as string[] }
-    if (this.customer(me) && ((op.launch !== undefined && op.launch !== b.launch) || (op.depends !== undefined && JSON.stringify(op.depends) !== JSON.stringify(b.depends)))) throw new AppError(403, 'Что нужно до запуска и от чего зависит блок, решают Андрей и Максим. Напишите предложение комментарием к карточке «общие»')
     if (op.key !== undefined) {
       b.key = op.key === null || op.key === '' ? null : String(op.key)
       if (b.key && !/^[a-z][a-z0-9-]{0,39}$/.test(b.key)) throw new AppError(400, 'Ключ блока: латинские буквы, цифры и дефис, например orders')
@@ -118,7 +117,7 @@ export class Plan {
       b.depends = [...new Set(op.depends.map((x) => this.stage(x).id as number))]
     }
     if (op.process !== undefined) {
-      if (!Array.isArray(op.process) || op.process.length > 40 || op.process.some((x) => typeof x !== 'string' || !PROCESS.test(x))) throw new AppError(400, 'process: коды со схем, например П1 или П1-И5')
+      if (!Array.isArray(op.process) || op.process.length > 40 || op.process.some((x) => typeof x !== 'string' || !PROCESS.test(x))) throw new AppError(400, 'process: коды со схем, например А1 или А1-И5')
       b.process = [...new Set(op.process)]
     }
     if (old && JSON.stringify(old) === JSON.stringify(b)) return []
@@ -130,14 +129,6 @@ export class Plan {
     const out = this.project.set(me, id, title, op, today(this.core.now()))
     if (out.length && !this.block(id)) throw new AppError(400, `«${title}»: часы бывают только у блока. Задайте поле блока, например gives`)
     return out
-  }
-  private customer(me: User) {
-    return me.human && !me.canDev && this.core.shotOwners().some((u) => u.id === me.id)
-  }
-  /** Что стоит раньше каждого блока «до запуска»: этот порядок заказчик не меняет. */
-  private fixed() {
-    const rows = this.rows()
-    return new Map(rows.flatMap((r, i) => (this.block(r.id)?.launch ? [[r.id as number, { title: r.title as string, before: rows.slice(0, i).map((x) => x.id).sort().join() }] as const] : [])))
   }
   /** Блоки «до запуска», которые уже ждут блок «после запуска»: из прежних правок. */
   private late() {
@@ -212,7 +203,7 @@ export class Plan {
 
   /** Несколько правок разом: либо все, либо ни одной. dry показывает итог, ничего не сохраняя. */
   update(me: User, ops: unknown, why?: string, dry = false, base_v?: unknown) {
-    if (!me.human && !me.canDev) throw new AppError(403, 'План меняют люди и агент Максима. Напишите предложение комментарием к карточке «общие»')
+    if (!me.human && !me.canDev) throw new AppError(403, 'План меняют люди и агент архитектора. Напишите предложение комментарием к карточке «общие»')
     if (!Array.isArray(ops) || !ops.length || ops.length > 100) throw new AppError(400, 'Нужно от 1 до 100 правок')
     if (base_v !== undefined && base_v !== this.v) throw new AppError(409, 'План успели изменить. Посмотрите новый порядок и повторите правку')
     const before = { dates: this.project.dates(), launch: this.project.launch() }
@@ -222,11 +213,10 @@ export class Plan {
     let out: ReturnType<Plan['view']> | undefined
     try {
       this.core.tx(() => {
-        const was = this.customer(me) ? this.fixed() : null, late = this.late()
+        const late = this.late()
         for (const op of ops) changes.push(...this.apply(me, op as PlanOp))
         this.renumber()
         this.checkBlocks(late)
-        if (was) { const now = this.fixed(); for (const [id, x] of was) if (now.get(id)?.before !== x.before) throw new AppError(403, `«${x.title}» нужен до запуска, его место в плане решают Андрей и Максим. Вы можете менять порядок блоков «после запуска»`) }
         out = this.view(me)
         if (out.project) moved = this.project.shift(before)
         if (dry) throw new DryRun()
@@ -278,7 +268,7 @@ export class Plan {
         if (op.done !== undefined) {
           if (typeof op.done !== 'boolean') throw new AppError(400, 'done: true или false')
           if (op.done !== !!s.done_at) {
-            if (!me.canDev) throw new AppError(403, 'Готовность отмечают Андрей, Максим и агент Максима')
+            if (!me.canDev) throw new AppError(403, 'Готовность отмечают архитектор, менеджер и их агенты')
             db.prepare('UPDATE stages SET done_at = ? WHERE id = ?').run(op.done ? this.core.now() : null, s.id)
             if (!op.done && this.project.row(s.id)?.ended) this.project.set(me, s.id, s.title, { ended: null }, today(this.core.now()))
             out.push(`${name}: ${op.done ? 'готово' : 'снова в работе'}`)
@@ -352,7 +342,7 @@ export class Plan {
       case 'settings': return this.project.configure(me, op)
       case 'baseline': return this.project.fix(me)
       case 'archive': {
-        if (!me.canDev) throw new AppError(403, 'В архив приоритеты переносят Андрей, Максим и агент Максима')
+        if (!me.canDev) throw new AppError(403, 'В архив приоритеты переносят архитектор, менеджер и их агенты')
         // без списка уходят все прежние приоритеты, блоки остаются
         const list = op.stage_ids === undefined ? this.rows().filter((s) => !this.block(s.id)) : op.stage_ids.map((x) => this.stage(x))
         if (!list.length) throw new AppError(409, 'Переносить нечего: в плане только блоки')
@@ -366,7 +356,7 @@ export class Plan {
         return [`В архив плана: ${list.map((s) => `«${s.title}»`).join(', ')}`]
       }
       case 'unarchive': {
-        if (!me.canDev) throw new AppError(403, 'Из архива приоритеты возвращают Андрей, Максим и агент Максима')
+        if (!me.canDev) throw new AppError(403, 'Из архива приоритеты возвращают архитектор, менеджер и их агенты')
         const a = this.archive().find((x) => x.stage_id === op.stage_id)
         if (!a) throw new AppError(404, 'Такого приоритета в архиве нет')
         db.prepare('INSERT INTO stages(id, n, title, due, note, done_at) VALUES (?,?,?,?,?,?)').run(a.stage_id, this.rows().length + 1, a.title, a.due, a.note, a.done_at)

@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { schema } from './schema.ts'
 
 export type Db = DatabaseSync
 
@@ -95,6 +96,7 @@ export function openDb(path: string): Db {
     CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, label TEXT NOT NULL, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created TEXT NOT NULL, used TEXT);
   `)
+  db.exec(schema)
   // базы, созданные до появления веток и замечаний. issue: вид замечания, у обычных комментариев пусто
   const has = new Set((db.prepare('PRAGMA table_info(notes)').all() as { name: string }[]).map((c) => c.name))
   for (const [c, type] of [['parent_id', 'INTEGER REFERENCES notes(id)'], ['resolved_at', 'TEXT'], ['resolved_by', 'TEXT'], ['issue', 'TEXT'], ['state', 'TEXT'], ['urgent', 'INTEGER'], ['doer', 'TEXT'], ['ed_n', 'INTEGER'], ['reactions', "TEXT NOT NULL DEFAULT '{}'"], ['ref', 'TEXT'], ['decision', 'TEXT'], ['spot', 'TEXT'], ['shots', 'TEXT'], ['theme', 'TEXT'], ['mark', 'TEXT'], ['quote', 'INTEGER']]) if (!has.has(c)) db.exec(`ALTER TABLE notes ADD COLUMN ${c} ${type}`)

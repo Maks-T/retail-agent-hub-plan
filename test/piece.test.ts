@@ -232,7 +232,9 @@ test('восстановление в пустую папку: хранилищ�
   const out = join(tmp, 'out')
   cpSync(join(hub, 'files'), join(out, 'files'), { recursive: true })
   new Hub(new Core(db, USERS), out, false).writeAll()
-  assert.deepEqual(tree(out), tree(hub))
+  // людей пишет сама платформа, не хаб одного проекта
+  const { 'people.json': people, ...was } = tree(hub)
+  assert.ok(people); assert.deepEqual(tree(out), was)
   const p = (await s.call('maxim', 'GET', '/api/screens/34')).body.proposal.piece_sha
   assert.equal(new Core(db, USERS).getScreen('34').proposal!.piece_sha, p)
   for (const id of ORDER) assert.ok(new Core(db, USERS).editionsOf(id)[0].piece_sha, id)

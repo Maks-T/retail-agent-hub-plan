@@ -103,7 +103,7 @@ export class Builds {
       run = this.queue(async () => {
         const n = ((this.db.prepare('SELECT max(n) m FROM builds').get() as Row).m ?? 0) + 1
         const r = await this.call(n, parts)
-        this.store(n, r.html)
+        this.store(n, r.html, r.rules)
         this.core.tx(() => {
           this.db.prepare('INSERT INTO builds(n, kind, screen, key, parts, versions, broken, size, published, author, at) VALUES (?,?,?,?,?,?,?,?,0,?,?)').run(n, draft === undefined ? 'main' : 'draft', draft ?? null, key, JSON.stringify(parts), JSON.stringify(versions), JSON.stringify(r.broken), r.html.length, me.id, this.core.now())
           const changed = this.view(this.get(n)).changed
@@ -116,6 +116,18 @@ export class Builds {
     }
     return { build: await run, fresh }
   }
+  /** Пробная сборка с чужими кусочками поверх нынешних: так смотрят правку до решения. */
+  async tryOut(over: Record<string, string>, label: string): Promise<Build> {
+    const parts = this.compose().map((p) => (over[p.id] ? { ...p, sha: over[p.id] } : p))
+    for (const [id, sha] of Object.entries(over)) if (!parts.some((p) => p.id === id)) parts.push({ id, title: this.contract(sha)?.title ?? id, n: 0, sha, accepted: false })
+    return this.queue(async () => {
+      const versions = await this.versions(), n = ((this.db.prepare('SELECT max(n) m FROM builds').get() as Row).m ?? 0) + 1, r = await this.call(n, parts)
+      this.store(n, r.html, r.rules)
+      this.db.prepare('INSERT INTO builds(n, kind, screen, key, parts, versions, broken, size, published, author, at) VALUES (?,?,?,?,?,?,?,?,0,?,?)').run(n, 'draft', label, `${label}:${n}`, JSON.stringify(parts), JSON.stringify(versions), JSON.stringify(r.broken), r.html.length, 'agent', this.core.now())
+      this.prune(n)
+      return this.get(n)
+    })
+  }
   /** Место комментария: сборка, состояние и точка на экране. */
   place(v: any, id: string): Place | null {
     if (v === undefined || v === null) return null
@@ -123,12 +135,13 @@ export class Builds {
     const num = (x: unknown, max = 1): x is number => typeof x === 'number' && x >= 0 && x <= max
     if (typeof v !== 'object' || !Number.isInteger(v.build) || !num(v.x) || !num(v.y, 20)) throw new AppError(400, 'place: build, номер сборки, state, x и y долями страницы, у области ещё w и h')
     if ((v.w !== undefined || v.h !== undefined) && !(num(v.w) && num(v.h, 20) && v.w >= 0.005 && v.h >= 0.001 && v.x + v.w <= 1.001)) throw new AppError(400, 'Область: w и h долями страницы, она не выходит за край')
+    if (v.to !== undefined && (v.w !== undefined || !num(v.to?.x) || !num(v.to?.y, 20) || Math.hypot(v.to.x - v.x, v.to.y - v.y) < 0.005)) throw new AppError(400, 'Стрелка: to, конец x и y долями страницы, не там же, где начало')
     const part = this.get(v.build).parts.find((p) => p.id === id)
     const state = String(v.state ?? '')
     if (part ? !Object.hasOwn(this.contract(part.sha)?.states ?? {}, state) : state) throw new AppError(400, `Состояния «${state.slice(0, 40)}» у экрана нет`)
     if (v.side !== undefined && v.side !== 'phone' && v.side !== 'tablet') throw new AppError(400, 'place.side: phone или tablet')
     const cut = (x: number) => Math.round(x * 1e4) / 1e4
-    return { build: v.build, state, x: cut(v.x), y: cut(v.y), ...(v.side === 'tablet' ? { side: 'tablet' as const } : {}), ...(v.w !== undefined ? { w: cut(v.w), h: cut(v.h) } : {}) }
+    return { build: v.build, state, x: cut(v.x), y: cut(v.y), ...(v.side === 'tablet' ? { side: 'tablet' as const } : {}), ...(v.w !== undefined ? { w: cut(v.w), h: cut(v.h) } : {}), ...(v.to ? { to: { x: cut(v.to.x), y: cut(v.to.y) } } : {}) }
   }
   /** Проверка без сохранения: запреты рядом с нынешними общими кусочками и пробная сборка. */
   async check(me: User, id: string) {
@@ -153,20 +166,25 @@ export class Builds {
     return this.get(n)
   }
 
+  /** Правила прототипа для демо-сервера, лежат рядом со сборкой. */
+  dataPath(n: number) {
+    return join(this.dir, `${n}.data.js`)
+  }
   private path(n: number) {
     return join(this.dir, `${n}.html`)
   }
-  private store(n: number, html: Buffer) {
+  private store(n: number, html: Buffer, rules?: Buffer | null) {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 })
     writeFileSync(`${this.path(n)}.part`, html, { mode: 0o600 })
     renameSync(`${this.path(n)}.part`, this.path(n))
+    if (rules) writeFileSync(this.dataPath(n), rules, { mode: 0o600 })
   }
   /** Файл сборки. Нет в кэше: собирается заново по сохранённому составу. */
   async html(n: number): Promise<string> {
     const b = this.get(n)
     if (existsSync(this.path(n))) return this.path(n)
     const id = `again:${n}`
-    if (!this.running.has(id)) this.running.set(id, this.queue(async () => { if (!existsSync(this.path(n))) this.store(n, (await this.call(n, b.parts)).html); this.prune(n); return b }).finally(() => this.running.delete(id)))
+    if (!this.running.has(id)) this.running.set(id, this.queue(async () => { if (!existsSync(this.path(n))) { const r = await this.call(n, b.parts); this.store(n, r.html, r.rules) }; this.prune(n); return b }).finally(() => this.running.delete(id)))
     await this.running.get(id)
     return this.path(n)
   }
@@ -175,7 +193,7 @@ export class Builds {
     const last = this.last()
     if (last) stay.add(last.n)
     if (keep) stay.add(keep)
-    for (const f of readdirSync(this.dir)) { const n = Number(f.match(/^(\d+)\.html$/)?.[1]); if (n && !stay.has(n)) rmSync(join(this.dir, f), { force: true }) }
+    for (const f of readdirSync(this.dir)) { const n = Number(f.match(/^(\d+)\.(html|data\.js)$/)?.[1]); if (n && !stay.has(n)) rmSync(join(this.dir, f), { force: true }) }
   }
 
   /** Одна сборка за раз, остальные ждут. */
@@ -216,7 +234,7 @@ export class Builds {
     if (Date.now() - this.seen.at > 10_000) { const versions = await this.versions().catch(() => null); this.seen = { at: Date.now(), ok: !!versions, versions } }
     return this.seen.ok
   }
-  private async call(n: number, parts: Part[]): Promise<{ html: Buffer; broken: Broken[] }> {
+  private async call(n: number, parts: Part[]): Promise<{ html: Buffer; rules: Buffer | null; broken: Broken[] }> {
     const titles = Object.fromEntries((this.db.prepare('SELECT id, title FROM screens').all() as Row[]).filter((s) => isScreen(s.id)).map((s) => [s.id, s.title]))
     const files = parts.flatMap((p) => [...this.pieces.read(p.sha)].map(([name, data]) => ({ name: `${p.id}/${name}`, data })))
     const job = { build: String(n), items: parts.map(({ id, title, accepted }) => ({ id, title, accepted })), titles }
@@ -226,10 +244,10 @@ export class Builds {
       try { why = JSON.parse(r.data.toString('utf8')).error } catch {}
       throw new AppError(r.status === 504 ? 504 : 422, `${why}. Прежний прототип доступен`)
     }
-    const out = unzip(r.data, { files: 2, bytes: MAX_FILE * 2 })
+    const out = unzip(r.data, { files: 3, bytes: MAX_FILE * 2 })
     const html = out.get('index.html')!
     if (html.length > MAX_FILE) throw new AppError(413, 'Прототип получился больше 50 МБ. Уменьшите картинки')
-    return { html, broken: JSON.parse(out.get('result.json')!.toString('utf8')).broken }
+    return { html, rules: out.get('data.js') ?? null, broken: JSON.parse(out.get('result.json')!.toString('utf8')).broken }
   }
   read(n: number) {
     return readFileSync(this.path(n))

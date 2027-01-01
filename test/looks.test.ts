@@ -88,35 +88,3 @@ test('места и снимки восстанавливаются из хаб�
   assert.equal((c.db.prepare('SELECT count(*) c FROM note_places').get() as any).c, 1)
 })
 
-test('в браузере: указал место, написал, открыл то же состояние из комментария', { skip: !chromium }, async () => {
-  const b = await chromium.launch()
-  try {
-    const ctx = await b.newContext({ viewport: { width: 390, height: 844 } })
-    const [name, value] = s.heads.andrey.cookie.split('=')
-    await ctx.addCookies([{ name, value, url: s.base }])
-    const page = await ctx.newPage()
-    page.setDefaultTimeout(8000)
-    const errors: string[] = []
-    page.on('pageerror', (e: Error) => errors.push(e.message))
-    await page.goto(`${s.base}/#/play/34?state=paid`)
-    const f = page.frameLocator('#play iframe')
-    await f.getByText('Заказ уже оплачен').waitFor()
-    await page.getByRole('button', { name: 'Показать панель' }).click()
-    await page.getByRole('button', { name: 'Комментировать' }).click()
-    // рамке нужен миг, чтобы включить указание места
-    await page.waitForTimeout(300)
-    await page.mouse.click(195, 300)
-    await page.locator('.pnote textarea').fill('Показать сумму')
-    await page.getByRole('button', { name: 'Отправить' }).click()
-    await page.getByText('Комментарий записан').waitFor()
-    const n = s.app.core.getScreen('34').notes.find((x: any) => x.text === 'Показать сумму')!
-    assert.equal(n.place!.state, 'paid')
-    assert.ok(Math.abs(n.place!.x - 0.5) < 0.01, String(n.place!.x))
-    await page.goto(`${s.base}/#/s/34`)
-    await page.getByRole('link', { name: /Место в прототипе/ }).last().click()
-    await f.getByText('Заказ уже оплачен').waitFor()
-    await page.locator('.pnote').getByText('Показать сумму').waitFor()
-    assert.match(page.url(), /#\/play\/34\?state=paid/)
-    assert.deepEqual(errors, [])
-  } finally { await b.close() }
-})

@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict'
+import type { ChildProcess } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { clean, diff } from '../src/diff.ts'
+import { merge } from '../src/fixes.ts'
+import { builder, PNG, type Site, site } from './pieces.ts'
+
+const tmp = mkdtempSync(join(tmpdir(), 'fixes-'))
+let s: Site, service: ChildProcess
+before(async () => { service = await builder(join(tmp, 'b.sock')); s = await site(join(tmp, 'hub'), join(tmp, 'plan.db'), { buildSocket: join(tmp, 'b.sock') }); await s.fill(); await s.call('maxim', 'POST', '/api/builds', { quiet: true }) })
+after(async () => { service.kill(); await s.app.close(); rmSync(tmp, { recursive: true, force: true }) })
+/** Агент по ссылке: без входа и токена. */
+const link = (url: string) => { const at = url.replace(/^https?:\/\/[^/]+/, s.base); return async (method: string, path = '', body?: unknown) => { const r = await fetch(at + path, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined }); const t = await r.text(); let b: any = t; try { b = JSON.parse(t) } catch {} return { status: r.status, body: b, headers: r.headers } } }
+const state = async (id: number) => (await s.call('maxim', 'GET', `/api/fixes/${id}`)).body
+const css = (id = 'ui-kit') => s.app.pieces.read(s.app.pieces.current(id)!.sha).get(id === 'ui-kit' ? 'kit.css' : 'screen.tsx')!.toString()
+
+test('разница и слияние: только изменённое, чужая правка рядом цела, спор виден', () => {
+  const a = ['а', 'б', 'в', 'г', 'д', 'е', 'ж', 'з', 'и', 'к'].join('\n')
+  assert.deepEqual(diff(a, a.replace('г', 'Г'), 1).map((h) => h.lines.map((l) => l.t + l.s)), [[' в', '-г', '+Г', ' д']])
+  assert.equal(merge(a, a.replace('г', 'Г'), a.replace('к', 'К')), a.replace('г', 'Г').replace('к', 'К'))
+  assert.equal(merge(a, a.replace('г', 'Г'), a.replace('г', 'другое')), null)
+})
+test('ключи и токены из вывода вырезаются', () => {
+  for (const t of ['ключ sk-abcdefghijklmnop1234', 'Authorization: Bearer abcdef0123456789', 'password=qwerty123', 'https://user:pass1234@host/x', 'plan_AbCdEfGhIjKlMnOpQrSt', `http://x/fix/${'a'.repeat(43)}`]) { const c = clean(t); assert.match(c, /\[скрыто\]/, t); assert.doesNotMatch(c, /abcdefghij|qwerty123|pass1234|AbCdEfGh|a{43}/) }
+  assert.equal(clean('ui-kit/kit.css, строка 154'), 'ui-kit/kit.css, строка 154')
+})
+
+test('весь путь: обвёл → ссылка → агент прислал → было и стало → принял → вернул', async () => {
+  for (const who of ['vitaly', 'agent-maxim']) assert.equal((await s.call(who, 'POST', '/api/fixes', { screen_id: '34', text: 'x' })).status, 403)
+  const build = s.app.builds.last()!.n, was = css()
+  const made = (await s.call('maxim', 'POST', '/api/fixes', { screen_id: '34', text: 'Кнопку сделать скруглённой', place: { build, state: 'default', x: .1, y: .8, w: .5, h: .05 } })).body
+  assert.match(made.url, /\/fix\/[\w-]{43}$/)
+  const go = link(made.url), token = made.url.slice(-43)
+  // в базе только отпечаток
+  assert.equal(JSON.stringify(s.app.core.db.prepare('SELECT * FROM fix_links').all()).includes(token), false)
+  assert.equal(JSON.stringify(await state(made.id)).includes(token), false)
+  const t = await go('GET')
+  assert.match(t.body, /Кнопку сделать скруглённой[\s\S]*№34[\s\S]*область 50% ширины[\s\S]*Чего не ломать[\s\S]*\/variant/)
+  assert.equal((await state(made.id)).state, 'work')
+  assert.equal((await go('GET', '/file/ui-kit/kit.css')).body, was)
+  await go('POST', '/step', { title: 'Нашёл нужное место', text: 'ui-kit/kit.css. token=abcdef123456' })
+  // чужой файл, запрещённый код и битая сборка не проходят
+  assert.equal((await go('POST', '/variant', { about: 'x', files: { '32/screen.tsx': 'x' } })).status, 403)
+  const bad = await go('POST', '/variant', { about: 'x', files: { '34/screen.tsx': 'export default () => { fetch("x"); return null }' } })
+  assert.equal(bad.status, 422); assert.ok(bad.body.problems.length)
+  const rule = was.match(/\.btn[^{]*\{[^}]*\}/)![0]
+  const ok = await go('POST', '/variant', { about: 'У кнопки скруглены углы', edits: { 'ui-kit/kit.css': [{ old: rule, new: rule.replace('}', ' border-radius: 99px; }') }] } })
+  assert.equal(ok.status, 200, JSON.stringify(ok.body))
+  assert.ok(ok.body.screens.includes('34'))
+  let f = await state(made.id)
+  assert.equal(f.state, 'sent')
+  assert.deepEqual(f.events.map((e: any) => [e.kind, e.state, e.own]), [['open', 'done', true], ['step', 'done', false], ['code', 'done', true], ['check', 'bad', true], ['code', 'done', true], ['check', 'done', true], ['build', 'done', true], ['sent', 'done', true]])
+  assert.match(f.events[1].text, /\[скрыто\]/)
+  assert.ok(f.diff[0].hunks[0].lines.some((l: any) => l.t === '+' && /99px/.test(l.s)))
+  assert.ok(f.after > build)
+  // до «Принять» прототип прежний
+  assert.equal(css(), was)
+  assert.equal((await s.call('vitaly', 'POST', `/api/fixes/${made.id}/accept`, {})).status, 403)
+  assert.equal((await s.call('agent-maxim', 'POST', `/api/fixes/${made.id}/accept`, {})).status, 403)
+  // поправить ещё: следующий круг по той же ссылке, правка ложится поверх присланной
+  await s.call('andrey', 'POST', `/api/fixes/${made.id}/again`, { text: 'Не так сильно' })
+  assert.match((await go('GET')).body, /Не так сильно/)
+  await go('POST', '/variant', { about: 'Меньше', edits: { 'ui-kit/kit.css': [{ old: '99px', new: '12px' }] } })
+  assert.equal((await s.call('maxim', 'POST', `/api/fixes/${made.id}/accept`, {})).status, 200)
+  assert.match(css(), /border-radius: 12px/)
+  assert.equal((await go('GET')).status, 404) // ссылка закрылась вместе с правкой
+  // пока правка жила, кто-то поменял другое место: вернуть её можно, чужое остаётся
+  const files = Buffer.from(css().trimEnd() + '\n.extra { color: red; }\n').toString()
+  await s.call('maxim', 'POST', '/api/screens/ui-kit/piece', { base_n: await s.latest('ui-kit'), files: { 'kit.css': files }, why: 'x' }); await s.agree('ui-kit')
+  assert.equal((await s.call('andrey', 'POST', `/api/fixes/${made.id}/back`, {})).status, 403)
+  const back = await s.call('maxim', 'POST', `/api/fixes/${made.id}/back`, { why: 'Было лучше' })
+  assert.equal(back.status, 200, JSON.stringify(back.body))
+  assert.equal(css(), was.trimEnd() + '\n.extra { color: red; }\n')
+  assert.equal((await state(made.id)).state, 'back')
+})
+
+test('ссылка: сутки, отозвать, продлить, новая гасит старую, чужие адреса закрыты', async () => {
+  const a = (await s.call('maxim', 'POST', '/api/fixes', { screen_id: '32', text: 'Раз' })).body, go = link(a.url)
+  assert.equal((await go('GET')).status, 200)
+  for (const p of ['/..%2fapi/me', '/variant', '/files/..%2f..%2fapi/screens', '/shot/0', '/x']) assert.notEqual((await go('GET', p)).status, 200, p)
+  assert.equal((await go('GET', '/file/129/screen.tsx')).status, 403)
+  // ссылка не даёт входа в API
+  assert.equal((await fetch(`${s.base}/api/me`, { headers: { authorization: `Bearer ${a.url.slice(-43)}` } })).status, 401)
+  const now = s.app.core.now
+  s.app.core.now = () => new Date(Date.now() + 25 * 3600_000).toISOString()
+  assert.equal((await go('GET')).status, 404)
+  s.app.core.now = now
+  assert.equal((await s.call('maxim', 'PATCH', `/api/fixes/${a.id}/link`, {})).status, 200)
+  const b = (await s.call('maxim', 'POST', `/api/fixes/${a.id}/link`, {})).body
+  assert.equal((await go('GET')).status, 404)
+  assert.equal((await link(b.url)('GET')).status, 200)
+  await s.call('maxim', 'DELETE', `/api/fixes/${a.id}/link`)
+  assert.equal((await link(b.url)('GET')).status, 404)
+  assert.equal((await fetch(`${s.base}/fix/${'x'.repeat(43)}`)).status, 404)
+})
+
+test('экран ждёт решения по ТЗ: правка его не принимает, голос заказчика цел', async () => {
+  if (!s.app.core.getScreen('32').actual) { const e = s.app.core.getScreen('32').proposal!; await s.call('maxim', 'POST', '/api/screens/32/editions', { base_n: e.n, spec: { goal: 'Цель' }, why: 'x' }); await s.agree('32') }
+  await s.call('maxim', 'POST', '/api/screens/32/editions', { base_n: await s.latest('32'), spec: { goal: 'Новая цель' }, why: 'x' })
+  await s.call('vitaly', 'POST', `/api/editions/${s.app.core.getScreen('32').proposal!.id}/vote`, { vote: 'yes' })
+  const a = (await s.call('maxim', 'POST', '/api/fixes', { screen_id: '32', text: 'Два' })).body, go = link(a.url)
+  const src = s.app.pieces.read(s.app.pieces.current('32', true)!.sha).get('screen.tsx')!.toString(), line = src.split('\n').find((l) => l.startsWith('import'))!
+  assert.equal((await go('POST', '/variant', { about: 'x', edits: { '32/screen.tsx': [{ old: line, new: `${line}\n// правка` }] } })).body.ok, true)
+  await s.call('maxim', 'POST', `/api/fixes/${a.id}/accept`, {})
+  const x = s.app.core.getScreen('32')
+  assert.deepEqual([x.actual!.spec.goal === 'Новая цель', x.proposal!.spec.goal, x.proposal!.votes.map((v) => v.user_id)], [false, 'Новая цель', ['vitaly']])
+  for (const d of [false, true]) assert.match(s.app.pieces.read(s.app.pieces.current('32', d)!.sha).get('screen.tsx')!.toString(), /\/\/ правка/)
+})
+void PNG

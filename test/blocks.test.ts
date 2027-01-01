@@ -20,9 +20,10 @@ let service: ChildProcess
 before(async () => { service = await builder(join(tmp, 'b.sock')); s = await site(hub, join(tmp, 'plan.db'), { buildSocket: join(tmp, 'b.sock') }); await s.fill() })
 after(async () => { service.kill(); await s.app.close(); rmSync(tmp, { recursive: true, force: true }) })
 
-test('пока блоков нет, план прежний и заказчик двигает приоритеты', async () => {
+test('пока блоков нет, план прежний: приоритеты двигает менеджер, заказчик нет', async () => {
   assert.equal((await plan('maxim', [{ op: 'add', title: 'Старый 1', screens: ['32', '34'] }, { op: 'add', title: 'Старый 2', screens: ['34'] }])).status, 200)
-  assert.equal((await plan('vitaly', [{ op: 'move', stage_id: await id('Старый 2'), place: 1 }])).status, 200)
+  assert.equal((await plan('vitaly', [{ op: 'move', stage_id: await id('Старый 2'), place: 1 }])).status, 403)
+  assert.equal((await plan('andrey', [{ op: 'move', stage_id: await id('Старый 2'), place: 1 }])).status, 200)
   assert.deepEqual((await view()).stages.map((x: any) => x.block), [null, null])
   assert.equal(s.app.core.plan.afterLaunch(), null)
 })
@@ -61,13 +62,13 @@ test('блоки: поля, один блок на экран, зависимо�
   await no('maxim', { op: 'set', stage_id: await id('Скидки'), process: ['И5'] }, 400, /коды со схем/)
 })
 
-test('заказчик переставляет только блоки «после запуска»', async () => {
-  assert.equal((await plan('vitaly', [{ op: 'move', stage_id: await id('Скидки'), place: 3 }])).status, 200)
+test('заказчик план не меняет, а зависимость держит порядок для всех', async () => {
+  assert.equal((await plan('andrey', [{ op: 'move', stage_id: await id('Скидки'), place: 3 }])).status, 200)
   assert.deepEqual(await titles(), ['Каталог', 'Заказы', 'Скидки', 'Отчёты', 'Бонусы'])
-  assert.match((await plan('vitaly', [{ op: 'move', stage_id: await id('Бонусы'), place: 3 }])).body.error, /«Бонусы» нельзя поставить раньше, чем «Скидки»/)
+  assert.match((await plan('andrey', [{ op: 'move', stage_id: await id('Бонусы'), place: 3 }])).body.error, /«Бонусы» нельзя поставить раньше, чем «Скидки»/)
   for (const op of [{ op: 'move', stage_id: await id('Отчёты'), place: 1 }, { op: 'move', stage_id: await id('Каталог'), place: 5 }, { op: 'remove', stage_id: await id('Каталог') }, { op: 'set', stage_id: await id('Заказы'), launch: false }, { op: 'set', stage_id: await id('Бонусы'), depends: [] }]) {
     const r = await plan('vitaly', [op])
-    assert.ok([403, 409].includes(r.status), `${JSON.stringify(op)} ${r.status}`)
+    assert.equal(r.status, 403, `${JSON.stringify(op)} ${r.status}`)
   }
   // в обход: сначала «после запуска», потом передвинуть
   assert.equal((await plan('vitaly', [{ op: 'set', stage_id: await id('Каталог'), launch: false }, { op: 'move', stage_id: await id('Каталог'), place: 2 }])).status, 403)
@@ -98,47 +99,3 @@ test('блоки и архив восстанавливаются, номера 
   assert.equal(k.plan.view().stages[0].stage_id, 41)
 })
 
-test('в браузере: согласовать блок, экран с вопросом показан отдельно', { skip: !chromium }, async () => {
-  await s.call('andrey', 'POST', '/api/screens/129/editions', { base_n: await s.latest('129'), spec: { ask: ['Какие способы?'] }, why: 'вопрос' })
-  const b = await chromium.launch()
-  try {
-    const ctx = await b.newContext({ viewport: { width: 390, height: 844 } })
-    const [name, value] = s.heads.vitaly.cookie.split('=')
-    await ctx.addCookies([{ name, value, url: s.base }])
-    const page = await ctx.newPage()
-    page.setDefaultTimeout(8000)
-    const errors: string[] = []
-    page.on('pageerror', (e: Error) => errors.push(e.message))
-    await page.goto(`${s.base}/#/plan`)
-    const row = (t: string) => page.locator('.blk', { hasText: t })
-    await row('2. Заказы').locator('.btitle').click()
-    const card = page.locator('.pside')
-    // согласие в одном месте: на странице «Согласование», по процессам
-    await card.getByText('Согласование идёт по процессам').waitFor()
-    assert.equal(await page.getByRole('button', { name: /Согласовать/ }).count(), 0)
-    assert.equal(await row('2. Заказы').locator('.hand.lock').count(), 1)
-    // форма показывает прежний текст: иначе сохранение его сотрёт
-    await card.getByRole('button', { name: 'Изменить блок' }).click()
-    assert.deepEqual([await page.locator('dialog [name=gives]').inputValue(), await page.locator('dialog [name=ready]').inputValue()], ['Выдача и возврат', 'Список'])
-    await page.getByRole('button', { name: 'Отмена' }).click()
-    await row('Бонусы').locator('.btitle').click()
-    await card.getByRole('button', { name: 'Изменить блок' }).click()
-    assert.equal(await page.locator('dialog [name=launch]').isDisabled(), true)
-    await page.locator('dialog [name=gives]').fill('Баллы за покупки')
-    await page.getByRole('button', { name: 'Сохранить' }).click()
-    await page.getByText('Сохранено').waitFor()
-    assert.equal((await view()).stages.at(-1).block.gives, 'Баллы за покупки')
-    // «Первый запуск» прячет экран блока «после запуска», сборка та же
-    await plan('maxim', [{ op: 'screens', stage_id: await id('Заказы'), remove: ['129'] }, { op: 'screens', stage_id: await id('Скидки'), add: ['129'] }])
-    assert.equal((await s.call('agent-maxim', 'POST', '/api/builds', {})).status, 200)
-    await page.goto(`${s.base}/#/play/129`)
-    const f = page.frameLocator('#play iframe')
-    await f.getByText('Способ оплаты').waitFor()
-    await page.getByRole('button', { name: 'Показать панель' }).click()
-    await page.getByRole('button', { name: 'Первый запуск' }).click()
-    await f.getByText('Экран №129 появится после запуска').waitFor()
-    await page.getByRole('button', { name: 'Всё', exact: true }).click()
-    await f.getByRole('button', { name: 'Наличные' }).waitFor()
-    assert.deepEqual(errors, [])
-  } finally { await b.close() }
-})

@@ -37,6 +37,7 @@ export async function site(hubDir: string, dbPath = ':memory:', extra: Record<st
     const r = await fetch(`${base}/api/login`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ login: u.id, password: 'correct-horse' }) })
     heads[u.id] = { origin, cookie: r.headers.get('set-cookie')!.split(';')[0] }
   }
+  const head = (who: string) => ({ ...heads[who], 'content-type': 'application/json' })
   const call = async (who: string | null, method: string, path: string, body?: unknown) => {
     const raw = Buffer.isBuffer(body)
     // чтение повторяем раз: простаивавшее соединение сервер мог закрыть как раз сейчас
@@ -51,7 +52,7 @@ export async function site(hubDir: string, dbPath = ':memory:', extra: Record<st
   const agree = async (...ids: string[]) => {
     for (const id of ids) {
       const e = (await call('maxim', 'GET', `/api/screens/${id}`)).body.proposal
-      for (const u of ['vitaly', 'andrey', 'maxim']) { const r = await call(u, 'POST', `/api/editions/${e.id}/vote`, { vote: 'yes' }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)) }
+      for (const u of ['vitaly', 'maxim']) { const r = await call(u, 'POST', `/api/editions/${e.id}/vote`, { vote: 'yes' }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)) }
     }
   }
   const screens = async () => {
@@ -62,7 +63,7 @@ export async function site(hubDir: string, dbPath = ':memory:', extra: Record<st
     await screens()
     for (const id of ORDER) { const r = await put(id, piece(id), { spec: { goal: `Проверка ${id}` } }); if (r.status !== 201) throw new Error(`${id}: ${JSON.stringify(r.body)}`) }
   }
-  return { app, base, call, put, latest, agree, screens, fill, heads }
+  return { head, app, base, call, put, latest, agree, screens, fill, heads }
 }
 
 /** Служба сборки отдельным процессом, как на сервере. */

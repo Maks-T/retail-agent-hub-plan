@@ -9,6 +9,8 @@ import { Links } from './links.ts'
 import { Themes } from './themes.ts'
 import { Groups } from './groups.ts'
 import { History } from './history.ts'
+import { Decisions } from './decisions.ts'
+import { can, must, seat } from './roles.ts'
 import { isScreen, type Mark, isGuest, APP, AppError, DATA, DEV_LABELS, KIT, labelsFor, SPEC_KEYS, STEPS, type DevStatus, type Edition, type Event, type FileRef, type Note, type Poll, type Step, type User, type Vote, type SpecRef, type Place, type SchemePlace, type SchemeSpot, type Spot, type Decision, type ShotsOffer } from './types.ts'
 
 type Row = Record<string, any>
@@ -27,7 +29,7 @@ const text = (v: unknown, name: string, max: number, required = true) => {
 
 /** Все правила платформы. Страницы, API и MCP меняют данные только через этот класс. */
 /** Виды событий в фильтре ленты. */
-const NEWS: Record<string, RegExp> = { spec: /^(screen|screen_deleted|proposed|accepted|rejected|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk|shots|theme)/, other: /^(plan|table|prototype|views|dev|links|groups)$/ }
+const NEWS: Record<string, RegExp> = { decision: /^(accepted|rejected|reverted|money|fix_accepted|fix_back|parts|scheme)$/, spec: /^(screen|screen_deleted|proposed|accepted|rejected|reverted|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk|shots|theme)/, other: /^(plan|table|prototype|views|dev|links|groups)$/ }
 
 export class Core {
   db: Db
@@ -40,6 +42,7 @@ export class Core {
   groups: Groups
   themes: Themes
   history: History
+  decisions: Decisions
   onEvent: (e: Event) => void = () => {}
   now: () => string = () => new Date().toISOString()
 
@@ -53,20 +56,24 @@ export class Core {
     this.groups = new Groups(this)
     this.themes = new Themes(this)
     this.history = new History(this)
-    this.users = new Map(users.map((u) => [u.id, u]))
-    if (!this.voters().length) throw new Error('В списке участников нет никого с правом голоса')
+    this.decisions = new Decisions(this)
     if (users.some((u) => u.canVote && !u.human)) throw new Error('Голосовать могут только люди: проверьте config/users.json')
+    this.users = new Map(users.map((u) => [u.id, seat(u)]))
+    if (!this.voters().length) throw new Error('В списке участников нет никого с правом голоса')
   }
 
   voters() {
-    return [...this.users.values()].filter((u) => u.canVote)
+    return [...this.users.values()].filter((u) => u.canVote && !u.off)
+  }
+  /** Кто принимает решения: хватает одного. */
+  deciders() {
+    return this.voters().filter((u) => can(u, 'decide'))
   }
 
-  /** Кто решает о снимках: заказчик, он ведёт прототип. Если его в списке нет, решают все, кто согласует. */
+  /** Кто решает о снимках: отмеченный в участниках, а если такого нет, те, кто решает остальное. */
   shotOwners() {
-    const v = this.voters()
-    const own = v.filter((u) => u.ownsShots ?? /заказчик/i.test(u.role))
-    return own.length ? own : v
+    const own = this.voters().filter((u) => u.ownsShots)
+    return own.length ? own : this.deciders()
   }
   private ownsShots(me: User) {
     return this.shotOwners().some((u) => u.id === me.id || me.id === `agent-${u.id}`)
@@ -101,21 +108,21 @@ export class Core {
 
   // ---------- чтение ----------
 
-  private edition(r: Row | undefined): Edition | null {
+  edition(r: Row | undefined): Edition | null {
     if (!r) return null
     // сверяем и экран: номер редакции мог достаться другой карточке, пока работала прежняя версия
     const piece = this.db.prepare('SELECT sha FROM pieces WHERE edition_id = ? AND screen_id = ? AND n = ?').get(r.id, r.screen_id, r.n) as Row | undefined
     return { ...r, skip: !!r.skip, piece_sha: piece?.sha ?? null, spec: JSON.parse(r.spec) } as Edition
   }
-  private screenRow(id: string): Screen {
+  screenRow(id: string): Screen {
     const r = this.db.prepare('SELECT * FROM screens WHERE id = ?').get(String(id)) as Row | undefined
     if (!r) throw new AppError(404, `Экрана №${id} нет`)
     return { ...r, spec_changed: !!r.spec_changed } as Screen
   }
-  private latest(screen: string) {
+  latest(screen: string) {
     return this.edition(this.db.prepare('SELECT * FROM editions WHERE screen_id = ? ORDER BY n DESC LIMIT 1').get(screen) as Row)
   }
-  private byStatus(screen: string, status: string) {
+  byStatus(screen: string, status: string) {
     return this.edition(this.db.prepare('SELECT * FROM editions WHERE screen_id = ? AND status = ?').get(screen, status) as Row)
   }
   votes(edition: number): Vote[] {
@@ -138,6 +145,7 @@ export class Core {
     const votes = this.votes(open.id)
     return {
       ...open,
+      money: this.decisions.weighty(open.id),
       votes,
       waiting: this.voters().filter((u) => !votes.some((v) => v.user_id === u.id)).map((u) => u.id),
       blocked: open.spec.ask.length > 0 || (!open.skip && !hasSpec(open.spec)),
@@ -261,9 +269,24 @@ export class Core {
   notesIn(root: number): Note[] {
     return (this.db.prepare('SELECT * FROM notes WHERE id = ? OR parent_id = ? ORDER BY id').all(root, root) as Row[]).map((n) => this.noteView(n))
   }
+  /** Чем закрыли ветку и откуда пришло сообщение. */
+  private extras(id: number) {
+    const c = this.db.prepare('SELECT reason, same_as FROM closes WHERE note_id = ?').get(id) as Row | undefined, s = this.source('note', id)
+    return { ...(c ? { closed_as: c.reason, same_as: c.same_as } : {}), ...(s ? { source: { ...s } } : {}) }
+  }
+  source(kind: string, ref: number) {
+    return (this.db.prepare('SELECT source, url FROM sources WHERE kind = ? AND ref = ?').get(kind, ref) as { source: string; url: string | null } | undefined) ?? null
+  }
+  /** Откуда пришло: задел для Telegram. Сейчас это поле заполняет агент или другая программа. */
+  setSource(kind: 'note' | 'edition', ref: number, v: unknown) {
+    const p = v as { from?: unknown; url?: unknown } | undefined | null
+    if (p === undefined || p === null) return
+    if (typeof p !== 'object' || typeof p.from !== 'string' || !/^[\p{L}\d .-]{1,40}$/u.test(p.from) || (p.url !== undefined && !/^https:\/\/\S{1,500}$/.test(String(p.url)))) throw new AppError(400, 'source: { from: откуда, до 40 знаков, url: ссылка https }')
+    this.db.prepare('INSERT INTO sources VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET source = excluded.source, url = excluded.url').run(kind, ref, p.from, p.url ? String(p.url) : null)
+  }
   private noteView(n: Row): Note {
     const { theme, ...x } = n
-    return { ...x, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), place: this.placeOf(n.id), scheme: this.schemeOf(n.id), decision: this.decision(n), mark: this.markOf(n), shots: this.offer(n), suggest: n.parent_id && theme ? JSON.parse(theme) : null } as Note
+    return { ...x, files: JSON.parse(n.files), reactions: JSON.parse(n.reactions), ref: JSON.parse(n.ref ?? 'null'), spot: JSON.parse(n.spot ?? 'null'), place: this.placeOf(n.id), scheme: this.schemeOf(n.id), decision: this.decision(n), mark: this.markOf(n), shots: this.offer(n), suggest: n.parent_id && theme ? JSON.parse(theme) : null, ...this.extras(n.id) } as Note
   }
   private markOf(n: Row): Mark | null {
     if (!n.mark) return null
@@ -303,15 +326,16 @@ export class Core {
     return p ? { title: this.placeName(p), path: `#/schemes/${encodeURIComponent(p.process)}/note-${note}` } : null
   }
   private placeOf(id: number): Place | null {
-    const r = this.db.prepare('SELECT build, state, x, y FROM note_places WHERE note_id = ?').get(id) as Row | undefined
-    return r ? ({ ...r, ...(this.db.prepare('SELECT 1 FROM wide_places WHERE note_id = ?').get(id) ? { side: 'tablet' } : {}), ...(this.db.prepare('SELECT w, h FROM area_places WHERE note_id = ?').get(id) as Row | undefined) } as Place) : null
+    const r = this.db.prepare('SELECT build, state, x, y FROM note_places WHERE note_id = ?').get(id) as Row | undefined, to = r && (this.db.prepare('SELECT x, y FROM arrow_places WHERE note_id = ?').get(id) as Row | undefined)
+    return r ? ({ ...r, ...(this.db.prepare('SELECT 1 FROM wide_places WHERE note_id = ?').get(id) ? { side: 'tablet' } : {}), ...(this.db.prepare('SELECT w, h FROM area_places WHERE note_id = ?').get(id) as Row | undefined), ...(to ? { to: { ...to } } : {}) } as Place) : null
   }
   private savePlaceIn(id: number, at: Place | null) {
-    for (const t of ['note_places', 'wide_places', 'area_places']) this.db.prepare(`DELETE FROM ${t} WHERE note_id = ?`).run(id)
+    for (const t of ['note_places', 'wide_places', 'area_places', 'arrow_places']) this.db.prepare(`DELETE FROM ${t} WHERE note_id = ?`).run(id)
     if (!at) return
     this.db.prepare('INSERT INTO note_places VALUES (?,?,?,?,?)').run(id, at.build, at.state, at.x, at.y)
     if (at.side === 'tablet') this.db.prepare('INSERT INTO wide_places VALUES (?)').run(id)
     if (at.w !== undefined) this.db.prepare('INSERT INTO area_places VALUES (?,?,?)').run(id, at.w, at.h!)
+    if (at.to) this.db.prepare('INSERT INTO arrow_places VALUES (?,?,?)').run(id, at.to.x, at.to.y)
   }
   /** Передвинуть отметку в прототипе или убрать её: тогда остаётся обычная ветка карточки. */
   movePlace(me: User, id: number, at: Place | null) {
@@ -410,12 +434,12 @@ export class Core {
    * Это новая редакция: действовать она начнёт, когда согласятся все.
    */
   decide(me: User, id: number, p: { text?: unknown; field?: unknown; with_question?: unknown; base_n?: number }) {
-    this.mustVote(me)
+    must(me, 'decide')
     return this.tx(() => this.decideIn(me, id, p))
   }
   /** Ответ на вопрос из «Решить» сразу решением: ветка о вопросе берётся открытая, а если её нет, создаётся. */
   answer(me: User, screen: string, p: { question?: unknown; text?: unknown; field?: unknown; with_question?: unknown; base_n?: number }) {
-    this.mustVote(me)
+    must(me, 'decide')
     return this.tx(() => {
       const id = this.screenRow(screen).id
       const ref = this.refTo(id, { field: 'ask', text: p.question })
@@ -507,7 +531,7 @@ export class Core {
       const own = theme ? theme.screens : [n.screen_id as string]
       const refs = refsIn(list.map((x) => x.text).join('\n'), has).filter((x) => !own.includes(x))
       if (!fits(own, refs, [theme?.title ?? '', titles.get(n.screen_id), ...list.map((x) => x.text)].join(' '))) return []
-      return { scheme: this.schemeOf(n.id), refs, kind: theme ? 'theme' : 'note', theme, id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, mark: n.issue || n.theme ? null : this.markOf(n), shots: n.shots ? (JSON.parse(n.shots) as ShotsOffer).state : null, voted: [] as string[] }
+      return { scheme: this.schemeOf(n.id), refs, kind: theme ? 'theme' : 'note', theme, id: n.id, screen_id: n.screen_id, title: titles.get(n.screen_id)!, text: (n.text as string).slice(0, 300), files: JSON.parse(n.files).length as number, author: n.author, at: n.at, replies: list.length - 1, last_at: last.at, last_by: last.author, people: [...new Set(list.map((x) => x.author as string))], note_ids: list.map((x) => x.id as number), closed: !!n.resolved_at, place: !!this.placeOf(n.id), pic: (list.flatMap((x) => JSON.parse(x.files) as FileRef[]).find((f) => f.mime.startsWith('image/'))?.sha ?? null) as string | null, ...this.extras(n.id), issue: !!n.issue, ref: JSON.parse(n.ref ?? 'null') as SpecRef | null, spot: JSON.parse(n.spot ?? 'null') as Spot | null, decision: !!n.decision, mark: n.issue || n.theme ? null : this.markOf(n), shots: n.shots ? (JSON.parse(n.shots) as ShotsOffer).state : null, voted: [] as string[] }
     })
     const polls = (this.db.prepare('SELECT * FROM polls ORDER BY id').all() as Row[]).flatMap((p) => {
       const votes = this.pollVotes(p.id)
@@ -613,7 +637,7 @@ export class Core {
   createScreen(me: User, input: { id?: string; title?: string; group?: string; priority?: number | null; base?: string } & Proposal) {
     const title = text(input.title, 'Название', 200)
     const grp = text(input.group, 'Группа', 200)
-    if (input.priority && !me.human && !me.canDev) throw new AppError(403, 'Приоритет назначают люди и агент Максима')
+    if (input.priority && !me.human && !me.canDev) throw new AppError(403, 'Приоритет назначают люди и агент архитектора')
     return this.tx(() => {
       const max = (this.db.prepare('SELECT max(CAST(id AS INTEGER)) m, max(sort) s FROM screens').get() as Row) ?? {}
       const id = input.id ? String(input.id).trim().toLocaleLowerCase('ru') : String((max.m ?? 0) + 1)
@@ -668,7 +692,7 @@ export class Core {
   }
 
   proposeIn(me: User, screen: string, p: Proposal, first = false) {
-    if ((screen === APP || screen === DATA) && !me.canDev) throw new AppError(403, 'Общие кусочки app и data меняют Андрей, Максим и агент Максима')
+    if ((screen === APP || screen === DATA) && !me.canDev) throw new AppError(403, 'Общие кусочки app и data меняют архитектор, менеджер и их агенты')
     const last = this.latest(screen)
     // отклонённую редакцию не продолжаем: берём действующую
     const from = last && last.status !== 'rejected' ? last : this.byStatus(screen, 'accepted')
@@ -847,19 +871,24 @@ export class Core {
     this.db.prepare('INSERT INTO votes VALUES (?,?,?,?,?) ON CONFLICT(edition_id, user_id) DO UPDATE SET vote = excluded.vote, reason = excluded.reason, at = excluded.at').run(id, me.id, vote, why || null, this.now())
     this.log(me, 'vote', e.screen_id, { n: e.n, vote, reason: why || undefined })
     const votes = this.votes(id)
-    const accepted = this.voters().every((u) => votes.some((v) => v.user_id === u.id && v.vote === 'yes'))
-    if (accepted) {
-      const old = this.byStatus(e.screen_id, 'accepted')
-      if (old) this.db.prepare("UPDATE editions SET status = 'replaced' WHERE id = ?").run(old.id)
-      this.db.prepare("UPDATE editions SET status = 'accepted', accepted_at = ? WHERE id = ?").run(this.now(), id)
-      const s = this.screenRow(e.screen_id)
-      // сменился только кусочек прототипа: ТЗ прежнее, разработка продолжается
-      const same = !!old && old.piece_sha !== e.piece_sha && old.skip === e.skip && old.phone_sha === e.phone_sha && old.tablet_sha === e.tablet_sha && old.page_sha === e.page_sha && JSON.stringify(old.spec) === JSON.stringify(e.spec)
-      if (s.dev !== 'none' && !same) this.db.prepare('UPDATE screens SET spec_changed = 1, dev = ? WHERE id = ?').run(s.dev === 'done' ? 'none' : s.dev, s.id)
-      this.log(me, 'accepted', e.screen_id, { n: e.n, skip: e.skip })
-      this.themes.accepted(me, e.screen_id)
-    }
+    // решает один человек. Остальные голоса это мнение: «Всё хорошо» или замечание
+    const accepted = vote === 'yes' && can(me, 'decide')
+    if (accepted) this.settle(me, e)
     return { accepted, votes }
+  }
+
+  /** Редакция становится действующей, прежняя уходит в историю. */
+  settle(me: User, e: Edition) {
+    this.decisions.allow(me, e)
+    const old = this.byStatus(e.screen_id, 'accepted')
+    if (old) this.db.prepare("UPDATE editions SET status = 'replaced' WHERE id = ?").run(old.id)
+    this.db.prepare("UPDATE editions SET status = 'accepted', accepted_at = ? WHERE id = ?").run(this.now(), e.id)
+    const s = this.screenRow(e.screen_id)
+    // сменился только кусочек прототипа: ТЗ прежнее, разработка продолжается
+    const same = !!old && old.piece_sha !== e.piece_sha && old.skip === e.skip && old.phone_sha === e.phone_sha && old.tablet_sha === e.tablet_sha && old.page_sha === e.page_sha && JSON.stringify(old.spec) === JSON.stringify(e.spec)
+    if (s.dev !== 'none' && !same) this.db.prepare('UPDATE screens SET spec_changed = 1, dev = ? WHERE id = ?').run(s.dev === 'done' ? 'none' : s.dev, s.id)
+    this.log(me, 'accepted', e.screen_id, { n: e.n, skip: e.skip, was: old?.n ?? null, ...(this.decisions.weighty(e.id) ? { money: true } : {}) })
+    this.themes.accepted(me, e.screen_id)
   }
 
   /** Нажали по ошибке: голос можно забрать, пока ТЗ не принято. */
@@ -898,7 +927,7 @@ export class Core {
     return this.tx(() => {
       const e = this.edition(this.db.prepare('SELECT * FROM editions WHERE id = ?').get(id) as Row)
       if (!e) throw new AppError(404, 'Редакции нет')
-      if (!me.human && e.author !== me.id) throw new AppError(403, 'Агент может отозвать только своё предложение')
+      if (!can(me, 'decide') && e.author !== me.id && `agent-${me.id}` !== e.author) throw new AppError(403, me.human ? 'Отклоняет архитектор или менеджер. Напишите замечание' : 'Агент может отозвать только своё предложение')
       if (e.status !== 'proposed') throw new AppError(409, 'Эта редакция уже закрыта')
       const why = text(reason, 'Причина', 2000)
       this.db.prepare("UPDATE editions SET status = 'rejected', reason = ? WHERE id = ?").run(why, id)
@@ -909,7 +938,7 @@ export class Core {
   }
 
   setDev(me: User, id: string, dev: DevStatus) {
-    if (!me.canDev) throw new AppError(403, 'Статус разработки меняют Андрей, Максим и агент Максима')
+    if (!me.canDev) throw new AppError(403, 'Статус разработки меняют архитектор, менеджер и их агенты')
     if (!Object.hasOwn(DEV_LABELS, dev)) throw new AppError(400, 'Статус: none, doing, review или done')
     return this.tx(() => {
       const s = this.screenRow(id)
@@ -1010,7 +1039,7 @@ export class Core {
   /** «Решено» сворачивает ветку, но ничего не удаляет и ТЗ не меняет. */
   resolveNote(me: User, id: number, resolved: unknown) {
     if (!me.human) throw new AppError(403, 'Закрывать обсуждение могут только люди')
-    if (!me.canVote) throw new AppError(403, 'Закрывать обсуждение могут Виталий, Андрей и Максим')
+    if (!me.canVote && (this.db.prepare('SELECT author FROM notes WHERE id = ?').get(id) as Row | undefined)?.author !== me.id) throw new AppError(403, 'Закрывать чужое обсуждение могут заказчик, менеджер и архитектор')
     if (typeof resolved !== 'boolean') throw new AppError(400, 'resolved: true или false')
     return this.tx(() => {
       const n = this.note(id)
@@ -1020,12 +1049,44 @@ export class Core {
       if (!!n.resolved_at === resolved) return { unchanged: true }
       this.db.prepare('UPDATE notes SET resolved_at = ?, resolved_by = ? WHERE id = ?').run(resolved ? this.now() : null, resolved ? me.id : null, id)
       if (!resolved && n.theme) this.themes.reopen(id)
+      if (!resolved) this.db.prepare('DELETE FROM closes WHERE note_id = ?').run(id)
       if (resolved) this.db.prepare('UPDATE mentions SET done_at = ? WHERE done_at IS NULL AND note_id IN (SELECT id FROM notes WHERE id = ? OR parent_id = ?)').run(this.now(), id, id)
       this.log(me, resolved ? 'note_resolved' : 'note_reopened', n.screen_id, { note_id: id, text: n.theme ? JSON.parse(n.theme).title : n.text.slice(0, 200) })
       return { ok: true }
     })
   }
 
+  /** Закрыть с причиной: решено, неактуально или повтор. Сразу уходит из открытых, вернуть можно. Своё закрывает и тот, кто написал. */
+  /** Повтор экрана: старый номер и все ссылки на него открывают другой. ТЗ и обсуждения остаются у старого. to: null возвращает. */
+  moveScreen(me: User, id: string, to: unknown) {
+    const from = this.screenRow(id)
+    return this.tx(() => {
+      if (to === null) this.db.prepare('DELETE FROM moved WHERE screen_id = ?').run(from.id)
+      else {
+        const t = this.screenRow(String(to ?? ''))
+        if (t.id === from.id || this.db.prepare('SELECT 1 FROM moved WHERE screen_id = ? OR to_id = ?').get(t.id, from.id)) throw new AppError(400, 'Этот экран сам повтор или на него уже ссылаются')
+        this.db.prepare('INSERT INTO moved(screen_id, to_id, by, at) VALUES (?,?,?,?) ON CONFLICT DO UPDATE SET to_id = excluded.to_id, by = excluded.by, at = excluded.at').run(from.id, t.id, me.id, this.now())
+      }
+      this.log(me, 'moved', from.id, { text: to === null ? 'экран снова отдельный' : `повтор, теперь открывает №${String(to)}` })
+      return { ok: true }
+    })
+  }
+  closeNotes(me: User, ids: unknown, p: { reason?: unknown; same_as?: unknown }) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > 200) throw new AppError(400, 'ids: от 1 до 200 номеров')
+    if (!['done', 'old', 'same'].includes(p.reason as string)) throw new AppError(400, 'reason: done решено, old неактуально, same повтор')
+    const same = p.same_as === undefined ? null : Number(p.same_as)
+    if (same !== null && (p.reason !== 'same' || !this.db.prepare('SELECT 1 FROM notes WHERE id = ? AND parent_id IS NULL').get(same) || ids.map(Number).includes(same))) throw new AppError(400, 'same_as: номер другого обсуждения, с которым это совпадает')
+    return this.tx(() => {
+      const closed: number[] = []
+      for (const id of new Set(ids.map(Number))) {
+        const r = this.resolveNote(me, id, true)
+        if (r.unchanged) continue
+        this.db.prepare('INSERT INTO closes VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET reason = excluded.reason, same_as = excluded.same_as, by = excluded.by, at = excluded.at').run(id, p.reason as string, same, me.id, this.now())
+        closed.push(id)
+      }
+      return { closed }
+    })
+  }
   editNote(me: User, id: number, body: string) {
     return this.tx(() => {
       const n = this.note(id)
@@ -1108,7 +1169,7 @@ export class Core {
     // удалили последний ответ: пустая ветка исчезнет вместе с ним
     const ids = n.parent_id ? [n.parent_id, n.id] : [n.id]
     for (const x of ids) take('notes', 'SELECT * FROM notes WHERE id = ?', x)
-    for (const x of ids) for (const t of ['mentions', 'note_places', 'wide_places', 'area_places', 'scheme_places', 'scheme_shapes']) take(t, `SELECT * FROM ${t} WHERE note_id = ?`, x)
+    for (const x of ids) for (const t of ['mentions', 'note_places', 'wide_places', 'area_places', 'scheme_places', 'scheme_shapes', 'arrow_places', 'closes']) take(t, `SELECT * FROM ${t} WHERE note_id = ?`, x)
     take('events', "SELECT * FROM events WHERE json_extract(data, '$.note_id') = ?", n.id)
     this.gone.set(n.id, { by: me.id, till: Date.now() + 10 * 60_000, rows, note: n })
   }

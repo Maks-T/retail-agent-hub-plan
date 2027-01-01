@@ -47,8 +47,8 @@ test('связь в обе стороны: экраны шага и шаги э�
   const st = (await s.call('maxim', 'GET', '/api/screens/34')).body.steps
   assert.deepEqual(st.map((x: any) => [x.process, x.codes, x.title]), [['П1', ['П1-И5'], 'Выдача и оплата']])
   assert.equal((await s.call('maxim', 'GET', '/api/processes/x')).status, 404)
-  assert.equal((await fetch(`${s.base}/schemes/cad-blueprint.iife.js`)).headers.get('content-type'), 'text/javascript; charset=utf-8')
-  assert.equal((await fetch(`${s.base}/schemes/..%2f..%2fpackage.json`)).headers.get('content-type'), 'text/html; charset=utf-8')
+  assert.equal((await fetch(`${s.base}/ui/app.js`)).headers.get('content-type'), 'text/javascript; charset=utf-8')
+  assert.equal((await fetch(`${s.base}/ui/..%2f..%2fpackage.json`)).headers.get('content-type'), 'text/html; charset=utf-8')
 })
 
 test('обновление базы схемы не трогает: они лежат в хабе', () => {
@@ -58,33 +58,3 @@ test('обновление базы схемы не трогает: они ле�
   assert.ok(existsSync(join(copy, 'processes/П1.json')))
 })
 
-test('в браузере: нажатие на шаг показывает его в панели, с экрана есть путь назад', { skip: !chromium }, async () => {
-  // у шага один экран: так на схеме владельца
-  await s.put('129', { 'screen.json': JSON.stringify({ id: '129', title: 'Способ оплаты', states: { default: 'Выбор' }, opens: { Готово: '32' } }) })
-  const b = await chromium.launch()
-  try {
-    const ctx = await b.newContext({ viewport: { width: 2000, height: 900 } })
-    const [name, value] = s.heads.maxim.cookie.split('=')
-    await ctx.addCookies([{ name, value, url: s.base }])
-    const page = await ctx.newPage()
-    page.setDefaultTimeout(8000)
-    const errors: string[] = []
-    page.on('pageerror', (e: Error) => errors.push(e.message))
-    await page.goto(`${s.base}/#/schemes`)
-    const at = (t: string) => page.locator('#scheme text', { hasText: t }).first()
-    await at('Выдача и оплата').waitFor()
-    // стили библиотеки подключены, хотя вставить <style> страница не даёт
-    assert.equal(await at('Выдача и оплата').evaluate((e: any) => getComputedStyle(e).fontWeight), '700')
-    await at('Отмена').click()
-    await page.locator('.ppan').getByRole('link', { name: /№41/ }).waitFor()
-    await at('Выдача и оплата').click()
-    await page.locator('.ppan').getByText('№42 входит в №34').waitFor()
-    assert.match(page.url(), /#\/schemes\/[^/]+\/[0-9a-f]+$/)
-    await page.locator('.ppan').getByRole('link', { name: /№34/ }).click()
-    await page.waitForURL(/#\/s\/34$/)
-    await page.getByRole('link', { name: 'П1-И5 Выдача и оплата' }).click()
-    await page.waitForURL(/#\/schemes\//)
-    await page.locator('.ppan').getByText('№42 входит в №34').waitFor()
-    assert.deepEqual(errors, [])
-  } finally { await b.close() }
-})

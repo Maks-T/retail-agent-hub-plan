@@ -87,7 +87,7 @@ export class Issues {
 
       if (p.type !== undefined && p.type !== n.issue) {
         if (!Object.hasOwn(ISSUE_TYPES, p.type)) throw new AppError(400, `type: ${Object.keys(ISSUE_TYPES).join(', ')}`)
-        if (!me.canDev) no('Вид замечания определяют Андрей, Максим и агент Максима')
+        if (!me.canDev) no('Вид замечания определяют архитектор, менеджер и их агенты')
         if (closed) throw new AppError(409, 'Замечание закрыто')
         changes.push(`${ISSUE_TYPES[n.issue as IssueType]} → ${ISSUE_TYPES[p.type as IssueType]}`)
         set('issue', p.type)
@@ -96,19 +96,19 @@ export class Issues {
       }
       if (p.urgent !== undefined && p.urgent !== !!n.urgent) {
         if (typeof p.urgent !== 'boolean') throw new AppError(400, 'urgent: true или false')
-        if (!me.canDev) no('Срочность меняют Андрей, Максим и агент Максима')
+        if (!me.canDev) no('Срочность меняют архитектор, менеджер и их агенты')
         set('urgent', p.urgent ? 1 : 0)
         changes.push(p.urgent ? 'срочно' : 'не срочно')
       }
       if (p.doer !== undefined && p.doer !== n.doer) {
-        if (!me.canDev) no('Исполнителя назначают Андрей, Максим и агент Максима')
-        if (p.doer !== null && !this.core.users.get(String(p.doer))?.canDev) throw new AppError(400, 'Исполнитель: andrey, maxim или agent-maxim')
+        if (!me.canDev) no('Исполнителя назначают архитектор, менеджер и их агенты')
+        if (p.doer !== null && !this.core.users.get(String(p.doer))?.canDev) throw new AppError(400, `Исполнитель: ${[...this.core.users.values()].filter((u) => u.canDev && !u.off).map((u) => u.id).join(', ')}`)
         set('doer', p.doer)
         changes.push(p.doer ? `исполнитель ${this.core.users.get(p.doer)!.name}` : 'исполнитель снят')
       }
       if (p.screen_id !== undefined && p.screen_id !== n.screen_id) {
         if (closed) throw new AppError(409, 'Замечание закрыто')
-        if (!can.move) no('Перенести замечание может автор, Андрей, Максим и агент Максима')
+        if (!can.move) no('Перенести замечание может автор, архитектор, менеджер и их агенты')
         const to = this.db.prepare('SELECT id FROM screens WHERE id = ?').get(String(p.screen_id)) as Row | undefined
         if (!to) throw new AppError(404, `Экрана №${p.screen_id} нет`)
         const from = n.screen_id
@@ -136,23 +136,23 @@ export class Issues {
       if (!can.back) throw new AppError(403, 'Вернуть в работу могут только люди')
       need('Напишите, что осталось не так')
     } else if (to === 'doing') {
-      if (!me.canDev) throw new AppError(403, 'В работу берут Андрей, Максим и агент Максима')
+      if (!me.canDev) throw new AppError(403, 'В работу берут архитектор, менеджер и их агенты')
       if (n.issue === 'new') throw new AppError(409, 'Сначала решите, что это: ошибка, изменение или идея')
       if (n.issue !== 'bug') throw new AppError(409, 'Это не ошибка: сначала внесите в ТЗ и согласуйте')
       if (!can.start) throw new AppError(409, 'Замечание закрыто')
       if (!n.doer) set('doer', me.id)
     } else if (to === 'check') {
-      if (!me.canDev) throw new AppError(403, 'Об исправлении сообщают Андрей, Максим и агент Максима')
+      if (!me.canDev) throw new AppError(403, 'Об исправлении сообщают архитектор, менеджер и их агенты')
       if (!can.ready) throw new AppError(409, 'На проверку отдают то, что было в работе')
     } else if (to === 'done') {
       if (from !== 'check') throw new AppError(409, 'Закрыть можно после исправления, когда состояние «Проверить»')
       if (!can.close) throw new AppError(403, 'Закрывает тот, кто сообщил, или заказчик: разработчик свою работу не принимает')
     } else if (to === 'dropped') {
-      if (!can.drop) throw new AppError(CLOSED.includes(from) ? 409 : 403, CLOSED.includes(from) ? 'Замечание уже закрыто' : 'Отказаться от замечания могут Андрей и Максим')
+      if (!can.drop) throw new AppError(CLOSED.includes(from) ? 409 : 403, CLOSED.includes(from) ? 'Замечание уже закрыто' : 'Отказаться от замечания могут архитектор и менеджер')
       need('Напишите, почему не делаем')
     } else if (to === 'new') {
       if (from !== 'dropped' && !(from === 'doing' && me.canDev)) throw new AppError(409, 'Вернуть в новые можно из «Не делаем» или «В работе»')
-      if (from === 'dropped' && !can.reopen) throw new AppError(403, 'Открыть снова могут Виталий, Андрей и Максим')
+      if (from === 'dropped' && !can.reopen) throw new AppError(403, 'Открыть снова могут заказчик, менеджер и архитектор')
     }
     set('state', to)
     const shut = CLOSED.includes(to)

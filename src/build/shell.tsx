@@ -4,10 +4,10 @@ import { createRoot } from 'react-dom/client'
 /** Оболочка собранного прототипа: переходы, состояния, страница «ещё не готов». Кусочки знают только свои кнопки. */
 type Screen = { title: string; accepted: boolean; states: Record<string, string>; opens: Record<string, string>; view: React.ComponentType<any> | null; broken?: string }
 type Place = { id: string; state: string }
-type Input = { screens: Record<string, Screen>; order: string[]; titles: Record<string, string>; app: Record<string, any>; build: string }
+type Input = { screens: Record<string, Screen>; order: string[]; titles: Record<string, string>; app: Record<string, any>; data: Record<string, any>; build: string }
 
 const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
-const css = { box: { minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, textAlign: 'center', font: '16px/1.5 system-ui, sans-serif', boxSizing: 'border-box' }, btn: { minHeight: 48, padding: '0 24px', borderRadius: 12, border: '1px solid currentColor', background: 'none', color: 'inherit', font: 'inherit' }, mark: { position: 'fixed', left: 8, bottom: 8, zIndex: 2147483000, padding: '2px 8px', borderRadius: 8, background: '#8a5a00', color: '#fff', font: '12px/1.5 system-ui, sans-serif', pointerEvents: 'none' }, pin: { position: 'absolute', zIndex: 2147482000, width: 28, height: 28, borderRadius: 14, boxSizing: 'border-box', border: '4px solid #d6336c', background: 'rgba(214,51,108,.25)', pointerEvents: 'none' }, veil: { position: 'fixed', inset: 0, zIndex: 2147482500, cursor: 'crosshair', touchAction: 'none', background: 'rgba(0,0,0,.08)' } } as const
+const css = { soon: { position: 'fixed', top: 6, left: '50%', transform: 'translateX(-50%)', zIndex: 2147482500, padding: '3px 12px', borderRadius: 99, background: '#855000', color: '#fff', font: '600 12px/1.5 system-ui, sans-serif', pointerEvents: 'none' }, box: { minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, textAlign: 'center', font: '16px/1.5 system-ui, sans-serif', boxSizing: 'border-box' }, btn: { minHeight: 48, padding: '0 24px', borderRadius: 12, border: '1px solid currentColor', background: 'none', color: 'inherit', font: 'inherit' }, mark: { position: 'fixed', left: 8, bottom: 8, zIndex: 2147483000, padding: '2px 8px', borderRadius: 8, background: '#8a5a00', color: '#fff', font: '12px/1.5 system-ui, sans-serif', pointerEvents: 'none' }, pin: { position: 'absolute', zIndex: 2147482000, width: 28, height: 28, borderRadius: 14, boxSizing: 'border-box', border: '4px solid #d6336c', background: 'rgba(214,51,108,.25)', pointerEvents: 'none' }, veil: { position: 'fixed', inset: 0, zIndex: 2147482500, cursor: 'crosshair', touchAction: 'none', background: 'rgba(0,0,0,.08)' } } as const
 
 function Stub({ text, more, back }: { text: string; more?: string; back?: () => void }) {
   return <div style={css.box}><b>{text}</b>{more && <span>{more}</span>}{back && <button style={css.btn} onClick={back}>Назад</button>}</div>
@@ -30,7 +30,7 @@ const inner = () => {
   return hit
 }
 
-export function start({ screens, order, titles, app, build }: Input) {
+export function start({ screens, order, titles, app, data, build }: Input) {
   const first = has(screens, String(app.start)) ? String(app.start) : (order.find((id) => screens[id].view) ?? order[0] ?? '')
   const place = (id: string, state?: string | null): Place => {
     const states = has(screens, id) ? Object.keys(screens[id].states) : []
@@ -48,6 +48,7 @@ export function start({ screens, order, titles, app, build }: Input) {
   const tell = (m: object) => frame?.postMessage({ proto: build, ...m }, '*')
 
   // платформа рисует отметки поверх рамки сама, для этого ей нужны только размеры и прокрутка
+  let linked = false
   let part: HTMLElement | null = null, wait = 0, last = ''
   const look = (find?: boolean) => {
     if (!frame) return
@@ -71,6 +72,8 @@ export function start({ screens, order, titles, app, build }: Input) {
     const [later, setLater] = useState<string[]>([])
     /** Экраны других процессов: дальше не пускаем, а куда открыть, предлагает сама платформа. */
     const [other, setOther] = useState<string[]>([])
+    /** Состав: экран «позже» виден с пометкой, скрытый не открывается. */
+    const [parts, setParts] = useState<Record<string, 'later' | 'off'>>({})
     const [lost, setLost] = useState('')
     const [mark, setMark] = useState(false)
     const [box, setBox] = useState<number[] | null>(null)
@@ -97,6 +100,9 @@ export function start({ screens, order, titles, app, build }: Input) {
         if (!frame || e.source !== frame || typeof e.data !== 'object' || !e.data) return
         if (e.data.go) to(String(e.data.go.id), e.data.go.state)
         if (e.data.later) setLater(e.data.later)
+        if (e.data.parts) { setParts(e.data.parts.screens ?? {}); data.setBlocks?.(e.data.parts.blocks ?? {}) }
+        // демо-сервер: сама страница в сеть не ходит, письма носит платформа
+        if (e.data.demo?.link && data.connect && !linked) { linked = true; data.connect((m: object) => tell({ demo: m })) } else if (e.data.demo && linked) data.told?.(e.data.demo)
         if (e.data.other) setOther(e.data.other)
         if (e.data.back) { setLost(''); setStack((x) => (x.length > 1 ? x.slice(0, -1) : x)) }
         if (e.data.scroll) (part ?? window).scrollBy(0, Number(e.data.scroll) || 0)
@@ -134,11 +140,14 @@ export function start({ screens, order, titles, app, build }: Input) {
     let body: React.ReactNode
     if (other.includes(at.id)) body = <Stub text={`${no} из другого процесса`} more={name} back={back} />
     else if (later.includes(at.id)) body = <Stub text={`${no} появится после запуска`} more={name} back={back} />
+    else if (parts[at.id] === 'off') body = <Stub text={`${no} скрыт в этом составе`} more={name} back={back} />
     else if (s?.broken) body = <Stub text={`${no} не собрался`} more={s.broken} back={back} />
     else if (!s?.view) body = <Stub text={`${no} пока не готов`} more={name} back={back} />
     else { const View = s.view; body = <View state={at.state} go={go} back={back ?? (() => setLost('Это первый экран'))} /> }
+    const soon = parts[at.id] === 'later' && !!s?.view
     return (
       <div ref={top}>
+        {soon && <div style={css.soon} role="note">Позже</div>}
         <Guard key={`${at.id}:${at.state}:${stack.length}`} id={at.id} back={back}>
           <App id={at.id} title={name ?? ''} state={at.state} go={go} back={back} open={to}>{body}</App>
         </Guard>

@@ -13,6 +13,9 @@ export class Auth {
   secret = randomBytes(32)
   fails = new Map<string, { n: number; until: number }>()
 
+  /** Подписки на уведомления лежат в базе каждого проекта. */
+  onPassword: (user: string) => void = () => {}
+
   constructor(db: Db, users: Map<string, User>) {
     this.db = db
     this.users = users
@@ -27,6 +30,7 @@ export class Auth {
     this.db.prepare('INSERT INTO passwords VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET hash = excluded.hash').run(id, `${salt.toString('hex')}:${key.toString('hex')}`)
     this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id)
     this.db.prepare('DELETE FROM push_subs WHERE user_id = ?').run(id)
+    this.onPassword(id)
   }
 
   async login(id: string, password: string, ip: string) {
@@ -89,15 +93,15 @@ export class Auth {
   }
 
   /** Временная ссылка на один адрес: агенту не нужно передавать токен в браузер или curl. */
-  sign(method: 'GET' | 'PUT', path: string, user: User, minutes = 60) {
+  sign(method: 'GET' | 'PUT', path: string, user: User, minutes = 60, project = '') {
     const exp = Date.now() + minutes * 60_000
-    const sig = this.mac(method, path, user.id, exp)
+    const sig = this.mac(method, path, user.id, exp, project)
     return `${path}${path.includes('?') ? '&' : '?'}u=${user.id}&exp=${exp}&sig=${sig}`
   }
-  private mac(method: string, path: string, user: string, exp: number) {
-    return createHmac('sha256', this.secret).update(`${method}\n${path}\n${user}\n${exp}`).digest('base64url')
+  private mac(method: string, path: string, user: string, exp: number, project: string) {
+    return createHmac('sha256', this.secret).update(`${method}\n${path}\n${user}\n${exp}\n${project}`).digest('base64url')
   }
-  bySignature(method: string, url: URL): User | null {
+  bySignature(method: string, url: URL, project = ''): User | null {
     const p = new URLSearchParams(url.search)
     const [user, exp, sig] = ['u', 'exp', 'sig'].map((k) => p.get(k) ?? '')
     if (!sig || !(Number(exp) > Date.now())) return null
@@ -105,7 +109,7 @@ export class Auth {
     // имя файла клиент добавляет сам, в подпись оно не входит
     if (method === 'PUT') p.delete('name')
     const path = url.pathname + (p.size ? `?${p}` : '')
-    const want = Buffer.from(this.mac(method, path, user, Number(exp)))
+    const want = Buffer.from(this.mac(method, path, user, Number(exp), project))
     const got = Buffer.from(sig)
     return want.length === got.length && timingSafeEqual(want, got) ? (this.users.get(user) ?? null) : null
   }

@@ -101,9 +101,9 @@ test('без входа ничего не видно', async () => {
 
 test('инструкция: у каждого своя, чужого в ней нет', async () => {
   const text = async (u: string) => (await call(u, 'GET', '/api/guide')).body.text as string
-  assert.match(await text('vitaly'), /Прочитал и согласен/)
-  assert.doesNotMatch(await text('vitaly'), /ход разработки|Bearer/)
-  assert.match(await text('andrey'), /ход разработки/)
+  assert.match(await text('vitaly'), /Всё хорошо/)
+  assert.doesNotMatch(await text('vitaly'), /Быстрая правка|«Доска»|Bearer/)
+  assert.match(await text('andrey'), /Быстрая правка[\s\S]*«Доска»/)
   assert.match(await text('agent-vitaly'), /http:\/\/mcp\.test\/mcp/)
   assert.doesNotMatch(await text('agent-vitaly'), /set_dev_status/)
   assert.match(await text('agent-maxim'), /set_dev_status/)
@@ -136,7 +136,7 @@ test('полный путь: снимок, экран, правка агенто
   assert.equal(p.status, 201)
   assert.equal((await call('agent-maxim', 'POST', `/api/editions/${p.body.edition_id}/vote`, { vote: 'yes' })).status, 403)
   assert.equal((await call('agent-vitaly', 'GET', '/api/export?format=json')).body.screens.length, 0)
-  for (const u of ['vitaly', 'andrey', 'maxim']) assert.equal((await call(u, 'POST', `/api/editions/${p.body.edition_id}/vote`, { vote: 'yes' })).status, 200)
+  for (const u of ['vitaly', 'maxim']) assert.equal((await call(u, 'POST', `/api/editions/${p.body.edition_id}/vote`, { vote: 'yes' })).status, 200)
   const out = (await call('agent-maxim', 'GET', '/api/export?format=json')).body
   assert.equal(out.screens[0].edition, 2)
   assert.match((await call('agent-maxim', 'GET', '/api/export?format=md')).body.toString(), /Удержание не меняет кассу/)
@@ -165,7 +165,7 @@ test('подмена типа: HTML под видом картинки и сни
   const r = await call('vitaly', 'PUT', '/api/files?name=a.png', Buffer.from('<script>alert(1)</script>'))
   assert.equal(r.body.mime, 'application/octet-stream')
   assert.match((await call('vitaly', 'GET', `/files/${r.body.sha}`)).headers.get('content-disposition')!, /attachment/)
-  assert.equal((await call('vitaly', 'POST', `/api/screens/${encodeURIComponent('4а')}/editions`, { base_n: 2, phone_sha: r.body.sha, why: 'x' })).status, 400)
+  assert.equal((await call('andrey', 'POST', `/api/screens/${encodeURIComponent('4а')}/editions`, { base_n: 2, phone_sha: r.body.sha, why: 'x' })).status, 400)
 })
 
 test('живые обновления приходят', async () => {
@@ -282,15 +282,15 @@ test('бэклог: отложить, вернуть, приоритет цел�
   assert.equal((await op('andrey', [{ op: 'restore', screens: ['77'], stage_id: two(p).stage_id }])).status, 200)
   p = await plan()
   assert.deepEqual([p.backlog.length, p.progress.total, two(p).screens.length], [0, total, 2])
-  assert.equal((await op('vitaly', [{ op: 'remove', stage_id: one(p).stage_id }, { op: 'remove', stage_id: two(p).stage_id }, { op: 'backlog', screens: ['№77'], why: 'Позже' }])).status, 200)
+  assert.equal((await op('andrey', [{ op: 'remove', stage_id: one(p).stage_id }, { op: 'remove', stage_id: two(p).stage_id }, { op: 'backlog', screens: ['№77'], why: 'Позже' }])).status, 200)
 })
 
 test('GitHub: данные дошли, база восстановилась точь-в-точь', async () => {
   const other = app.core.listScreens().find((s) => /^\d/.test(s.id) && s.id !== '4а')!.id
-  assert.equal((await call('vitaly', 'POST', '/api/flow', { ops: [{ op: 'add', from: '4а', action: 'Дальше', to: other, note: 'через окно' }, { op: 'add', from: '4а', action: 'На кассу' }] })).status, 200)
-  assert.equal((await call('vitaly', 'POST', '/api/map', { ops: [{ op: 'add', title: 'Группа', screens: ['4а'] }] })).status, 200)
-  assert.equal((await call('vitaly', 'POST', '/api/map/places', { group_id: null })).status, 400)
-  assert.equal((await call('vitaly', 'POST', '/api/map/places', { group_id: 1, at: { '4а': [5, 6] } })).status, 200)
+  assert.equal((await call('andrey', 'POST', '/api/flow', { ops: [{ op: 'add', from: '4а', action: 'Дальше', to: other, note: 'через окно' }, { op: 'add', from: '4а', action: 'На кассу' }] })).status, 200)
+  assert.equal((await call('andrey', 'POST', '/api/map', { ops: [{ op: 'add', title: 'Группа', screens: ['4а'] }] })).status, 200)
+  assert.equal((await call('andrey', 'POST', '/api/map/places', { group_id: null })).status, 400)
+  assert.equal((await call('andrey', 'POST', '/api/map/places', { group_id: 1, at: { '4а': [5, 6] } })).status, 200)
   assert.match((await call('agent-vitaly', 'GET', '/api/map/text?around=4а')).body.text, /Группа: Группа/)
   app.hub.write()
   await app.hub.sync()
@@ -398,7 +398,7 @@ test('участник обсуждений пишет, но не решает, 
   await call('maxim', 'PATCH', `/api/issues/${mine.body.issue_id}`, { state: 'check' })
   assert.equal((await call('anna', 'PATCH', `/api/issues/${mine.body.issue_id}`, { state: 'done' })).status, 200)
   assert.deepEqual((await call('anna', 'GET', s)).body.proposal.waiting, ['vitaly', 'andrey', 'maxim'])
-  for (const u of ['vitaly', 'andrey', 'maxim']) await call(u, 'POST', `/api/editions/${e}/vote`, { vote: 'yes' })
+  for (const u of ['vitaly', 'maxim']) await call(u, 'POST', `/api/editions/${e}/vote`, { vote: 'yes' })
   assert.equal((await call('anna', 'GET', s)).body.actual.n, 1)
   const g = (await call('anna', 'GET', '/api/guide')).body.text
   assert.match(g, /Чего вы не меняете/)
@@ -407,7 +407,7 @@ test('участник обсуждений пишет, но не решает, 
 
 test('ссылки на экраны: номер в тексте, список на экране и поиск по обсуждениям', async () => {
   const [a, b, c] = ['701', '702', '703']
-  for (const id of [a, b, c, '4а']) if (!app.core.listScreens().some((s) => s.id === id)) assert.equal((await call('vitaly', 'POST', '/api/screens', { id, title: `Экран ${id}`, group: 'Тест' })).status, 201)
+  for (const id of [a, b, c, '4а']) if (!app.core.listScreens().some((s) => s.id === id)) assert.equal((await call('andrey', 'POST', '/api/screens', { id, title: `Экран ${id}`, group: 'Тест' })).status, 201)
   const n = (await call('maxim', 'POST', `/api/screens/${a}/notes`, { text: `Похоже на #${b} и #4a, см. http://x.test/#${c}. Приоритет №${c}, №${c}, #9999` })).body.note_id
   const r = (await call('andrey', 'POST', `/api/screens/${a}/notes`, { text: `Да, и #${a}`, reply_to: n })).body.note_id
   const cited = async (id: string, who = 'vitaly') => (await call(who, 'GET', `/api/screens/${encodeURIComponent(id)}`)).body.cited.filter((x: any) => [n, r].includes(x.id))

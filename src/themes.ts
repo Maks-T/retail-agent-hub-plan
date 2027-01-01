@@ -1,3 +1,4 @@
+import { must } from './roles.ts'
 import type { Core } from './core.ts'
 import { isScreen, AppError, KIT, SHARED, isGuest, type Spec, type User } from './types.ts'
 
@@ -41,7 +42,7 @@ export class Themes {
   }
   private name = (id: string) => (isScreen(id) ? `№${id}` : ((this.db.prepare('SELECT title FROM screens WHERE id = ?').get(id) as Row)?.title ?? id))
   private vote(me: User) {
-    if (!me.human || !me.canVote) throw new AppError(403, 'Это могут Виталий, Андрей и Максим')
+    must(me, 'decide')
   }
 
   private pointState(screen: string, p: Point | null) {

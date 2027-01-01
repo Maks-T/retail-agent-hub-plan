@@ -1,0 +1,39 @@
+@import "tailwindcss" source(none);
+@source "./**/*.tsx";
+
+@font-face { font-family: Inter; src: url(/inter-latin-wght-normal.woff2) format('woff2'); font-weight: 100 900; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+20BD, U+2116, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: Inter; src: url(/inter-cyrillic-wght-normal.woff2) format('woff2'); font-weight: 100 900; font-display: swap; unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+@custom-variant hover (@media (hover: hover) { &:hover });
+
+/* Цвета логотипа: тёмно-синее меню, от синего к голубому. Прототип магазина светлый, не спутать */
+:root { color-scheme: light; --c-bg: #fff; --c-side: #f4f9fd; --c-card: #fff; --c-ink: #001830; --c-mute: #4f6479; --c-line: #dde7f0; --c-field: #c5d4e2; --c-soft: #eff5fa; --c-stage: #e6f0f8; --c-main: #0068d0; --c-main2: #0058b4; --c-tint: #e6f5fe; --c-on: #cdebfd; --c-good: #0b7a43; --c-goodbg: #e7f6ed; --c-bad: #c0262d; --c-badbg: #fdeeee; --c-warn: #855000; --c-warnbg: #fff5e0; --c-agent: #7c4dff; --brand: linear-gradient(135deg, #0048fc, #00b4f0); --shade: 0 1px 2px rgb(0 24 48 / .05); --shade2: 0 8px 26px rgb(0 24 48 / .16); --shade3: 0 18px 50px rgb(0 24 48 / .26); }
+[data-theme=dark] { color-scheme: dark; --c-bg: #061325; --c-side: #0b1e3d; --c-card: #0c1f38; --c-ink: #eaf4ff; --c-mute: #9fb5cf; --c-line: #1d3552; --c-field: #33506f; --c-soft: #132a48; --c-stage: #040e1c; --c-main: #0070da; --c-main2: #58cdff; --c-tint: #0c3155; --c-on: #114070; --c-good: #58c98b; --c-goodbg: #10301f; --c-bad: #ff8087; --c-badbg: #3a181c; --c-warn: #f0bd5c; --c-warnbg: #35280f; --c-agent: #a58bff; --fill: 0%; --shade: 0 1px 2px rgb(0 0 0 / .4); --shade2: 0 8px 26px rgb(0 0 0 / .5); --shade3: 0 18px 50px rgb(0 0 0 / .6); }
+
+@theme inline {
+  --font-sans: Inter, system-ui, sans-serif;
+  --color-bg: var(--c-bg); --color-side: var(--c-side); --color-card: var(--c-card); --color-ink: var(--c-ink); --color-mute: var(--c-mute); --color-line: var(--c-line); --color-field: var(--c-field); --color-soft: var(--c-soft); --color-stage: var(--c-stage);
+  --color-main: var(--c-main); --color-main2: var(--c-main2); --color-tint: var(--c-tint); --color-on: var(--c-on);
+  --color-good: var(--c-good); --color-goodbg: var(--c-goodbg); --color-bad: var(--c-bad); --color-badbg: var(--c-badbg); --color-warn: var(--c-warn); --color-warnbg: var(--c-warnbg); --color-agent: var(--c-agent);
+  --shadow-one: var(--shade); --shadow-two: var(--shade2); --shadow-three: var(--shade3);
+  --animate-in: appear .18s ease-out; --animate-up: up .2s cubic-bezier(.2,.8,.2,1); --animate-beat: beat 1.6s ease-out infinite; --animate-spin1: spin 1s linear infinite; --animate-scan: scan 1.8s ease-in-out infinite;
+}
+@keyframes appear { from { opacity: 0 } }
+@keyframes up { from { opacity: 0; transform: translateY(8px) } }
+@keyframes beat { from { transform: scale(.6); opacity: .9 } to { transform: scale(2.2); opacity: 0 } }
+@keyframes scan { 0% { top: 0 } 50% { top: 100% } 100% { top: 0 } }
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body { margin: 0; overflow: hidden; background: var(--c-bg); color: var(--c-ink); font: 15px/1.45 Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  button, [role=button], select, summary { cursor: pointer; }
+  button:disabled { cursor: default; }
+  :focus-visible { outline: 3px solid color-mix(in srgb, var(--c-main) 45%, transparent); outline-offset: 1px; }
+  ::selection { background: color-mix(in srgb, var(--c-main) 25%, transparent); }
+  * { scrollbar-width: thin; scrollbar-color: var(--c-field) transparent; }
+  input, textarea, select { font: inherit; color: inherit; }
+  @media (max-width: 767px) { input, textarea, select { font-size: 16px !important; } }
+}
+@utility noscroll { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

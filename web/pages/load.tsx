@@ -1,0 +1,18 @@
+import { CircleAlert, Eye, Undo2, Upload } from 'lucide-react'
+import { api, refresh, useData } from '../lib/api'
+import { can, useMe, useName } from '../lib/model'
+import { plural, when } from '../lib/util'
+import { ask, Badge, Button, Card, Empty, H3, Loading, Note, useBusy } from '../ui/kit'
+import { PenpotFile } from './draft'
+
+/** Загрузка из папки inbox: посмотреть, занести, вернуть. */
+export function Load() {
+  const me = useMe()!.me, mine = can(me, 'people'), d = useData<any>(mine ? '/loads' : null).data, name = useName(), [busy, run] = useBusy()
+  if (!mine) return <Empty icon={Upload} title="Загружает архитектор" />
+  if (!d) return <Loading />
+  const j = d.job, go = (kind: string) => run(async () => { await api('POST', '/loads', { kind }); await refresh(/^\/loads/) }), ready = j?.kind === 'look' && j.state === 'done'
+  return <div className="grid max-w-3xl gap-4"><Note>Кусочки прототипа, ТЗ, схемы и переходы приходят из папки inbox в репозитории хаба. Сначала посмотрите, что изменится: до «Занести» ничего не записывается. ТЗ становится предложением, схема черновиком, решаете вы.</Note>
+    <div className="flex flex-wrap gap-2"><Button look={ready ? 'plain' : 'main'} icon={Eye} busy={busy || (j?.state === 'run' && j.kind === 'look')} disabled={j?.state === 'run'} onClick={() => go('look')}>Посмотреть изменения</Button><Button look={ready ? 'main' : 'plain'} icon={Upload} busy={j?.state === 'run' && j.kind === 'load'} disabled={!ready} onClick={async () => { if ((await ask({ title: 'Занести изменения?', text: 'Новые редакции ТЗ сбросят отметки там, где это написано в списке. Загрузку можно вернуть.', yes: 'Занести' })) !== null) await go('load') }}>Занести</Button><PenpotFile /></div>
+    {j && <Card className="overflow-hidden"><div className="flex items-center gap-2 border-b border-line px-4 py-2.5"><b className="flex-1">{j.kind === 'look' ? 'Что изменится' : 'Загрузка'}</b><Badge tone={j.state === 'run' ? 'main' : j.state === 'done' ? 'good' : 'bad'}>{{ run: 'Идёт', done: 'Готово', fail: 'Есть ошибки' }[j.state as string]}</Badge></div>{j.error && <Note tone="bad" icon={CircleAlert} className="m-3">{j.error}</Note>}<pre role="log" className="max-h-[46dvh] overflow-auto p-4 font-[inherit] text-[14px] leading-relaxed whitespace-pre-wrap">{j.log.filter((l: string) => !l.includes('plan load yes')).join('\n') || 'Читаем репозиторий'}</pre></Card>}
+    {d.list.length > 0 && <section><H3 className="mb-2">Прошлые загрузки</H3><Card>{d.list.map((x: any) => <div key={x.id} className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 last:border-0"><div className="min-w-48 flex-1"><b>{when(x.at)}, {name(x.by)}</b><small className="block text-mute">{[x.count.editions && plural(x.count.editions, 'редакция', 'редакции', 'редакций'), x.count.schemes && plural(x.count.schemes, 'схема', 'схемы', 'схем'), x.count.links && plural(x.count.links, 'переход', 'перехода', 'переходов'), x.count.tables && plural(x.count.tables, 'таблица', 'таблицы', 'таблиц')].filter(Boolean).join(', ')}</small></div>{x.undone ? <Badge>Вернули {when(x.undone)}</Badge> : <Button size="sm" icon={Undo2} onClick={() => run(async () => { if ((await ask({ title: 'Вернуть загрузку?', text: 'Прежние предложения и отметки снова ждут решения. Что уже приняли или поправили люди, останется.', yes: 'Вернуть' })) === null) return; const r = await api('POST', `/loads/${x.id}/undo`, {}); await refresh(); await ask({ title: 'Вернули', text: r.left.length ? `Осталось как есть:\n${r.left.join('\n')}` : 'Всё как до загрузки.', yes: 'Понятно' }) })}>Вернуть</Button>}</div>)}</Card></section>}</div>
+}

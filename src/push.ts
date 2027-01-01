@@ -14,7 +14,8 @@ export const TYPES: { id: string; group: string; label: string; hint: string; on
   { id: 'poll', group: 'Ждут меня', label: 'Нужен мой ответ в опросе', hint: 'Появился новый опрос', on: true, vote: true },
   { id: 'reply', group: 'Ждут меня', label: 'Ответы мне', hint: 'Ответ или реакция в ветке, где я участвую, итог моей ветки', on: true },
   { id: 'draft', group: 'Ждут меня', label: 'Агент заполнил мой черновик', hint: 'После кнопки «Попросить агента»', on: true },
-  { id: 'result', group: 'ТЗ', label: 'ТЗ приняли или отклонили', hint: 'Все согласились или предложение снято', on: true },
+  { id: 'result', group: 'ТЗ', label: 'ТЗ приняли или отклонили', hint: 'Кто-то принял решение или снял предложение', on: true },
+  { id: 'money', group: 'ТЗ', label: 'Деньги и правила', hint: 'Архитектор решил то, что меняет деньги или правила', on: true },
   { id: 'spec', group: 'ТЗ', label: 'Любые предложения ТЗ', hint: 'Новая редакция любого экрана и UI kit', on: false },
   { id: 'vote', group: 'ТЗ', label: 'Голоса', hint: 'Кто согласился, возразил или отозвал голос', on: false },
   { id: 'screens', group: 'ТЗ', label: 'Карта экранов', hint: 'Экран добавили, переименовали или удалили', on: false },
@@ -64,7 +65,7 @@ const TEXT: Record<string, (d: any) => string> = {
   screen: () => 'новый экран', meta: () => 'изменены название, группа или приоритет', screen_deleted: (d) => `удалён экран №${d.id} «${d.title}»`,
   proposed: (d) => `предложение, редакция ${d.n}${d.why ? `: ${d.why}` : ''}`,
   vote: (d) => (d.vote === 'yes' ? `согласие с ТЗ, редакция ${d.n}` : `против редакции ${d.n}: ${d.reason}`), vote_back: () => 'голос отозван',
-  accepted: (d) => (d.skip ? 'все согласились: экран не делаем' : `все согласились, действует редакция ${d.n}`), rejected: (d) => `отклонена редакция ${d.n}: ${d.reason}`,
+  accepted: (d) => (d.skip ? 'решили: экран не делаем' : `${d.money ? 'решение про деньги или правила, ' : 'принято, '}действует редакция ${d.n}`), reverted: (d) => `вернули как было, редакция ${d.to}: ${d.why}`, money: (d) => (d.on ? 'помечено: про деньги или правила' : 'пометка «про деньги» снята'), rejected: (d) => `отклонена редакция ${d.n}: ${d.reason}`,
   note: (d) => d.text || 'приложены файлы', note_edit: () => 'комментарий исправлен', note_moved: (d) => `ветка перенесена: ${d.to_place}`, note_back: () => 'удалённый комментарий вернули', note_deleted: () => 'комментарий удалён', talk_deleted: (d) => (d.old_sheets ? `убраны комментарии листов «Как в прототипе»: ${d.notes}` : 'обсуждения экрана очищены'),
   note_resolved: (d) => `обсуждение закрыто: ${d.text || 'комментарий'}`, note_reopened: (d) => `обсуждение снова открыто: ${d.text || 'комментарий'}`,
   react: (d) => (d.reaction ? `${{ yes: 'согласен', no: 'не согласен', seen: 'принято к сведению' }[d.reaction as string]}: «${d.text}»` : 'реакция убрана'),
@@ -74,10 +75,17 @@ const TEXT: Record<string, (d: any) => string> = {
   poll: (d) => `опрос: ${d.question}`, poll_vote: (d) => `ответ на опрос «${d.question}»`, poll_closed: (d) => `опрос закрыт: ${d.question}`, poll_edit: (d) => `опрос исправлен: ${d.question}`, poll_deleted: () => 'опрос удалён',
   theme: (d) => `общая тема «${d.title}», экранов: ${d.screens.length}${d.text ? `: ${d.text}` : ''}`, theme_set: (d) => `тема «${d.title}»: ${d.changes.join(', ')}`, theme_draft: (d) => `черновик решения «${d.title}»: ${d.text}`, theme_decided: (d) => `решение по теме «${d.title}»: ${d.text}`, theme_closed: (d) => `тема «${d.title}» закрыта, всё согласовано`,
   issue: (d) => `${d.urgent ? 'срочное замечание' : 'замечание'}: ${d.text}`, issue_set: (d) => `замечание «${d.text}»: ${[...d.changes, d.comment].filter(Boolean).join(', ')}`, issue_moved: () => 'замечание перенесено',
+  fix: (d) => `решено и отдано агенту: ${d.text}`, fix_sent: (d) => `агент прислал правку «${d.text}»: ${d.about}`, fix_accepted: (d) => `правка принята: ${d.text}`, fix_back: (d) => `правку вернули как было: ${d.text}`, fix_dropped: (d) => `правка отменена: ${d.text}`,
+  provider: (d) => d.text, article: (d) => `${d.fresh ? 'новая запись' : 'исправлена запись'} в базе знаний: ${d.title}`, article_deleted: (d) => `запись убрана из базы знаний: ${d.title}`,
+  scheme: (d) => d.text, moved: (d) => d.text,
+  parts: (d) => `состав прототипа: ${d.text}`,
   dev: (d) => `разработка: ${DEV_LABELS[d.to as keyof typeof DEV_LABELS]?.toLowerCase()}`,
   views: (d) => `снимки прототипа «было и стало»: ${d.count}`,
   plan: (d) => `план: ${d.changes.join('; ')}`, table: (d) => `таблица «${d.title}», версия ${d.n}: ${d.summary}`, prototype: (d) => `прототип, версия ${d.proto_n}: ${d.why}`,
 }
+
+/** Событие словами: одна фраза для уведомления и для «Нового». */
+export const eventText = (kind: string, data: unknown) => (TEXT[kind] ?? (() => 'новое событие'))(data)
 
 export class Push {
   core: Core
@@ -171,11 +179,12 @@ export class Push {
     }
     if (k === 'proposed') out.push('spec', 'approve')
     else if (k === 'vote' || k === 'vote_back') out.push('vote')
-    else if (k === 'accepted' || k === 'rejected') out.push('result')
+    else if (k === 'accepted' || k === 'rejected' || k === 'reverted') out.push('result', ...(d.money ? ['money'] : []))
     else if (/^(screen|screen_deleted|meta|links|groups)$/.test(k)) out.push('screens')
     else if (k.startsWith('issue')) out.push('issue')
     else if (k === 'poll') out.push('poll', 'talk')
     else if (/^(note|react|poll|talk|shots|theme)/.test(k)) out.push('talk')
+    else if (k.startsWith('fix')) out.push(k === 'fix_accepted' || k === 'fix_back' ? 'result' : 'talk')
     else if (k === 'dev') out.push('dev')
     else if (/^(plan|table|prototype)$/.test(k)) out.push('plan')
     return out
@@ -187,9 +196,9 @@ export class Push {
     const scheme = d.note_id && !e.kind.endsWith('_deleted') ? this.core.schemeLink(d.note_id) : null
     const at = e.kind.endsWith('_deleted') ? '' : d.note_id ? `/note-${d.note_id}` : d.poll_id ? `/poll-${d.poll_id}` : ''
     const link = s ? `/#/s/${encodeURIComponent(s.id)}${at}` : e.kind === 'groups' ? '/#/screens' : e.kind === 'plan' ? '/#/project' : e.kind === 'table' ? `/#/tables/${d.table_id}` : e.kind === 'prototype' ? (d.build ? '/#/proto' : '/#/proto/old') : '/#/news'
-    const url = scheme && e.kind !== 'theme' ? `/${scheme.path}` : link
+    const url = d.fix_id ? `/#/fix/${d.fix_id}` : scheme && e.kind !== 'theme' ? `/${scheme.path}` : link
     const text = (TEXT[e.kind] ?? (() => 'новое событие'))(d)
-    return { title: cut(scheme?.title ?? title, 80), body: e.kind === 'accepted' ? cut(text) : cut(`${this.core.users.get(e.actor)?.name ?? e.actor}: ${text}`), url, tag: `e${e.id}` }
+    return { title: cut(scheme?.title ?? title, 80), body: cut(`${this.core.users.get(e.actor)?.name ?? e.actor}: ${text}`), url, tag: `e${e.id}` }
   }
   event(e: Event) {
     const people = this.db.prepare('SELECT DISTINCT user_id FROM push_subs').all() as Row[]
@@ -226,7 +235,10 @@ export class Push {
     const list = piece && q.list.length > 1 ? [{ title: 'Прототип по экранам', body: `Новые кусочки ждут согласования: ${q.list.length}`, url: '/#/review', tag: 'pieces' }] : q.list.length > 3 ? [{ title: `Vistegra: новых событий ${q.list.length}`, body: cut(`${q.list.at(-1)!.title}. ${q.list.at(-1)!.body}`), url: '/#/news', tag: 'many' }] : q.list
     for (const m of list) await this.deliver(id, m).catch((e) => console.error('Уведомление:', e.message))
   }
+  /** У второго проекта свой адрес, ссылка должна вести туда же. */
+  private get home() { return new URL(this.site).pathname.replace(/^\/$/, '') }
   private async deliver(id: string, m: Message) {
+    m = { ...m, url: this.home + m.url }
     const subs = this.db.prepare('SELECT endpoint, p256dh, auth FROM push_subs WHERE user_id = ?').all(id) as Sub[]
     const done = await Promise.all(subs.map((s) => this.send(s, JSON.stringify(m))))
     return { all: subs.length, ok: done.filter(Boolean).length }

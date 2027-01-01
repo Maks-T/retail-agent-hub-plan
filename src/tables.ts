@@ -126,7 +126,7 @@ export class Tables {
   }
 
   private may(me: User) {
-    if (!me.human && !me.canDev) throw new AppError(403, 'Таблицы меняют люди и агент Максима. Напишите предложение комментарием к карточке «общие»')
+    if (!me.human && !me.canDev) throw new AppError(403, 'Таблицы меняют люди и агент архитектора. Напишите предложение комментарием к карточке «общие»')
   }
   private title(v: unknown) {
     const s = typeof v === 'string' ? v.trim() : ''

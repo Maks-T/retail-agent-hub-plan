@@ -96,7 +96,7 @@ export class Links {
 
   /** Правки разом по любым экранам: все или ни одной. dry показывает итог, ничего не сохраняя. */
   update(me: User, ops: unknown, dry = false) {
-    if (isGuest(me)) throw new AppError(403, 'Связи экранов меняют Виталий, Андрей, Максим и их агенты')
+    if (isGuest(me)) throw new AppError(403, 'Связи экранов меняют участники проекта и их агенты')
     if (!Array.isArray(ops) || !ops.length || ops.length > 1000) throw new AppError(400, 'ops: от 1 до 1000 правок')
     const changes: { screen_id: string; text: string }[] = []
     const ids: (number | null)[] = []

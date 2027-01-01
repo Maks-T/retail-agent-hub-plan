@@ -8,7 +8,7 @@ import { build, type Message, type Plugin } from 'esbuild'
 export type Item = { id: string; title: string; accepted: boolean }
 export type Job = { build: string; items: Item[]; titles: Record<string, string>; files: Map<string, Buffer> }
 export type Broken = { id: string; file: string; line: number; text: string }
-export type Made = { html: Buffer; broken: Broken[] }
+export type Made = { html: Buffer; broken: Broken[] ; rules: Buffer | null }
 
 const require = createRequire(import.meta.url)
 const version = (p: string) => (JSON.parse(readFileSync(join(dirname(require.resolve(`${p}/package.json`)), 'package.json'), 'utf8')) as { version: string }).version
@@ -89,14 +89,16 @@ export async function bundle(job: Job): Promise<Made> {
       const c = JSON.parse(job.files.get(`${x.id}/screen.json`)!.toString('utf8')) as { states?: object; opens?: object }
       return `${JSON.stringify(x.id)}: { title: ${JSON.stringify(x.title)}, accepted: ${x.accepted}, states: ${JSON.stringify(c.states ?? {})}, opens: ${JSON.stringify(c.opens ?? {})}, view: ${bad ? `null, broken: ${JSON.stringify(`${bad.file}:${bad.line} ${bad.text}`)}` : `V${n}`} }`
     })
-    code.push(`start({ build: ${JSON.stringify(job.build)}, app, order: ${JSON.stringify(job.items.filter((x) => !SHARED.includes(x.id)).map((x) => x.id))}, titles: ${JSON.stringify(job.titles)}, screens: {\n${rows.join(',\n')}\n} })`)
+    const data = ['data/index.ts', 'data/index.tsx'].find((f) => job.files.has(f))
+    code.push(data ? `import * as data from 'piece:${data}'` : 'const data = {}')
+    code.push(`start({ data, build: ${JSON.stringify(job.build)}, app, order: ${JSON.stringify(job.items.filter((x) => !SHARED.includes(x.id)).map((x) => x.id))}, titles: ${JSON.stringify(job.titles)}, screens: {\n${rows.join(',\n')}\n} })`)
     try {
       const r = await build({
         entryPoints: ['entry'], outdir: '/out', bundle: true, write: false, minify: true, format: 'iife', target: ['es2022', 'safari16'], jsx: 'automatic',
         define: { 'process.env.NODE_ENV': '"production"' }, tsconfigRaw: '{}', absWorkingDir: import.meta.dirname, logLevel: 'silent', legalComments: 'none', charset: 'utf8', plugins: [pieces(job, code.join('\n'))],
       })
       const get = (ext: string) => r.outputFiles.find((f) => f.path.endsWith(ext))?.text ?? ''
-      return { html: page(get('.js'), get('.css')), broken: [...broken.values()] }
+      return { html: page(get('.js'), get('.css')), broken: [...broken.values()], rules: data ? await rules(job, data) : null }
     } catch (e: any) {
       const errors = (e.errors ?? []) as Message[]
       let found = false
@@ -112,6 +114,15 @@ export async function bundle(job: Job): Promise<Made> {
     }
   }
   throw new BuildError('Слишком много экранов с ошибками')
+}
+/** Те же правила из data отдельным файлом для демо-сервера: без страницы и без React. */
+async function rules(job: Job, entry: string): Promise<Buffer | null> {
+  const own = pieces(job, `export * from 'piece:${entry}'`)
+  const bare: Plugin = { name: 'bare', setup(b) { b.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, () => ({ path: 'react', namespace: 'bare' })); b.onLoad({ filter: /.*/, namespace: 'bare' }, () => ({ contents: 'export const useSyncExternalStore = (_, get) => get(); export const useState = (x) => [x, () => {}]; export const useEffect = () => {}', loader: 'js' })) } }
+  try {
+    const r = await build({ entryPoints: ['entry'], bundle: true, write: false, minify: false, format: 'cjs', target: 'es2022', tsconfigRaw: '{}', absWorkingDir: import.meta.dirname, logLevel: 'silent', charset: 'utf8', plugins: [bare, own] })
+    return Buffer.from(r.outputFiles[0].contents)
+  } catch { return null } // данные прототипа завязаны на страницу: демо-сервер останется с прежними
 }
 export class BuildError extends Error {}
 

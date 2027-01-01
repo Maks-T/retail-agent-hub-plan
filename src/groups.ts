@@ -6,7 +6,7 @@ type Row = Record<string, any>
 export type GroupView = { id: number; title: string; parent_id: number | null; x: number | null; y: number | null; screens: string[] }
 
 /** Черновая раскладка по группам. Предлагается кнопкой, пока на схеме нет ни одной группы. */
-const DRAFT = JSON.parse(readFileSync(new URL('./groups.json', import.meta.url), 'utf8')) as Record<string, string[]>
+const DRAFT = JSON.parse(readFileSync(new URL('../config/groups.json', import.meta.url), 'utf8')) as Record<string, string[]>
 class DryRun extends Error {}
 const low = (s: string) => s.toLocaleLowerCase('ru')
 const STATE = { accepted: 'согласован', changing: 'согласован, есть новое предложение', proposed: 'ждёт согласования', empty: 'нет ТЗ' }
@@ -92,7 +92,7 @@ export class Groups {
 
   /** Правки групп: все или ни одной. */
   update(me: User, ops: unknown, dry = false) {
-    if (isGuest(me)) throw new AppError(403, 'Схему меняют Виталий, Андрей, Максим и их агенты')
+    if (isGuest(me)) throw new AppError(403, 'Схему меняют участники проекта и их агенты')
     if (!Array.isArray(ops) || !ops.length || ops.length > 200) throw new AppError(400, 'ops: от 1 до 200 правок')
     const changes: string[] = []
     const ids: (number | null)[] = []
@@ -168,7 +168,7 @@ export class Groups {
 
   /** Пустой экран для действия, которому некуда вести: создаёт его, соединяет и кладёт в ту же группу. */
   stub(me: User, link: unknown, title: unknown, at?: unknown) {
-    if (isGuest(me)) throw new AppError(403, 'Экраны добавляют Виталий, Андрей, Максим и их агенты')
+    if (isGuest(me)) throw new AppError(403, 'Экраны добавляют участники проекта и их агенты')
     return this.core.tx(() => {
       // вместо номера связи можно прислать { from, action }: действие добавится сразу вместе с экраном
       if (typeof link === 'object' && link) link = this.core.links.update(me, [{ op: 'add', from: (link as Row).from, action: (link as Row).action, to: null }]).link_ids![0]
@@ -188,7 +188,7 @@ export class Groups {
 
   /** Места карточек: at[ключ] = [x, y], ключ «g12» для группы и номер для экрана. at = null: расставить заново. */
   place(me: User, scope: unknown, at: unknown) {
-    if (isGuest(me)) throw new AppError(403, 'Схему меняют Виталий, Андрей, Максим и их агенты')
+    if (isGuest(me)) throw new AppError(403, 'Схему меняют участники проекта и их агенты')
     const g = scope === null ? null : (this.group(scope).id as number)
     const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 50_000
     this.core.tx(() => {

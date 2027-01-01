@@ -46,7 +46,7 @@ export class Processes {
         this.seen.set(f, { at, scheme })
         return scheme
       } catch (e: any) { console.error(`Схема ${f}:`, e.message); return [] }
-    }).filter((s) => s.sheets.length).sort((a, b) => (Number(a.id.slice(1)) || 0) - (Number(b.id.slice(1)) || 0))
+    }).filter((s) => s.sheets.length).sort((a, b) => (Number(a.id.replace(/^\D+/, '')) || 0) - (Number(b.id.replace(/^\D+/, '')) || 0))
   }
   list() {
     return this.all().map((s) => ({ id: s.id, title: s.title, steps: (s.sheets.find((x) => /как будет/i.test(x.title)) ?? s.sheets[0]).nodes.filter((n) => n.kind === 'step').length }))

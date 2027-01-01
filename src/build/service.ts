@@ -21,7 +21,7 @@ const server = createServer(async (req, res) => {
     const job = JSON.parse(files.get('job.json')!.toString('utf8'))
     files.delete('job.json')
     const r = await bundle({ ...job, files })
-    if (!res.headersSent) { res.writeHead(200, { 'content-type': 'application/zip' }); res.end(zip([{ name: 'result.json', data: Buffer.from(JSON.stringify({ broken: r.broken, versions: VERSIONS })) }, { name: 'index.html', data: r.html }], null)) }
+    if (!res.headersSent) { res.writeHead(200, { 'content-type': 'application/zip' }); res.end(zip([{ name: 'result.json', data: Buffer.from(JSON.stringify({ broken: r.broken, versions: VERSIONS })) }, { name: 'index.html', data: r.html }, ...(r.rules ? [{ name: 'data.js', data: r.rules }] : [])], null)) }
   } catch (e: any) {
     if (!(e instanceof BuildError)) console.error('Сборка:', e.message)
     if (!res.headersSent) json(422, { error: e instanceof BuildError ? e.message : 'Сборщик не справился с кусочками' })

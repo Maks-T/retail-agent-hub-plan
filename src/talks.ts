@@ -25,7 +25,7 @@ export class Talks {
   }
   /** Место от браузера или агента: вся схема, блок (node), точка (x, y), область (ещё w, h) или стрелка (to). */
   check(v: any): SchemePlace {
-    if (typeof v !== 'object' || !v || typeof v.process !== 'string') throw new AppError(400, 'scheme: process, например П1, и одно из: node, id блока; step, код или название шага; x и y, точка на листе; w и h, область; to, конец стрелки; sheet, название листа')
+    if (typeof v !== 'object' || !v || typeof v.process !== 'string') throw new AppError(400, 'scheme: process, например А1, и одно из: node, id блока; step, код или название шага; x и y, точка на листе; w и h, область; to, конец стрелки; sheet, название листа')
     const s = this.processes.raw(v.process)
     if (v.to !== undefined) return this.arrow(s, v)
     if (v.node !== undefined || v.step !== undefined) {
@@ -99,14 +99,34 @@ export class Talks {
       kind: g.kind, ...(g.kind === 'area' ? { w: g.w!, h: g.h! } : {}), ...(g.kind === 'arrow' ? { to: { x: g.to_x! + (b?.node.x ?? 0), y: g.to_y! + (b?.node.y ?? 0), title: b ? flat(b.node.title) || null : null } } : {}) }
   }
 
-  add(me: User, scheme: unknown, p: { text?: any; files?: string[]; mark?: unknown }) {
-    const place = this.check(scheme)
-    return this.core.tx(() => {
+  /** Общая карточка без номера: здесь живут ветки схем и свободные темы. */
+  private home(me: User) {
       if (!this.db.prepare('SELECT 1 FROM screens WHERE id = ?').get(HOME)) {
         const max = this.db.prepare('SELECT max(sort) s FROM screens').get() as Row
         this.db.prepare('INSERT INTO screens(id, title, grp, sort, base) VALUES (?,?,?,?,?)').run(HOME, 'Общие вопросы', (this.db.prepare("SELECT grp FROM screens WHERE id = 'ui-kit'").get() as Row | undefined)?.grp ?? 'Общее', (max.s ?? 0) + 1, '')
         this.core.log(me, 'screen', HOME, { title: 'Общие вопросы' })
       }
+  }
+  /** Свободная тема: экран не нужен. */
+  free(me: User, p: { text?: any; files?: string[] }) {
+    return this.core.tx(() => { this.home(me); return this.core.addNote(me, HOME, p.text, p.files ?? []) })
+  }
+  /** Тему привязали к экрану: она вместе с ответами переезжает в его карточку. */
+  bind(me: User, id: number, screen: unknown) {
+    return this.core.tx(() => {
+      const n = this.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as Row | undefined, s = this.core.screenRow(String(screen ?? ''))
+      if (!n || n.parent_id || n.theme || n.issue || this.core.schemePlace(id)) throw new AppError(400, 'Привязать можно свободную тему целиком')
+      if (!me.canVote && n.author !== me.id) throw new AppError(403, 'Привязать можно свою тему')
+      if (n.screen_id === s.id) return { unchanged: true }
+      this.db.prepare('UPDATE notes SET screen_id = ? WHERE id = ? OR parent_id = ?').run(s.id, id, id)
+      this.core.log(me, 'note_moved', s.id, { note_id: id, to_place: `№${s.id}`, from: n.screen_id })
+      return { ok: true, screen_id: s.id }
+    })
+  }
+  add(me: User, scheme: unknown, p: { text?: any; files?: string[]; mark?: unknown }) {
+    const place = this.check(scheme)
+    return this.core.tx(() => {
+      this.home(me)
       return { ...this.core.addNote(me, HOME, p.text, p.files ?? [], null, undefined, undefined, p.mark, undefined, null, place), scheme: this.seen(place) }
     })
   }
