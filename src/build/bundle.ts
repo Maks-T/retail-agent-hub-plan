@@ -126,11 +126,13 @@ async function rules(job: Job, entry: string): Promise<Buffer | null> {
 }
 export class BuildError extends Error {}
 
+/** На телефоне и планшете полосы прокрутки нет, на компьютере тонкая. */
+const BARS = '*{scrollbar-width:thin}@media(max-width:1200px){*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important}}'
 function page(js: string, css: string) {
   const code = js.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
   const hash = createHash('sha256').update(code).digest('base64')
   // политика внутри файла: скачанный прототип тоже не выходит в сеть
   return Buffer.from(`<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}; script-src 'sha256-${hash}'"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Прототип</title><style>${css.replace(/<\/(style)/gi, '<\\/$1')}</style></head><body><div id="root"></div><script>${code}</script></body></html>
+<html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}; script-src 'sha256-${hash}'"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Прототип</title><style>${BARS}</style><style>${css.replace(/<\/(style)/gi, '<\\/$1')}</style></head><body><div id="root"></div><script>${code}</script></body></html>
 `)
 }

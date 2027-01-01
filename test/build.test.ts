@@ -39,6 +39,17 @@ test('без кусочков собирать нечего, с ними пол�
   assert.doesNotMatch(html, /<script src|<link/)
 })
 
+test('на телефоне и планшете полосы прокрутки нет, прокрутка работает', { skip: !chromium }, async () => {
+  const file = join(tmp, 'builds', cache()[0]), b = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] })
+  try {
+    for (const [width, none] of [[390, true], [1180, true], [1440, false]] as const) {
+      const p = await b.newPage({ viewport: { width, height: 700 } })
+      await p.goto(`file://${file}`)
+      const [bar, top] = await p.evaluate(() => { const d = document.createElement('div'), x = document.createElement('div'); d.style.cssText = 'height:100px;width:200px;overflow-y:scroll'; x.style.height = '900px'; d.append(x); document.body.append(d); d.scrollTop = 50; return [d.offsetWidth - d.clientWidth, d.scrollTop] })
+      assert.equal(bar === 0, none, `${width}: ${bar}`); assert.equal(top, 50)
+    }
+  } finally { await b.close() }
+})
 test('тот же состав: готовый файл, новой сборки нет. Два запроса сразу: одна сборка', async () => {
   assert.equal((await make()).body.fresh, false)
   assert.equal((await make()).body.build.n, 1)
