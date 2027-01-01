@@ -9,6 +9,7 @@ import { collect, toMarkdown, toZip } from './export.ts'
 import { Demo, demoRoutes } from './demo.ts'
 import { Articles, articleRoutes } from './articles.ts'
 import { Assistant, assistantRoutes } from './assistant.ts'
+import { Reading } from './reading.ts'
 import { Providers, providerRoutes } from './providers.ts'
 import { Secret } from './secret.ts'
 import { Loads, loadRoutes } from './loads.ts'
@@ -74,7 +75,7 @@ export function createSpace(cfg: Config, db: Db, users: User[], auth: Auth, app:
   const points = new Points(core)
   const push = new Push(core, cfg.publicUrl)
   const fixes = new Fixes(core, pieces, builds, processes)
-  const providers = new Providers(core, new Secret(cfg.secretKey), cfg.aiLocal ?? []), articles = new Articles(core, cfg.aiLocal ?? []), assistant = new Assistant(core, processes, talks, articles, providers)
+  const providers = new Providers(core, new Secret(cfg.secretKey), cfg.aiLocal ?? []), articles = new Articles(core, cfg.aiLocal ?? []), assistant = new Assistant(core, processes, talks, articles, providers, new Reading(core, processes, talks, pieces))
   const demo = new Demo(core, builds, cfg.demoSocket ?? '', new URL(cfg.publicUrl).pathname.match(/^\/p\/(.+)$/)?.[1] ?? 'main')
   const live = new Set<ServerResponse>()
   const jar = cookies(cfg)

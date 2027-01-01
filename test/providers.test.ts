@@ -19,11 +19,12 @@ before(async () => {
     if (/\/(me|usage\?.*)$/.test(req.url!)) { looked.push(`${req.url} ${String(req.headers.authorization).slice(7)}`); if (statsBad < 0) return; if (statsBad) return void res.writeHead(statsBad).end('{}'); return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(req.url!.endsWith('/me') ? { account: { email: 'boss@example.com', plan: 'free' }, credit: { available: '0.000', currency: 'IDR' }, quota: { remaining: 29_000_000, limit: 30_000_000, reset_at: '2027-01-02T00:00:00Z' }, usage: { requests_today: 62, success_rate: 0.98, tokens_today: 1_000_000 } } : { groups: /day/.test(req.url!) ? [{ key: '2027-01-01', requests: 62, total_tokens: 1_000_000 }, { key: '<b>' }] : [{ key: 'glm', display_name: 'GLM', requests: 62, total_tokens: 1_000_000 }] })) }
     const model = JSON.parse(b || '{}').model ?? decodeURIComponent(req.url!.match(/models\/([^:]+)/)?.[1] ?? ''), how = badKey[String(req.headers.authorization).slice(7)] ?? rule[model] ?? 'ok'
     asked.push({ model, path: req.url!, headers: req.headers, body: b })
+    if (said.length) { const t = said.shift()!; res.writeHead(200, { 'content-type': 'text/event-stream' }); for (const x of t.match(/[\s\S]{1,7}/g)!) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: x } }] })}\n\n`); return void res.end('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n') }
     const sse = (l: object[], end = true) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); for (const x of l) res.write(`data: ${JSON.stringify(x)}\n\n`); if (end) res.end('data: [DONE]\n\n') }
     if (/^\d+$/.test(how)) return void res.writeHead(Number(how), { 'content-type': 'application/json', ...(how === '429' ? { 'retry-after': '3600' } : {}) }).end(JSON.stringify({ error: { message: `плохо ${KEY}` } }))
     if (how === 'silent') return
     if (how === 'move') return void res.writeHead(302, { location: 'http://127.0.0.1:1/' }).end()
-    if (how === 'cut') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Половина' } }] })}\n\n`); return void setTimeout(() => res.destroy(), 60) }
+    if (how === 'cut') { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Половина длинного ответа, который сейчас оборвётся' } }] })}\n\n`); return void setTimeout(() => res.destroy(), 60) }
     if (req.url!.endsWith('/messages')) return sse([{ type: 'content_block_delta', delta: { text: 'Ответ А' } }, { type: 'message_stop' }])
     if (req.url!.includes('streamGenerateContent')) return sse([{ candidates: [{ content: { parts: [{ text: 'Ответ Г' }] }, finishReason: 'STOP' }] }])
     sse([{ choices: [{ delta: { content: 'Ответ ' } }] }, { choices: [{ delta: { content: model } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }])
@@ -35,6 +36,8 @@ before(async () => {
 })
 after(async () => { await s.app.close(); fake.closeAllConnections(); fake.close(); rmSync(tmp, { recursive: true, force: true }) })
 beforeEach(() => { for (const t of ['providers', 'provider_keys', 'key_limits', 'provider_use', 'chats']) s.app.core.db.exec(`DELETE FROM ${t}`); asked = []; rule = {}; again() })
+/** Что модель ответит по очереди. */
+let said: string[] = []
 const again = () => s.app.spaces.get('main')!.assistant.times.clear()
 const add = async (model: string, more: object = {}) => (await s.call('maxim', 'POST', '/api/providers', { kind: 'custom', title: model, type: 'openai', url: `${at}/v1`, model, key: KEY, data: true, ...more })).body.id as number
 const ask = async (text = 'Что такое ТЗ?', more: object = {}, who = 'maxim') => {
@@ -42,7 +45,8 @@ const ask = async (text = 'Что такое ТЗ?', more: object = {}, who = 'm
   if (!r.headers.get('content-type')!.includes('event-stream')) return { status: r.status, ...JSON.parse(t) }
   const l = t.split('\n\n').filter(Boolean).map((x) => JSON.parse(x.slice(6))); let out = ''
   for (const e of l) { if (e.again) out = ''; if (e.text) out += e.text }
-  return { status: 200, text: out, again: l.some((e) => e.again), ...l.at(-1) }
+  // сначала приходит список прочитанного, поэтому отказ виден событием, а не кодом ответа
+  return { status: l.at(-1).error ? 503 : 200, text: out, again: l.some((e) => e.again), read: l.findLast((e) => e.reading)?.reading, ...l.at(-1) }
 }
 
 test('адреса: внутренние сети, логин в адресе и не https закрыты', () => {
@@ -204,4 +208,25 @@ test('ключ узнаём по началу и концу: целиком ег
   assert.deepEqual(r.body.limits[0].keys.map((k: any) => k.hint), ['sk-very-sec…1222', 'k…']); assert.equal(r.body.list[0].hint, 'sk-very-sec…1222')
   assert.ok(!t.includes(KEY) && !t.includes('key-two') && !/"key":/.test(t))
   for (const who of ['vitaly', 'andrey', 'agent-maxim']) assert.equal((await s.call(who, 'GET', '/api/providers')).status, 403)
+})
+
+test('помощник читает сам: названное, найденное, просит ещё; просьбу человек не видит, чужой код участник обсуждений не получит', async () => {
+  const k = s.app.core, me = k.users.get('maxim')!; await add('a')
+  k.createScreen(me, { id: '301', title: 'Продажа курьера', group: 'Г', spec: { goal: 'Курьер продаёт своё', rules: ['Несколько размеров одной модели сразу'] } }); k.createScreen(me, { id: '302', title: 'Возврат денег', group: 'Г', spec: { goal: 'Вернуть деньги' } })
+  const n = k.addNote(k.users.get('vitaly')!, '302', 'Тут размеров не хватает', []).note_id, sent = (i = -1) => asked.at(i)!.body
+  // названное обсуждение тянет свой экран, слова вопроса находят другой
+  let r = await ask(`Что имеет в виду К-${n} про несколько размеров?`, { about: { screen: '34' } }); assert.deepEqual(r.read.slice(0, 3), ['№34', `К-${n}`, '№302']); assert.ok(r.read.includes('№301')); assert.match(sent(), /Несколько размеров одной модели сразу/); assert.match(sent(), /все экраны проекта/)
+  // «то же самое» понятно по соседним замечаниям того же человека
+  const m = k.addNote(k.users.get('vitaly')!, '301', 'И тут то же самое', []).note_id; again(); r = await ask(`О чём К-${m}?`); assert.ok(r.read.includes(`рядом с К-${m}`)); assert.match(sent(), new RegExp(`К-${n}, №302: Тут размеров не хватает`))
+  // просит ещё: первую просьбу не показываем, вторая повторная, потом ответ
+  said = ['НУЖНО: №301, №9999', '**НУЖНО:** №301', 'Это уже сделано на №301, подробности там же.']; asked = []; again(); r = await ask('Коротко', { about: { screen: '302' } })
+  assert.equal(r.text, 'Это уже сделано на №301, подробности там же.'); assert.equal(asked.length, 3); assert.equal(sent(0).includes('ТЗ экрана №301'), false); assert.match(sent(1), /ТЗ экрана №301/); assert.match(sent(2), /уже прочитал: №301/); assert.ok(r.read.includes('№301'))
+  const last = (await s.call('maxim', 'GET', '/api/assistant')).body.list.at(-1); assert.deepEqual([last.text, last.about.read.includes('№301')], [r.text, true])
+  // просит без конца: после трёх раз отвечает тем, что есть, просьбы в ответе нет
+  said = Array(4).fill('НУЖНО: №9998'); asked = []; again(); r = await ask('Ещё раз'); assert.equal(asked.length, 4); assert.match(sent(), /Больше данных не будет/); assert.match(r.text, /Не хватило данных/)
+  // начал отвечать и передумал: начатое убрали
+  said = ['Сейчас подробно расскажу, что здесь сделано.\nНУЖНО: №301', 'Готовый ответ, который человек и увидит.']; again(); r = await ask('И ещё', { about: { screen: '34' } }); assert.equal(r.text, 'Готовый ответ, который человек и увидит.')
+  // участник обсуждений: про код ему не предлагаем и не отдаём
+  const was = k.users.get('vitaly')!; k.users.set('vitaly', { ...was, guest: true }); said = ['НУЖНО: прототип №34', 'Код мне не виден, отвечаю по ТЗ экрана.']; asked = []; again()
+  r = await ask('Как сделано?', { about: { screen: '34' } }, 'vitaly'); k.users.set('vitaly', was); assert.doesNotMatch(sent(0), /НУЖНО: прототип/); assert.equal(r.read.some((x: string) => x.startsWith('прототип')), false)
 })

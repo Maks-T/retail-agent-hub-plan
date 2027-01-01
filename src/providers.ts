@@ -17,7 +17,7 @@ export type Stats = { at: string; plan: string; money: number | null; currency: 
 export const KINDS: Kind[] = JSON.parse(readFileSync(new URL('../config/providers.json', import.meta.url), 'utf8'))
 /** С чем платформа начинает: модели уже в списке, остаётся ввести ключ. */
 const START: { kind: string; title: string; model: string; off?: boolean }[] = JSON.parse(readFileSync(new URL('../config/providers-start.json', import.meta.url), 'utf8'))
-const REST = 5 * 60_000, STATS = 5 * 60_000, MAX_TOKENS = 1500
+const REST = 5 * 60_000, STATS = 5 * 60_000, MAX_TOKENS = 3000
 
 /** Ошибка провайдера. next: можно спросить следующего. Ошибку в самом запросе по кругу не гоняем. */
 class Fail extends Error { next: boolean; until: number; code: number; constructor(message: string, next: boolean, until = 0, code = 0) { super(message); this.next = next; this.until = until; this.code = code } }
