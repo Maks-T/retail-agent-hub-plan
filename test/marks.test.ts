@@ -103,6 +103,8 @@ test('прототип: область хранится рядом с точко
   const n = (await s.call('maxim', 'POST', '/api/builds', {})).body.build.n, put = (place: object | null) => ({ build: n, state: 'default', x: 0.1, y: 0.2, ...place })
   const id = (await s.call('vitaly', 'POST', '/api/screens/34/notes', { text: 'Сумма', place: put({ w: 0.4, h: 0.1, side: 'tablet' }) })).body.note_id, now = () => s.app.core.getScreen('34').notes.find((x) => x.id === id)!.place
   assert.deepEqual(now(), { build: n, state: 'default', x: 0.1, y: 0.2, side: 'tablet', w: 0.4, h: 0.1 })
+  // компьютер отдельно от планшета
+  const desk = (await s.call('vitaly', 'POST', '/api/screens/34/notes', { text: 'Широко', place: put({ side: 'desktop' }) })).body.note_id; assert.equal(s.app.core.getScreen('34').notes.find((x) => x.id === desk)!.place!.side, 'desktop'); await s.call('vitaly', 'DELETE', `/api/notes/${desk}`)
   assert.equal((await s.call('maxim', 'PATCH', `/api/notes/${id}`, { place: put({ x: 0.9, w: 0.4, h: 0.1 }) })).status, 400)
   assert.equal((await s.call('agent-maxim', 'PATCH', `/api/notes/${id}`, { place: put({}) })).status, 403)
   assert.equal((await s.call('maxim', 'PATCH', `/api/notes/${id}`, { place: put({ y: 1.4 }) })).status, 200)

@@ -110,3 +110,33 @@ test('экран ждёт решения по ТЗ: правка его не п�
   for (const d of [false, true]) assert.match(s.app.pieces.read(s.app.pieces.current('32', d)!.sha).get('screen.tsx')!.toString(), /\/\/ правка/)
 })
 void PNG
+
+test('обсуждение → агенту: переписка в задании, «Принять» закрывает ветки, возврат открывает', async () => {
+  const note = async (who: string, text: string, more: object = {}, at = '32') => (await s.call(who, 'POST', `/api/screens/${at}/notes`, { text, ...more })).body.note_id as number
+  const seen = async (id: number) => (await s.call('vitaly', 'GET', '/api/screens/32')).body.notes.find((n: any) => n.id === id)
+  const build = s.app.builds.last()!.n, a = await note('vitaly', 'Выручку сделать зелёной?', { place: { build, state: 'default', x: .2, y: .3 } }), b = await note('vitaly', 'Добавить фото'), c = await note('vitaly', 'Другое'), far = await note('vitaly', 'Чужой экран', {}, '34')
+  const reply = await note('maxim', 'Да, как в отчёте', { reply_to: a })
+  const make = (notes: unknown, who = 'maxim') => s.call(who, 'POST', '/api/fixes', { screen_id: '32', text: 'Выручка зелёная, добавить фото', notes })
+  assert.equal((await make([a], 'vitaly')).status, 403)
+  for (const bad of [[far], [reply], [99999], 'x']) assert.equal((await make(bad)).status, 400, String(bad))
+  const f = (await make([a, b])).body, go = link(f.url)
+  assert.match((await go('GET')).body, /Выручка зелёная[\s\S]*## Обсуждение[\s\S]*слева 20%[\s\S]*Виталий: Выручку сделать зелёной\?[\s\S]*Да, как в отчёте[\s\S]*Добавить фото/)
+  assert.doesNotMatch((await go('GET')).body, /Другое|Чужой экран/)
+  // пока правка идёт, вторую по той же ветке не начать, ветка открыта и показывает ход
+  assert.equal((await make([a])).status, 409); assert.deepEqual([(await seen(a)).resolved_at, (await seen(a)).fixes[0].state], [null, 'work'])
+  const was = css('32')
+  const sent = await go('POST', '/variant', { about: 'Выручка зелёная', edits: { '32/screen.tsx': [{ old: was, new: `${was}\n// выручка\n` }] } })
+  assert.equal(sent.status, 200, JSON.stringify(sent.body)); assert.equal((await seen(a)).resolved_at, null)
+  // показали на телефоне: агент это знает
+  assert.match((await go('GET')).body, /Показали на ширине телефона, 390 px/)
+  // одну ветку человек закрыл сам: возврат её не тронет
+  await s.call('maxim', 'POST', `/api/notes/${b}/close`, { reason: 'done' })
+  const ok = await s.call('maxim', 'POST', `/api/fixes/${f.id}/accept`, {}); assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.deepEqual(ok.body.closed, [a])
+  const n = await seen(a); assert.deepEqual([!!n.resolved_at, n.resolved_by, n.closed_as, n.fixes[0].state, n.fixes[0].about, n.fixes[0].done_by], [true, 'maxim', 'done', 'accepted', 'Выручка зелёная', 'maxim'])
+  assert.equal((await seen(c)).resolved_at, null)
+  assert.equal((await make([a])).status, 409)
+  assert.equal((await s.call('maxim', 'POST', `/api/fixes/${f.id}/back`, {})).status, 200)
+  assert.equal((await seen(a)).resolved_at, null); assert.ok((await seen(b)).resolved_at)
+  // отменили: ветка остаётся открытой, можно начать заново
+  const g = (await make([a])).body; await s.call('maxim', 'POST', `/api/fixes/${g.id}/drop`, {}); assert.equal((await seen(a)).resolved_at, null); assert.equal((await make([a])).status, 201)
+})

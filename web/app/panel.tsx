@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, BadgeRussianRuble, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, FileText, Flag, History, Image, Link2, ListChecks, MessageSquare, MessageSquareWarning, MonitorSmartphone, MoreHorizontal, Pencil, Plus, ScrollText, ShieldCheck, Sparkles, Target, ThumbsUp, Undo2, X } from 'lucide-react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { createElement, type ReactNode, useEffect, useRef, useState } from 'react'
 import { api, base, refresh, useData } from '../lib/api'
 import { can, homes, isScreen, label, pic, useAtlas, useMe, useName, useScreenMap, useUser } from '../lib/model'
 import { at, go, href, query, useRoute } from '../lib/router'
@@ -7,6 +7,7 @@ import { cn, copy, plural, when } from '../lib/util'
 import { ask, attempt, Badge, Button, Dropdown, Empty, Face, Field, H3, Help, IconButton, Input, type Item, Loading, Modal, Note, Oops, Seg, Textarea, toast, useBusy } from '../ui/kit'
 import { undoable } from './board'
 import { Rich, ScreenLink } from './rich'
+import { DEVICES, sideOf } from './stage'
 import { Composer, NewPoll, PollCard, Thread, threads } from './talk'
 
 export const FIELDS: [string, string, any, string][] = [['goal', 'Зачем', Target, 'Цель'], ['screen', 'Что на экране', MonitorSmartphone, 'Что на экране'], ['rules', 'Правила', ListChecks, 'Правила'], ['access', 'Права и журнал', ShieldCheck, 'Права и журнал действий'], ['accept', 'Как проверить', CheckCheck, 'Приёмка'], ['ask', 'Решить', CircleHelp, 'Решить']]
@@ -98,7 +99,7 @@ function TalkTab({ s }: { s: any }) {
     {poll && <NewPoll screen={s.id} close={() => setPoll(false)} />}
   </div>
 }
-export const placeBadge = (n: any) => <>{n.place && <Badge tone="main">{n.place.to ? 'стрелка' : n.place.w ? 'область' : 'точка'} на экране</Badge>}{n.source && <Badge>{n.source.url ? <a href={n.source.url} target="_blank" rel="noopener noreferrer" className="text-inherit">из {n.source.source}</a> : `из ${n.source.source}`}</Badge>}</>
+export const placeBadge = (n: any) => <>{n.place && <Badge tone="main">{createElement(DEVICES[sideOf(n.place)][3], { 'aria-hidden': true })}{n.place.to ? 'стрелка' : n.place.w ? 'область' : 'точка'}, {DEVICES[sideOf(n.place)][2].toLowerCase()}</Badge>}{n.source && <Badge>{n.source.url ? <a href={n.source.url} target="_blank" rel="noopener noreferrer" className="text-inherit">из {n.source.source}</a> : `из ${n.source.source}`}</Badge>}</>
 
 /** Прежний вид: картинки до прототипа из кусочков. */
 function Shots({ s }: { s: any }) {

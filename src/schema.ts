@@ -7,6 +7,8 @@ export const NEW: { table: string; file?: string; sql: string; order?: string }[
   { table: 'weighty', file: 'weighty.jsonl', sql: 'edition_id INTEGER PRIMARY KEY, by TEXT NOT NULL, at TEXT NOT NULL' },
   // конец стрелки в прототипе, начало лежит в note_places
   { table: 'arrow_places', file: 'arrow-places.jsonl', sql: 'note_id INTEGER PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL' },
+  // отметка стоит на виде для компьютера. Прежняя версия про неё не знает и показывает как планшет
+  { table: 'desk_places', file: 'desk-places.jsonl', sql: 'note_id INTEGER PRIMARY KEY' },
   // постоянные номера пунктов ТЗ: №44-п2. Пункт убрали, номер другому не отдаём
   { table: 'points', file: 'points.jsonl', sql: 'screen_id TEXT NOT NULL, n INTEGER NOT NULL, field TEXT NOT NULL, text TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (screen_id, n)' },
   // чем закончилась ветка: решено, неактуально, повтор
@@ -17,6 +19,8 @@ export const NEW: { table: string; file?: string; sql: string; order?: string }[
   { table: 'moved', file: 'moved.jsonl', sql: 'screen_id TEXT PRIMARY KEY, to_id TEXT NOT NULL, by TEXT NOT NULL, at TEXT NOT NULL' },
   // быстрая правка: место, просьба, ход работы и вариант
   { table: 'fixes', file: 'fixes.jsonl', sql: 'id INTEGER PRIMARY KEY AUTOINCREMENT, screen_id TEXT, process TEXT, state TEXT NOT NULL, text TEXT NOT NULL, place TEXT, shot TEXT, author TEXT NOT NULL, at TEXT NOT NULL, files TEXT, about TEXT, build INTEGER, done_by TEXT, done_at TEXT, kind TEXT NOT NULL DEFAULT \'fix\', editions TEXT' },
+  // по каким обсуждениям правка. closed: ветку закрыло «Принять», при возврате она откроется снова
+  { table: 'fix_notes', file: 'fix-notes.jsonl', sql: 'note_id INTEGER NOT NULL, fix_id INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (note_id, fix_id)' },
   { table: 'fix_links', sql: 'hash TEXT PRIMARY KEY, fix_id INTEGER NOT NULL, expires TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, by TEXT NOT NULL, opened TEXT' },
   { table: 'fix_events', file: 'fix-events.jsonl', sql: 'id INTEGER PRIMARY KEY AUTOINCREMENT, fix_id INTEGER NOT NULL, round INTEGER NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL DEFAULT \'\', state TEXT NOT NULL, own INTEGER NOT NULL DEFAULT 0' },
   // состав прототипа: части и их состояния

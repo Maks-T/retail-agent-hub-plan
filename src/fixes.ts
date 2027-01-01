@@ -6,7 +6,7 @@ import type { PieceFiles, Pieces } from './pieces.ts'
 import { PieceError } from './pieces.ts'
 import type { Processes } from './processes.ts'
 import { can, isBoss, must } from './roles.ts'
-import { APP, AppError, DATA, isGuest, isScreen, KIT, type Place, type User } from './types.ts'
+import { APP, AppError, DATA, type FileRef, isGuest, isScreen, KIT, type Place, type User } from './types.ts'
 import { text } from './web.ts'
 
 type Row = Record<string, any>
@@ -48,21 +48,56 @@ export class Fixes {
     this.db.prepare(`UPDATE fixes SET ${k.map(([x]) => `${x} = ?`).join(', ')} WHERE id = ?`).run(...k.map(([, v]) => v), id)
   }
 
-  create(me: User, p: { screen_id?: unknown; process?: unknown; text?: unknown; place?: Place | null; files?: unknown; kind?: unknown }) {
+  create(me: User, p: { screen_id?: unknown; process?: unknown; text?: unknown; place?: Place | null; files?: unknown; kind?: unknown; notes?: unknown }) {
     must(me, 'fix')
     if (!me.human) throw new AppError(403, 'Задание агенту даёт человек')
     const t = text(p.text, 'Что изменить', 4000), kind = p.kind === 'task' ? 'task' : 'fix'
     const screen = p.screen_id ? this.core.screenRow(String(p.screen_id)).id : null, process = p.process ? this.processes.raw(String(p.process)).id : null
     if (!screen && !process) throw new AppError(400, 'Укажите экран или процесс')
-    const shots = Array.isArray(p.files) ? p.files.slice(0, 10).map(String) : []
+    const about = this.talks(p.notes, screen), pics = about.flatMap((n) => this.talk(n.id).flatMap((m) => m.files)).filter((f) => f.mime.startsWith('image/')).map((f) => f.sha)
+    const shots = [...new Set([...(Array.isArray(p.files) ? p.files.map(String) : []), ...pics])].slice(0, 10), place = p.place ?? (about.length === 1 ? about[0].place : null)
     for (const s of shots) if (!this.core.file(s)) throw new AppError(400, 'Файл не найден, загрузите его заново')
     const id = this.core.tx(() => {
-      const id = Number(this.db.prepare('INSERT INTO fixes(screen_id, process, state, text, place, shot, author, at, kind, build) VALUES (?,?,?,?,?,?,?,?,?,?)').run(screen, process, 'wait', t, p.place ? JSON.stringify(p.place) : null, JSON.stringify(shots), me.id, this.core.now(), kind, this.builds.last()?.n ?? null).lastInsertRowid)
-      this.core.log(me, 'fix', screen, { fix_id: id, text: t.slice(0, 200), process })
+      const id = Number(this.db.prepare('INSERT INTO fixes(screen_id, process, state, text, place, shot, author, at, kind, build) VALUES (?,?,?,?,?,?,?,?,?,?)').run(screen, process, 'wait', t, place ? JSON.stringify(place) : null, JSON.stringify(shots), me.id, this.core.now(), kind, this.builds.last()?.n ?? null).lastInsertRowid)
+      for (const n of about) this.db.prepare('INSERT INTO fix_notes(note_id, fix_id) VALUES (?,?)').run(n.id, id)
+      this.core.log(me, 'fix', screen, { fix_id: id, text: t.slice(0, 200), process, notes: about.length ? about.map((n) => n.id) : undefined })
       return id
     })
     this.onChange(id)
     return { id, ...this.link(me, id) }
+  }
+  /** Обсуждения, по которым правка: открытые ветки этого же экрана. У заявок и общих тем свой путь. */
+  private talks(v: unknown, screen: string | null) {
+    if (v === undefined || v === null) return []
+    if (!Array.isArray(v) || v.length > 20) throw new AppError(400, 'notes: до 20 номеров обсуждений')
+    return [...new Set(v.map(Number))].map((id) => {
+      const n = this.db.prepare('SELECT id, screen_id, parent_id, resolved_at, issue, theme FROM notes WHERE id = ?').get(id) as Row | undefined
+      if (!n || n.parent_id || !screen || n.screen_id !== screen) throw new AppError(400, `К-${id}: нужно обсуждение этого же экрана`)
+      if (n.issue || n.theme) throw new AppError(400, `К-${id}: у заявки и общей темы решение записывают отдельно`)
+      if (n.resolved_at) throw new AppError(409, `К-${id}: обсуждение уже закрыто`)
+      const live = this.db.prepare("SELECT f.id FROM fix_notes x JOIN fixes f ON f.id = x.fix_id WHERE x.note_id = ? AND f.state IN ('wait','work','sent')").get(id) as Row | undefined
+      if (live) throw new AppError(409, `По К-${id} уже идёт правка З-${live.id}`)
+      return { id, place: this.core.placeOf(id) }
+    })
+  }
+  /** Вся ветка по порядку: кто и что написал. */
+  talk(id: number) {
+    return (this.db.prepare('SELECT author, text, files FROM notes WHERE id = ? OR parent_id = ? ORDER BY id').all(id, id) as Row[]).map((m) => ({ name: this.core.users.get(m.author)?.name ?? 'Участник', text: m.text as string, files: JSON.parse(m.files) as FileRef[] })).filter((m) => m.text || m.files.length)
+  }
+  notes(id: number) {
+    return this.db.prepare('SELECT n.id, n.text, n.author, n.resolved_at, n.shots, x.closed FROM fix_notes x JOIN notes n ON n.id = x.note_id WHERE x.fix_id = ? ORDER BY n.id').all(id) as Row[]
+  }
+  /** Приняли: ветки закрываются как решённые. Ту, где ещё ждёт ответа снимок, оставляем. */
+  private closeTalks(me: User, id: number) {
+    const l = this.notes(id).filter((n) => !n.resolved_at && !(n.shots && JSON.parse(n.shots).state === 'waiting')).map((n) => n.id as number)
+    if (l.length) this.core.closeNotes(me, l, { reason: 'done' })
+    for (const n of l) this.db.prepare('UPDATE fix_notes SET closed = 1 WHERE fix_id = ? AND note_id = ?').run(id, n)
+    return l
+  }
+  /** Вернули: открываем только то, что закрыла эта правка. */
+  private openTalks(me: User, id: number) {
+    for (const n of this.notes(id)) if (n.closed && n.resolved_at) this.core.resolveNote(me, n.id, false)
+    this.db.prepare('UPDATE fix_notes SET closed = 0 WHERE fix_id = ?').run(id)
   }
   /** Новая ссылка гасит прежнюю. В базе только отпечаток: показать её второй раз нельзя. */
   link(me: User, id: number) {
@@ -112,7 +147,7 @@ export class Fixes {
   view(me: User, id: number) {
     const r = this.row(id), l = this.live(id), code = !isGuest(me), ch = this.changes(r)
     return {
-      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, build: r.build, done_by: r.done_by, done_at: r.done_at,
+      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, notes: this.notes(id).map((n) => ({ id: n.id, text: n.text, author: n.author, open: !n.resolved_at })), build: r.build, done_by: r.done_by, done_at: r.done_at,
       shots: JSON.parse(r.shot ?? '[]').map((s: string) => this.core.file(s)), after: (JSON.parse(r.editions ?? 'null')?.build ?? null) as number | null,
       link: l ? { expires: l.expires, opened: l.opened } : null, round: this.round(id),
       events: (this.db.prepare('SELECT * FROM fix_events WHERE fix_id = ? ORDER BY id').all(id) as Row[]).map(({ fix_id: _, ...e }) => ({ ...e, own: !!e.own })),
@@ -229,7 +264,7 @@ export class Fixes {
       this.event(id, { kind: 'accepted', title: `${me.name}: принято`, own: true })
       this.core.log(me, 'fix_accepted', r.screen_id, { fix_id: id, text: r.text.slice(0, 200), screens: this.touched(ch) })
       const wait = done.filter((d) => !d.accepted).map((d) => d.piece)
-      return { ok: true, waits: wait }
+      return { ok: true, waits: wait, closed: this.closeTalks(me, id) }
     })
   }
   /** Вернуть как было: меняем файлы обратно. Если их с тех пор правили, честно говорим. */
@@ -242,6 +277,7 @@ export class Fixes {
     const ch = this.changes(r), t = text(why, 'Почему возвращаем', 1000, false)
     return this.core.tx(() => {
       for (const [pid, c] of Object.entries(ch)) this.apply(me, pid, this.pieces.read(c.sha), this.pieces.read(c.base), `Вернули как было, правка З-${id}${t ? `: ${t}` : ''}`)
+      this.openTalks(me, id)
       this.set(id, 'back')
       this.event(id, { kind: 'back', title: `${me.name}: вернули как было`, text: t, own: true })
       this.core.log(me, 'fix_back', r.screen_id, { fix_id: id, text: r.text.slice(0, 200), why: t || undefined })

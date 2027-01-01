@@ -272,7 +272,9 @@ export class Core {
   /** Чем закрыли ветку и откуда пришло сообщение. */
   private extras(id: number) {
     const c = this.db.prepare('SELECT reason, same_as FROM closes WHERE note_id = ?').get(id) as Row | undefined, s = this.source('note', id)
-    return { ...(c ? { closed_as: c.reason, same_as: c.same_as } : {}), ...(s ? { source: { ...s } } : {}) }
+    // правки агента по этому обсуждению: что решили, в каком они состоянии
+    const f = this.db.prepare('SELECT f.id, f.state, f.text, f.about, f.author, f.done_by, f.done_at FROM fix_notes x JOIN fixes f ON f.id = x.fix_id WHERE x.note_id = ? ORDER BY f.id').all(id) as Row[]
+    return { ...(f.length ? { fixes: f.map((x) => ({ ...x })) } : {}), ...(c ? { closed_as: c.reason, same_as: c.same_as } : {}), ...(s ? { source: { ...s } } : {}) }
   }
   source(kind: string, ref: number) {
     return (this.db.prepare('SELECT source, url FROM sources WHERE kind = ? AND ref = ?').get(kind, ref) as { source: string; url: string | null } | undefined) ?? null
@@ -325,15 +327,16 @@ export class Core {
     const p = n && this.schemePlace(n.parent_id ?? note)
     return p ? { title: this.placeName(p), path: `#/schemes/${encodeURIComponent(p.process)}/note-${note}` } : null
   }
-  private placeOf(id: number): Place | null {
+  placeOf(id: number): Place | null {
     const r = this.db.prepare('SELECT build, state, x, y FROM note_places WHERE note_id = ?').get(id) as Row | undefined, to = r && (this.db.prepare('SELECT x, y FROM arrow_places WHERE note_id = ?').get(id) as Row | undefined)
-    return r ? ({ ...r, ...(this.db.prepare('SELECT 1 FROM wide_places WHERE note_id = ?').get(id) ? { side: 'tablet' } : {}), ...(this.db.prepare('SELECT w, h FROM area_places WHERE note_id = ?').get(id) as Row | undefined), ...(to ? { to: { ...to } } : {}) } as Place) : null
+    return r ? ({ ...r, ...(this.db.prepare('SELECT 1 FROM wide_places WHERE note_id = ?').get(id) ? { side: this.db.prepare('SELECT 1 FROM desk_places WHERE note_id = ?').get(id) ? 'desktop' : 'tablet' } : {}), ...(this.db.prepare('SELECT w, h FROM area_places WHERE note_id = ?').get(id) as Row | undefined), ...(to ? { to: { ...to } } : {}) } as Place) : null
   }
   private savePlaceIn(id: number, at: Place | null) {
-    for (const t of ['note_places', 'wide_places', 'area_places', 'arrow_places']) this.db.prepare(`DELETE FROM ${t} WHERE note_id = ?`).run(id)
+    for (const t of ['note_places', 'wide_places', 'desk_places', 'area_places', 'arrow_places']) this.db.prepare(`DELETE FROM ${t} WHERE note_id = ?`).run(id)
     if (!at) return
     this.db.prepare('INSERT INTO note_places VALUES (?,?,?,?,?)').run(id, at.build, at.state, at.x, at.y)
-    if (at.side === 'tablet') this.db.prepare('INSERT INTO wide_places VALUES (?)').run(id)
+    if (at.side) this.db.prepare('INSERT INTO wide_places VALUES (?)').run(id)
+    if (at.side === 'desktop') this.db.prepare('INSERT INTO desk_places VALUES (?)').run(id)
     if (at.w !== undefined) this.db.prepare('INSERT INTO area_places VALUES (?,?,?)').run(id, at.w, at.h!)
     if (at.to) this.db.prepare('INSERT INTO arrow_places VALUES (?,?,?)').run(id, at.to.x, at.to.y)
   }
@@ -1169,7 +1172,7 @@ export class Core {
     // удалили последний ответ: пустая ветка исчезнет вместе с ним
     const ids = n.parent_id ? [n.parent_id, n.id] : [n.id]
     for (const x of ids) take('notes', 'SELECT * FROM notes WHERE id = ?', x)
-    for (const x of ids) for (const t of ['mentions', 'note_places', 'wide_places', 'area_places', 'scheme_places', 'scheme_shapes', 'arrow_places', 'closes']) take(t, `SELECT * FROM ${t} WHERE note_id = ?`, x)
+    for (const x of ids) for (const t of ['mentions', 'note_places', 'wide_places', 'desk_places', 'area_places', 'scheme_places', 'scheme_shapes', 'arrow_places', 'closes']) take(t, `SELECT * FROM ${t} WHERE note_id = ?`, x)
     take('events', "SELECT * FROM events WHERE json_extract(data, '$.note_id') = ?", n.id)
     this.gone.set(n.id, { by: me.id, till: Date.now() + 10 * 60_000, rows, note: n })
   }

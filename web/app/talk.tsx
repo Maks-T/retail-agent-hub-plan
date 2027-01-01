@@ -1,10 +1,10 @@
-import { AtSign, Check, CheckCircle2, CircleHelp, CornerDownRight, FileVideo, Forward, History, Image, Link2, MessageSquarePlus, MoreHorizontal, Paperclip, Pencil, Send, Smile, ThumbsDown, ThumbsUp, Trash2, Wrench, X } from 'lucide-react'
+import { AtSign, Check, CheckCircle2, CircleHelp, CornerDownRight, FileVideo, Forward, History, Image, Link2, MessageSquarePlus, MoreHorizontal, Paperclip, Pencil, Send, Smile, ThumbsDown, ThumbsUp, Trash2, Wrench, X, Zap } from 'lucide-react'
 import { createElement, type ReactNode, useEffect, useRef, useState } from 'react'
 import { api, base, refresh, upload, useData } from '../lib/api'
 import { can, pic, useMe, useName, useUser } from '../lib/model'
 import { go } from '../lib/router'
 import { cn, copy, size, when } from '../lib/util'
-import { ask, attempt, Badge, Button, Dropdown, Face, IconButton, type Item, Modal, Select, Textarea, toast, useBusy } from '../ui/kit'
+import { ask, attempt, Badge, Button, Check2, Dropdown, Face, IconButton, type Item, Modal, Select, Textarea, toast, useBusy } from '../ui/kit'
 import { undoable } from './board'
 import { Rich } from './rich'
 
@@ -78,9 +78,24 @@ function Decide({ n, close }: { n: Note; close: () => void }) {
   return <Modal open close={close} title="Записать решение в ТЗ" text="Пункт попадёт в новую редакцию. Действовать он начнёт, когда её примут." foot={<><Button onClick={close}>Отмена</Button><Button look="main" busy={busy} disabled={!text.trim() || !s} onClick={() => run(async () => { await api('POST', `/notes/${n.id}/decide`, { text: text.trim(), field, base_n: s.latest_n }); await refresh(); close(); toast('Решение записано в новую редакцию ТЗ') })}>Записать</Button></>}>
     <Textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} aria-label="Решение" placeholder="Одна проверяемая фраза: что и как должно быть" /><Select value={field} onChange={(e) => setField(e.target.value)} aria-label="Раздел ТЗ">{FIELDS.map(([id, t]) => <option key={id} value={id}>{t}</option>)}</Select></Modal>
 }
+/** Решили: агент получит решение и переписку. Обсуждения закроются, когда правку примут. */
+function ToAgent({ n, close }: { n: Note; close: () => void }) {
+  const s = useData<any>(`/screens/${encodeURIComponent(n.screen_id)}`).data, more = ((s?.notes ?? []) as any[]).filter((x) => x.id !== n.id && !x.parent_id && !x.resolved_at && !x.issue && x.text && !x.fixes?.some((f: any) => LIVE.includes(f.state)))
+  const line = (x: { text: string }) => x.text.replace(/\s+/g, ' ').trim(), [text, setText] = useState(line(n)), [also, setAlso] = useState<number[]>([]), [busy, run] = useBusy()
+  const pick = (x: any, on: boolean) => { setAlso(on ? [...also, x.id] : also.filter((i) => i !== x.id)); setText((t) => (on ? `${t.trimEnd()}\n${line(x)}`.trim() : t.split('\n').filter((l) => l !== line(x)).join('\n'))) }
+  const send = () => run(async () => { const r = await api('POST', '/fixes', { screen_id: n.screen_id, text: text.trim(), notes: [n.id, ...also] }); try { sessionStorage.setItem(`v2.fix.${r.id}`, r.url) } catch {} await refresh(); close(); go(`/fix/${r.id}`) })
+  return <Modal open close={close} title="Что решили?" text="Напишите, что должно стать. Агент увидит это и переписку. Обсуждение закроется, когда вы примете правку." foot={<><Button onClick={close}>Отмена</Button><Button look="main" icon={Zap} busy={busy} disabled={!text.trim()} onClick={send}>Решено, агенту</Button></>}>
+    <Textarea autoFocus rows={5} value={text} maxLength={4000} onChange={(e) => setText(e.target.value)} aria-label="Что решили" />
+    {more.length > 0 && <div className="grid gap-2"><b className="text-sm">Сделать заодно</b>{more.slice(0, 19).map((x) => <Check2 key={x.id} label={`К-${x.id}. ${line(x).slice(0, 110)}${line(x).length > 110 ? '…' : ''}`} on={also.includes(x.id)} set={(v) => pick(x, v)} />)}</div>}</Modal>
+}
+const LIVE = ['wait', 'work', 'sent'], FIX: Record<string, [string, 'warn' | 'main' | 'good' | 'plain']> = { wait: ['ждёт агента', 'plain'], work: ['агент работает', 'main'], sent: ['агент прислал, посмотрите', 'warn'], accepted: ['принято', 'good'], back: ['вернули как было', 'warn'], dropped: ['отменена', 'plain'] }
+function FixLine({ f }: { f: any }) {
+  const name = useName(), [label, tone] = FIX[f.state] ?? [f.state, 'plain'], done = f.state === 'accepted'
+  return <a href={`#/fix/${f.id}`} className={cn('block rounded-xl px-3 py-2 text-sm text-ink no-underline', done ? 'bg-goodbg' : 'bg-soft')}><span className="flex flex-wrap items-center gap-1.5"><Zap className="size-4" aria-hidden /><b>Правка З-{f.id}</b><Badge tone={tone as any}>{label}{done && f.done_by && `: ${name(f.done_by)}`}</Badge></span><span className="mt-0.5 block whitespace-pre-line"><span className="text-mute">Решили: </span>{f.text}</span>{f.about && ['sent', 'accepted'].includes(f.state) && <span className="block"><span className="text-mute">Сделано: </span>{f.about}</span>}</a>
+}
 /** Ветка: первое сообщение, ответы и поле ответа. */
 export function Thread({ list, open, where, flat }: { list: Note[]; open?: boolean; where?: ReactNode; flat?: boolean }) {
-  const root = list.find((n) => !n.parent_id) ?? list[0], rest = list.filter((n) => n !== root), me = useMe()!.me, name = useName(), [answer, setAnswer] = useState<Note | null>(null), [decide, setDecide] = useState(false), [show, setShow] = useState(open ?? false), box = useRef<HTMLDivElement>(null)
+  const root = list.find((n) => !n.parent_id) ?? list[0], rest = list.filter((n) => n !== root), me = useMe()!.me, name = useName(), [answer, setAnswer] = useState<Note | null>(null), [decide, setDecide] = useState(false), [agent, setAgent] = useState(false), [show, setShow] = useState(open ?? false), box = useRef<HTMLDivElement>(null)
   useEffect(() => { if (open) { setShow(true); setTimeout(() => box.current?.scrollIntoView({ block: 'nearest' }), 60) } }, [open])
   const closed = !!root.resolved_at, K = root.mark && KINDS[root.mark.kind as keyof typeof KINDS], more = rest.length - 2, seen = show || more <= 0 ? rest : rest.slice(-2)
   const mark = (kind: string | null) => attempt(async () => { await api('PATCH', `/notes/${root.id}`, { mark: kind && { kind } }); await refresh() })
@@ -90,11 +105,13 @@ export function Thread({ list, open, where, flat }: { list: Note[]; open?: boole
     <Message n={root} root={root} me={me} reply={setAnswer} first />
     {more > 0 && !show && <button type="button" onClick={() => setShow(true)} className="justify-self-start pl-10.5 text-[13px] font-semibold text-main2">Показать ещё ответов: {more}</button>}
     {!!seen.length && <div className="grid gap-3 border-l-2 border-line pl-3">{seen.map((n) => <Message key={n.id} n={n} root={root} me={me} reply={setAnswer} />)}</div>}
+    {((root as any).fixes ?? []).map((f: any) => <FixLine key={f.id} f={f} />)}
     {answer || open ? <Composer id={`r${root.id}`} auto={!!answer} place={answer && answer.id !== root.id ? `Ответ: ${name(answer.author)}` : 'Ответить'} label="Ответить" cancel={answer ? () => setAnswer(null) : undefined} send={async (text, files) => { await api('POST', `/screens/${encodeURIComponent(root.screen_id)}/notes`, { text, files: files.map((f) => f.sha), reply_to: root.id, ...(answer && answer.id !== root.id ? { quote: answer.id } : {}) }); setAnswer(null); setShow(true); await refresh() }} /> : null}
     <div className="flex flex-wrap items-center gap-1.5">{!answer && !open && <Button size="sm" look="soft" icon={Forward} onClick={() => setAnswer(root)}>Ответить</Button>}
       {closed ? <Button size="sm" icon={History} onClick={() => attempt(async () => { await api('POST', `/notes/${root.id}/resolve`, { resolved: false }); await refresh() })}>Вернуть в открытые</Button> : !root.issue && me.canVote && <Dropdown align="start" items={[...(Object.keys(REASONS) as Reason[]).map((r) => ({ label: REASONS[r], act: () => void end(r) }))]} trigger={<Button size="sm" icon={CheckCircle2}>Закрыть</Button>} />}
+      {!closed && !root.issue && can(me, 'fix') && /^\d/.test(root.screen_id) && !(root as any).theme && !(root as any).fixes?.some((f: any) => LIVE.includes(f.state)) && <Button size="sm" icon={Zap} onClick={() => setAgent(true)}>Агенту</Button>}
       {!closed && !root.issue && <Dropdown align="start" items={[...(['ask', 'fix'] as const).map((k) => ({ label: KINDS[k][0], icon: KINDS[k][1], on: root.mark?.kind === k, act: () => void mark(root.mark?.kind === k ? null : k) })), can(me, 'decide') && /^\d/.test(root.screen_id) && { label: 'Записать решение в ТЗ', icon: CheckCircle2, act: () => setDecide(true) }, /^\d/.test(root.screen_id) && { label: 'Сделать темой на несколько экранов', icon: MessageSquarePlus, act: () => attempt(async () => { const title = await ask({ title: 'Общая тема', input: { label: 'Название', need: true, first: root.text.slice(0, 80) }, yes: 'Сделать' }); if (!title) return; const r = await api('POST', `/notes/${root.id}/theme`, { title }); await refresh(); go(`/t/${r.topic_id ?? root.id}`) }) }]} trigger={<Button size="sm" look="ghost">Ещё</Button>} />}</div>
-    {decide && <Decide n={root} close={() => setDecide(false)} />}
+    {decide && <Decide n={root} close={() => setDecide(false)} />}{agent && <ToAgent n={root} close={() => setAgent(false)} />}
   </div>
 }
 export const threads = (notes: Note[]) => { const by = new Map<number, Note[]>(); for (const n of notes) { const k = n.parent_id ?? n.id; by.set(k, [...(by.get(k) ?? []), n]) } return [...by.values()].filter((l) => l.some((n) => n.text || n.files.length)).sort((a, b) => Number(!!a[0].resolved_at) - Number(!!b[0].resolved_at) || (a[0].at < b[0].at ? 1 : -1)) }

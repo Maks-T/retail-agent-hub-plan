@@ -139,9 +139,9 @@ export class Builds {
     const part = this.get(v.build).parts.find((p) => p.id === id)
     const state = String(v.state ?? '')
     if (part ? !Object.hasOwn(this.contract(part.sha)?.states ?? {}, state) : state) throw new AppError(400, `Состояния «${state.slice(0, 40)}» у экрана нет`)
-    if (v.side !== undefined && v.side !== 'phone' && v.side !== 'tablet') throw new AppError(400, 'place.side: phone или tablet')
+    if (v.side !== undefined && !['phone', 'tablet', 'desktop'].includes(v.side)) throw new AppError(400, 'place.side: phone, tablet или desktop')
     const cut = (x: number) => Math.round(x * 1e4) / 1e4
-    return { build: v.build, state, x: cut(v.x), y: cut(v.y), ...(v.side === 'tablet' ? { side: 'tablet' as const } : {}), ...(v.w !== undefined ? { w: cut(v.w), h: cut(v.h) } : {}), ...(v.to ? { to: { x: cut(v.to.x), y: cut(v.to.y) } } : {}) }
+    return { build: v.build, state, x: cut(v.x), y: cut(v.y), ...(v.side === 'tablet' || v.side === 'desktop' ? { side: v.side as 'tablet' | 'desktop' } : {}), ...(v.w !== undefined ? { w: cut(v.w), h: cut(v.h) } : {}), ...(v.to ? { to: { x: cut(v.to.x), y: cut(v.to.y) } } : {}) }
   }
   /** Проверка без сохранения: запреты рядом с нынешними общими кусочками и пробная сборка. */
   async check(me: User, id: string) {

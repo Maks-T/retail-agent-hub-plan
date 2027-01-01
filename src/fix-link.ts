@@ -1,21 +1,28 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Fixes } from './fixes.ts'
-import { AppError } from './types.ts'
+import { AppError, type Place } from './types.ts'
 import { body, json, type Route } from './web.ts'
 
 const STYLE = ['Меняйте только то, о чём просят. Остальное на экране должно остаться прежним.', 'Стили, цвета и размеры бывают только в ui-kit. В экране берут готовые компоненты.', 'Экран знает кнопки по именам из screen.json, поле opens. Переходы не ломайте.', 'Данные меняются только через функции из data, своих копий правил не заводите.', 'Код и комментарии короткие, по-русски. Без обращений к сети, window и document.']
 
+const pc = (x: number) => `${Math.round(x * 100)}%`
+/** Место отметки словами и на каком виде её поставили. */
+const where = (p: Place) => [
+  p.y >= 10 ? `Место: в открытом окне, слева ${pc(p.x)}, от его верха ${Math.round((p.y - 10) * 1000)} px${p.w ? `, область ${pc(p.w)} ширины на ${Math.round(p.h! * 1000)} px` : ''}` : `Место: слева ${pc(p.x)}, сверху ${pc(p.y)} высоты страницы${p.w ? `, область ${pc(p.w)} ширины и ${pc(p.h!)} высоты` : ''}`,
+  `Показали на ширине ${p.side === 'desktop' ? 'компьютера, 1440 px' : p.side === 'tablet' ? 'планшета, 820 px' : 'телефона, 390 px'}. Остальные ширины тоже должны остаться в порядке.`,
+]
 /** Что видит агент по ссылке: одна правка и ничего больше. Вход на платформу для этого не нужен. */
 export function fixLink(fixes: Fixes, site: string) {
   const task = (r: any, url: string) => {
     const s = r.screen_id ? fixes.core.getScreen(r.screen_id) : null, spec = (s?.actual ?? s?.proposal)?.spec, p = r.place && JSON.parse(r.place), files = fixes.files(r), shots = JSON.parse(r.shot ?? '[]') as string[], again = (fixes.core.db.prepare("SELECT title, text FROM fix_events WHERE fix_id = ? AND kind = 'again' ORDER BY id").all(r.id) as any[])
-    const proc = r.process ? fixes.processes.get(r.process) : null, pc = (x: number) => `${Math.round(x * 100)}%`
+    const proc = r.process ? fixes.processes.get(r.process) : null
     return [
       `# Правка З-${r.id}`, '', r.text, '',
       ...(again.length ? ['## Просили поправить ещё', ...again.map((x) => `- ${x.text}`), ''] : []),
       '## Где', ...(s ? [`Экран №${s.id}. ${s.title}${p?.state ? `, состояние ${p.state}` : ''}`] : []), ...(proc ? [`Процесс ${proc.id}. ${proc.title}. Экраны: ${fixes.scope(r).filter((x) => /^\d/.test(x)).join(', ')}`] : []),
-      ...(p ? [p.y >= 10 ? `Место: в открытом окне, слева ${pc(p.x)}, от его верха ${Math.round((p.y - 10) * 1000)} px${p.w ? `, область ${pc(p.w)} ширины на ${Math.round(p.h * 1000)} px` : ''}` : `Место: слева ${pc(p.x)}, сверху ${pc(p.y)} высоты страницы${p.w ? `, область ${pc(p.w)} ширины и ${pc(p.h)} высоты` : ''}. Ширина ${p.side === 'tablet' ? 'планшета' : 'телефона, 390 px'}`] : []),
+      ...(p ? where(p) : []),
       ...shots.map((_, i) => `Картинка: ${url}/shot/${i}`), `Посмотреть сейчас: скачайте ${url}/prototype и откройте в браузере с #/s/${encodeURIComponent(r.screen_id ?? '')}${p?.state ? `?state=${p.state}` : ''}`, '',
+      ...(fixes.notes(r.id).length ? ['## Обсуждение', 'Сделать нужно то, что решили: оно в начале. Переписка объясняет, зачем.', ...fixes.notes(r.id).flatMap((n) => [`К-${n.id}:`, ...(!p && fixes.core.placeOf(n.id as number) ? where(fixes.core.placeOf(n.id as number)!).map((x) => `  ${x}`) : []), ...fixes.talk(n.id as number).map((m) => `- ${m.name}: ${(m.text || 'файл').replace(/\s+/g, ' ').slice(0, 1500)}`)]), ''] : []),
       ...(spec ? ['## Правила экрана', ...[spec.goal, ...spec.screen, ...spec.rules].filter(Boolean).map((x: string) => `- ${x}`), ''] : []),
       ...(proc ? ['## Правила процесса', ...proc.notes.filter((n) => !/-Н\d/.test(n.code)).map((n) => `- ${n.code}. ${n.title}. ${n.text}`), ''] : []),
       '## Чего не ломать', ...STYLE.map((x) => `- ${x}`), '',
