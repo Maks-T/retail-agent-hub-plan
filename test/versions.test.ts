@@ -87,3 +87,13 @@ test('черновик схемы виден в меню: точка, кнопк
     w.clean()
   } finally { await w.b.close() }
 })
+test('схема: код пометки стоит после заголовка, номера без пояснений не показываем', { skip }, async () => {
+  const x = scheme([node('a', 'Взять', 0), node('b', 'Отдать', 300)]); Object.assign(x.sheets[0], { texts: [{ x: 0, y: 120, w: 300, text: 'Три состояния', size: 20, bold: true, color: '#000000' }, { x: 260, y: 20, w: 20, text: '8', size: 14, bold: false, color: '#000000' }], labels: [{ x: 290, y: 118, w: 28, h: 28, text: 'И8', size: 12, bold: true, color: '#000000' }] })
+  const id = (await draft('agent-maxim', { scheme: x })).body.version_id; await s.call('maxim', 'POST', `/api/schemes/versions/${id}`, { seen: (await view(id)).seen })
+  const w = await browser(s)
+  try {
+    const p = await w.open('maxim', 1280, `/p/${encodeURIComponent('А1')}/scheme`), t = p.getByText('Три состояния'); await t.waitFor()
+    assert.equal(await t.textContent(), 'Три состоянияИ8'); assert.equal(await p.getByText('И8', { exact: true }).count(), 1); assert.equal(await p.getByText('8', { exact: true }).count(), 0)
+    w.clean()
+  } finally { await w.b.close() }
+})

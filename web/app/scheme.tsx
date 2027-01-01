@@ -36,18 +36,23 @@ export function SchemeView({ sheet, here, steps, pick, badge, layer, focus, code
     else { drag.current = true; const b = [...f].find(([id]) => id !== e.pointerId)![1], r = box.current!.getBoundingClientRect(), d0 = Math.hypot(a[0] - b[0], a[1] - b[1]), d1 = Math.hypot(e.clientX - b[0], e.clientY - b[1]); if (d0 > 10) zoom(d1 / d0, (e.clientX + b[0]) / 2 - r.left, (e.clientY + b[1]) / 2 - r.top) }
     f.set(e.pointerId, [e.clientX, e.clientY])
   }
-  const drag = useRef(false), up = (e: React.PointerEvent) => { fingers.current.delete(e.pointerId); if (!fingers.current.size) setTimeout(() => { drag.current = false }, 0) }
+  const { texts, labels } = tidy(sheet), drag = useRef(false), up = (e: React.PointerEvent) => { fingers.current.delete(e.pointerId); if (!fingers.current.size) setTimeout(() => { drag.current = false }, 0) }
   return <div ref={box} className="relative size-full touch-none overflow-hidden bg-bg select-none" onPointerDown={down} onPointerMove={moved} onPointerUp={up} onPointerCancel={up} onClickCapture={(e) => { if (drag.current) { e.preventDefault(); e.stopPropagation() } }}>
     {v && <div className="absolute top-0 left-0 origin-top-left" style={{ transform: `translate(${v.x}px,${v.y}px) scale(${v.scale})`, width: sheet.w, height: sheet.h }}>
       <svg width={sheet.w} height={sheet.h} className="absolute inset-0 overflow-visible" aria-hidden>{sheet.edges.map((e, i) => <EdgeLine key={i} e={e} hot={!!here && (e.from === here || e.to === here)} />)}</svg>
-      {sheet.texts.map((t, i) => <div key={i} className="absolute text-ink" style={{ left: t.x, top: t.y, width: t.w, fontSize: t.size, fontWeight: t.bold ? 700 : 400, lineHeight: 1.35, color: t.bold ? undefined : 'var(--c-mute)' }}>{t.text}</div>)}
+      {texts.map((t, i) => <div key={i} className="absolute text-ink" style={{ left: t.x, top: t.y, width: t.w, fontSize: t.size, fontWeight: t.bold ? 700 : 400, lineHeight: 1.35, color: t.bold ? undefined : 'var(--c-mute)' }}>{t.text}{t.codes.map((c) => <span key={c} className="ml-2 rounded-full bg-goodbg px-2 text-[.7em] font-semibold whitespace-nowrap text-good">{c}</span>)}</div>)}
       {sheet.chips.map((c, i) => <div key={i} className="absolute grid place-items-center rounded-full border text-center text-sm" style={{ left: c.x, top: c.y, width: c.w, height: c.h, borderColor: c.stroke, background: `color-mix(in srgb, ${c.fill} var(--fill, 100%), var(--c-card))` }}>{c.text}</div>)}
       {sheet.nodes.map((n) => <Block key={n.id} n={n} on={n.id === here} part={steps?.has(n.id)} pick={pick} badge={badge?.(n) ?? 0} code={code?.(n) ?? n.code} mark={marks?.[n.id]} />)}
-      {sheet.labels.map((l, i) => <span key={i} className="pointer-events-none absolute grid place-items-center rounded bg-bg/90 text-center text-ink" style={{ left: l.x, top: l.y, width: l.w, minHeight: l.h, fontSize: l.size, lineHeight: 1.25 }}>{l.text}</span>)}
+      {labels.map((l, i) => <span key={i} className="pointer-events-none absolute grid place-items-center rounded bg-bg/90 text-center text-ink" style={{ left: l.x, top: l.y, width: l.w, minHeight: l.h, fontSize: l.size, lineHeight: 1.25 }}>{l.text}</span>)}
     </div>}
     {v && layer?.(v, size)}
     {!still && <div className="absolute right-3 bottom-3 z-30 flex gap-1 rounded-xl border border-line bg-card p-1 shadow-two max-md:bottom-auto max-md:top-3">{extra}<IconButton label="Дальше" icon={Minus} onClick={() => zoom(1 / 1.3)} /><IconButton label="Ближе" icon={Plus} onClick={() => zoom(1.3)} /><IconButton label="Вся схема" icon={Maximize} onClick={() => fit()} />{here && <IconButton label="Где я" icon={Crosshair} onClick={() => fit(here)} />}</div>}
   </div>
+}
+/** Номера пометок без кода остались от рисунка: пояснений к ним нет. Код пометки поверх заголовка ставим после текста. */
+const tidy = (s: Sheet) => {
+  const mark = (l: Sheet['labels'][number]) => /^[НИВ]\d{1,2}$/.test(l.text), over = (t: Sheet['texts'][number], l: Sheet['labels'][number]) => mark(l) && l.x + l.w / 2 > t.x && l.x < t.x + t.w + 60 && Math.abs(l.y + l.h / 2 - t.y - t.size * .7) < t.size
+  return { texts: s.texts.filter((t) => !/^\d{1,2}$/.test(t.text)).map((t) => ({ ...t, codes: s.labels.filter((l) => over(t, l)).map((l) => l.text) })), labels: s.labels.filter((l) => !s.texts.some((t) => over(t, l))) }
 }
 const EdgeLine = ({ e, hot }: { e: Edge; hot: boolean }) => <g stroke={hot ? 'var(--c-main)' : e.color} strokeWidth={hot ? 3 : 2} fill="none" strokeLinejoin="round">{e.lines.map((l, i) => <path key={i} d={path(l)} />)}{e.lines.length > 0 && <path d={tip(e.lines.at(-1)!)} fill={hot ? 'var(--c-main)' : e.color} stroke="none" />}{e.both && e.lines.length > 0 && <path d={tip([...e.lines[0]].reverse())} fill={e.color} stroke="none" />}</g>
 const MARK = { new: ['Новое', 'bg-good'], edit: ['Изменено', 'bg-warn'], gone: ['Убрано', 'bg-bad'] } as const
