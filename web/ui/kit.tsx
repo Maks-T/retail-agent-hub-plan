@@ -30,6 +30,10 @@ export function LinkButton({ look, size, icon: I, className, children, ...p }: C
 export function Tip({ text, keys, side = 'top', children }: { text: ReactNode; keys?: string; side?: 'top' | 'right' | 'bottom' | 'left'; children: React.ReactElement<any> }) {
   return <Tooltip.Root><Tooltip.Trigger render={children} /><Tooltip.Portal><Tooltip.Positioner side={side} sideOffset={7} className="z-[90]"><Tooltip.Popup className="flex max-w-64 items-center gap-2 rounded-lg bg-[#0b1930] px-2.5 py-1.5 text-[13px] text-white shadow-two animate-in dark:bg-[#eaf0fa] dark:text-[#0b1930]">{text}{keys && <kbd className="rounded bg-white/15 px-1.5 text-[11px] dark:bg-black/10">{keys}</kbd>}</Tooltip.Popup></Tooltip.Positioner></Tooltip.Portal></Tooltip.Root>
 }
+/** Логотип: знак и надпись. small: только знак. */
+export function Logo({ small, className }: { small?: boolean; className?: string }) {
+  return <span className={cn('flex items-center gap-2.5', className)}><img src="/mark.png" alt={small ? 'Vistegra' : ''} className={cn('w-auto', small ? 'h-7' : 'h-9')} />{!small && <span className="grid gap-1.5"><img src="/wordmark.png" alt="Vistegra" className="wordmark h-4 w-auto" /><small className="text-[11.5px] leading-none font-medium whitespace-nowrap text-mute">Discussion Platform</small></span>}</span>
+}
 /** Кнопка из одной иконки: подпись и подсказка обязательны. */
 export function IconButton({ label, icon: I, keys, side, on, look = 'ghost', size = 'icons', className, ...p }: Omit<ComponentProps<'button'>, 'children'> & Look & { label: string; icon: LucideIcon; keys?: string; side?: 'top' | 'right' | 'bottom' | 'left'; on?: boolean }) {
   return <Tip text={label} keys={keys} side={side}><button type="button" aria-label={label} aria-pressed={on} className={cn(button({ look, size }), 'px-0', on && 'bg-on text-main2 hover:bg-on', className)} {...p}><I aria-hidden /></button></Tip>

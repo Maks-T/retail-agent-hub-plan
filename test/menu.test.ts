@@ -44,3 +44,21 @@ test('обзор: блоки, процессы, остаток, кнопки б�
   assert.equal((await s.call(null, 'GET', '/api/overview')).status, 401)
 })
 
+
+test('логотип и заставка: в меню, на входе, на телефоне', { skip }, async () => {
+  const p = await open('maxim'), logo = (q: any) => q.getByRole('link', { name: /Vistegra Discussion Platform/ })
+  const dir = process.env.SHOTS
+  await p.goto(s.base, { waitUntil: 'commit' }); await p.locator('#splash .word').waitFor()
+  if (dir) { await p.waitForTimeout(250); await p.screenshot({ path: `${dir}/splash.png` }) }
+  await p.locator('#splash').waitFor({ state: 'detached' }); await logo(p).waitFor()
+  assert.ok(await p.evaluate(() => [...document.images].every((i) => i.naturalWidth > 0)))
+  if (dir) await p.screenshot({ path: `${dir}/logo.png` })
+  await p.getByRole('button', { name: 'Свернуть или развернуть меню' }).click(); await logo(p).waitFor()
+  if (dir) { await p.waitForTimeout(300); await p.screenshot({ path: `${dir}/logo-s.png` }) }
+  const m = await open('maxim', 390, 844); await m.goto(s.base); await m.locator('#splash').waitFor({ state: 'detached' })
+  await m.getByRole('button', { name: 'Открыть меню' }).click(); await logo(m).waitFor()
+  if (dir) { await m.waitForTimeout(400); await m.screenshot({ path: `${dir}/logo-m.png` }) }
+  // без входа заставка тоже уходит
+  const ctx = await b.newContext(), q = await ctx.newPage(); await q.goto(s.base); await q.locator('#splash').waitFor({ state: 'detached' }); await q.getByLabel('Логин').waitFor()
+  if (dir) await q.screenshot({ path: `${dir}/login.png` })
+})

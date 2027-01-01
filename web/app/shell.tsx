@@ -4,7 +4,7 @@ import { api, base, useData } from '../lib/api'
 import { can, type Screen, useAtlas, useMe, useScreens, useTheme } from '../lib/model'
 import { go, useRoute } from '../lib/router'
 import { cn, useKeep, usePhone } from '../lib/util'
-import { Badge, Button, Dropdown, Face, IconButton, Side, Tip } from '../ui/kit'
+import { Badge, Button, Dropdown, Face, IconButton, Logo, Side, Tip } from '../ui/kit'
 import { Palette, palette } from './palette'
 import { AgentBanner } from './agent'
 import { Assistant, askAssistant } from './assistant'
@@ -80,7 +80,7 @@ function Projects({ small }: { small: boolean }) {
   const d = useData<any>('/project').data, title = d?.title ?? ''
   const mark = <span className="grid size-8 shrink-0 place-items-center rounded-[9px] bg-main text-base font-extrabold text-white">{(title.match(/[\p{L}\d]/u)?.[0] ?? 'V').toUpperCase()}</span>
   const items = [...(d?.projects ?? []).map((p: any) => ({ label: p.title, icon: Workflow, on: p.id === d.id, act: () => { location.href = `${p.id === 'main' ? '' : `/p/${p.id}`}/` } })), { line: true, label: '' }, { label: 'Настройки проекта', icon: Settings, href: '#/settings/project' }]
-  return <Dropdown align="start" items={items} trigger={<button type="button" aria-label={`Проект ${title}. Выбрать другой`} className={cn('flex items-center gap-2.5 rounded-xl p-1.5 text-left hover:bg-soft', small ? 'mx-auto' : 'w-full')}>{mark}{!small && <><span className="min-w-0 flex-1 leading-tight"><b className="block truncate text-[15px]">{title}</b><small className="text-xs text-mute">Vistegra</small></span><ChevronsUpDown className="size-4 text-mute" aria-hidden /></>}</button>} />
+  return <Dropdown align="start" items={items} trigger={<button type="button" aria-label={`Проект ${title}. Выбрать другой`} className={cn('flex items-center gap-2.5 rounded-xl p-1.5 text-left hover:bg-soft', small ? 'mx-auto' : 'w-full')}>{mark}{!small && <><span className="min-w-0 flex-1 leading-tight"><b className="block truncate text-[15px]">{title}</b><small className="text-xs text-mute">Проект</small></span><ChevronsUpDown className="size-4 text-mute" aria-hidden /></>}</button>} />
 }
 export const themes = { light: ['Светлая', Sun], dark: ['Тёмная', MoonStar], auto: ['Как в системе', SunMoon] } as const
 function Person({ small }: { small: boolean }) {
@@ -112,7 +112,7 @@ export function Shell({ children }: { children: ReactNode }) {
     const key = (e: KeyboardEvent) => { if (!(e.ctrlKey || e.metaKey) || e.altKey) return; if (e.code === 'KeyB' && !(e.target as Element)?.closest?.('input,textarea')) { e.preventDefault(); toggle() } if (e.code === 'KeyK') { e.preventDefault(); palette(true) } }
     addEventListener('keydown', key); return () => removeEventListener('keydown', key)
   }, [])
-  const inside = (mini: boolean, done?: () => void) => <><div className={cn('grid gap-2.5 px-2.5 pt-3 pb-1.5', mini && 'px-1.5')}><Projects small={mini} /><Find small={mini} /></div><Nav small={mini} done={done} />{m && !m.storage.ok && !mini && <p className="mx-3 mb-2 rounded-lg bg-warnbg p-2 text-xs text-warn">{m.storage.error}</p>}<div className="border-t border-line p-2"><Person small={mini} /></div></>
+  const inside = (mini: boolean, done?: () => void) => <><div className={cn('grid gap-2.5 px-2.5 pt-3 pb-1.5', mini && 'px-1.5')}><a href="#/" onClick={done} aria-label="Vistegra Discussion Platform, на главную" className={cn('rounded-xl p-1.5 no-underline', mini && 'mx-auto')}><Logo small={mini} /></a><Projects small={mini} /><Find small={mini} /></div><Nav small={mini} done={done} />{m && !m.storage.ok && !mini && <p className="mx-3 mb-2 rounded-lg bg-warnbg p-2 text-xs text-warn">{m.storage.error}</p>}<div className="border-t border-line p-2"><Person small={mini} /></div></>
   const bottom = [rows.work[0], rows.proto[0], rows.work[1], rows.work[2]]
   return <div className="flex h-full max-md:flex-col">
     {!phone && <aside data-theme="dark" className={cn('relative flex shrink-0 flex-col border-r border-line bg-side text-ink transition-[width] duration-200', drag && 'transition-none')} style={{ width: small ? 60 : wide }}>{inside(small)}<div role="separator" aria-orientation="vertical" aria-label="Ширина меню" aria-valuemin={NARROW} aria-valuemax={WIDE} aria-valuenow={small ? NARROW : wide} tabIndex={small ? -1 : 0} className="absolute inset-y-0 -right-1 z-10 w-2 touch-none cursor-col-resize hover:bg-main/20 focus-visible:bg-main/40"

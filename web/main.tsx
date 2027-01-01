@@ -59,10 +59,19 @@ function App() {
   const { data, error, reload } = useData<Me>('/me'), [out, setOut] = useState(false), [theme] = useTheme(), dark = useMedia('(prefers-color-scheme: dark)')
   useEffect(() => { const d = theme === 'dark' || (theme === 'auto' && dark); document.documentElement.dataset.theme = d ? 'dark' : 'light'; document.querySelector('meta[name=theme-color]')?.setAttribute('content', d ? '#061325' : '#ffffff') }, [theme, dark])
   useEffect(() => { const f = () => setOut(true); addEventListener('need-login', f); return () => removeEventListener('need-login', f) }, [])
+  useEffect(() => { if (data || error || out) hideSplash() }, [data, error, out])
   if (out || (error as ApiError)?.status === 401) return <Login done={async () => { await refresh(); await reload(); setOut(false) }} />
   if ((error as ApiError)?.status === 403) return <NoProject list={(error as ApiError).data?.projects ?? []} />
   if (error) return <div className="grid h-full place-items-center"><Oops error={error} retry={() => void reload()} /></div>
   return data ? <Inside /> : <Loading rows={10} />
+}
+/** Заставка держится, пока грузятся данные, а при первом открытии вкладки не меньше секунды. */
+function hideSplash() {
+  const el = document.getElementById('splash')
+  if (!el || el.classList.contains('off')) return
+  let first = true
+  try { first = !sessionStorage.getItem('splash'); sessionStorage.setItem('splash', '1') } catch {}
+  setTimeout(() => { el.classList.add('off'); setTimeout(() => el.remove(), 350) }, first ? Math.max(0, 1000 - performance.now()) : 0)
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { if (typeof e.data?.go === 'string' && e.data.go.startsWith('#/')) go(e.data.go.slice(1)) })
 createRoot(document.getElementById('root')!).render(<CSPProvider disableStyleElements><Providers><App /></Providers></CSPProvider>)
