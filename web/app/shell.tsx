@@ -1,7 +1,7 @@
 import { Bell, Bot, BookOpen, ChevronRight, ChevronsUpDown, CircleCheck, Columns3, LogOut, Menu, MessagesSquare, Monitor, MoonStar, MoreHorizontal, Newspaper, PanelLeft, Plus, Puzzle, Search, Server, Settings, Smartphone, Sparkles, Sun, SunMoon, UserRound, Workflow } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { api, base, useData } from '../lib/api'
-import { can, type Screen, useAtlas, useMe, useScreens, useTheme } from '../lib/model'
+import { talkCounts, type TalkKind, TALKS, can, type Screen, useAtlas, useMe, useScreens, useTheme } from '../lib/model'
 import { go, useRoute } from '../lib/router'
 import { cn, useKeep, usePhone } from '../lib/util'
 import { Badge, Button, Dropdown, Face, IconButton, Logo, Side, Tip } from '../ui/kit'
@@ -28,18 +28,19 @@ export function useWaits() {
   const bugs = issues.filter((x) => x.waits_me), ready = fixes.filter((f) => (f.state === 'sent' && me?.rights.includes('decide')) || (f.asks > 0 && ['wait', 'work'].includes(f.state) && me?.rights.includes('fix')))
   return { accept, answer: mentions.length + polls.length + bugs.length + ready.length + schemes.length, mentions, polls, bugs, ready, schemes }
 }
+const useTalks = () => talkCounts(useData<any[]>('/topics').data ?? [], useData<any[]>('/fixes').data ?? [])
 function useRows(): { work: Row[]; proto: Row[]; tools: Row[] } {
-  const w = useWaits(), topics = useData<any[]>('/topics').data ?? [], parts = useData<any>('/parts').data
-  const open = topics.filter((t) => !t.closed).length
+  const w = useWaits(), talks = useTalks(), parts = useData<any>('/parts').data
+  const open = Object.values(talks).reduce((a, x) => a + x, 0)
   return {
     work: [
       { to: '/', icon: Workflow, label: 'Процессы', on: (p) => !p.length || p[0] === 'p' || p[0] === 'screens' },
       { to: '/waits', icon: CircleCheck, label: 'Ждёт меня', n: w.accept.length + w.answer, tone: 'solid', on: (p) => p[0] === 'waits' },
-      { to: '/talk', icon: MessagesSquare, label: 'Обсуждения', n: open, tone: 'grey', on: (p) => p[0] === 'talk' || p[0] === 't' },
+      { to: '/talk', icon: MessagesSquare, label: 'Обсуждения', n: open, tone: 'grey', on: (p) => ['talk', 't', 'fix'].includes(p[0]) },
       { to: '/news', icon: Newspaper, label: 'Новое', on: (p) => p[0] === 'news' },
       { to: '/project', icon: Columns3, label: 'Проект', on: (p) => p[0] === 'project' },
     ],
-    proto: [{ to: '/app', icon: Smartphone, label: 'Открыть приложение', on: (p) => p[0] === 'app' || p[0] === 'fix' }],
+    proto: [{ to: '/app', icon: Smartphone, label: 'Открыть приложение', on: (p) => p[0] === 'app' }],
     tools: [
       { to: '/parts', icon: Puzzle, label: 'Состав', sub: parts?.now, on: (p) => p[0] === 'parts' },
       { to: '/demo', icon: Server, label: 'Демо-сервер', on: (p) => p[0] === 'demo' },
@@ -57,18 +58,26 @@ function Link({ r, small, parts }: { r: Row; small: boolean; parts: string[] }) 
 /** Процессы внутри пункта «Процессы»: число это экраны, которые ждут меня. */
 export const procTabs = (a: ReturnType<typeof useAtlas>, list: Screen[]) => { const wait = new Set(list.filter((s) => s.waits_me).map((s) => s.id)); return (a?.processes ?? []).map((p) => ({ id: p.id, title: p.title, n: p.screens.filter((x) => wait.has(x)).length, total: p.screens.length })) }
 
+const sub = 'flex min-h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-ink no-underline hover:bg-soft aria-[current=page]:bg-on aria-[current=page]:font-semibold aria-[current=page]:text-main2'
+/** Стрелка у пункта меню: раскрыть его список. */
+const Fold = ({ open, set, what }: { open: boolean; set: (v: boolean) => void; what: string }) => <button type="button" aria-expanded={open} aria-label={`${open ? 'Свернуть' : 'Показать'} ${what}`} onClick={(e) => { e.stopPropagation(); set(!open) }} className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-[10px] text-mute hover:text-ink"><ChevronRight className={cn('size-4 transition-transform', open && 'rotate-90')} /></button>
 function Nav({ small, done }: { small: boolean; done?: () => void }) {
   const { parts } = useRoute(), rows = useRows(), a = useAtlas(), list = useScreens(), drafts = useDrafts()
-  const [open, setOpen] = useKeep('nav.processes', true), [tools, setTools] = useKeep('nav.tools', true)
+  const [open, setOpen] = useKeep('nav.processes', true), [tools, setTools] = useKeep('nav.tools', true), [talk, setTalk] = useKeep('nav.talks', true), talks = useTalks()
+  // какой вид открыт: вкладка обсуждений, общая тема или сама правка
+  const kind = parts[0] === 'fix' ? 'fixes' : parts[0] === 't' ? 'screens' : parts[0] === 'talk' && Object.hasOwn(TALKS, parts[1] ?? '') ? parts[1] : null
   const at = parts[0] === 'p' ? parts[1] : parts[0] === 'screens' ? '-' : null
   // у процесса из списка точка своя, у общей схемы и нового процесса строки нет
   const hidden = (x: string) => small || !open || !a?.processes.some((p) => p.id === x), up = drafts.some((d) => hidden(d.process))
   return <nav aria-label="Разделы" className="noscroll flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 pb-3" onClick={(e) => (e.target as Element).closest('a') && done?.()}>
     {!small && <div className="px-2.5 pt-2 pb-1 text-xs font-semibold text-mute">{NAV.work}</div>}
-    {rows.work.map((r) => r.to !== '/' || small || !a?.processes.length ? <Link key={r.to} r={r.to === '/' ? { ...r, draft: up } : r} small={small} parts={parts} /> : <div key="p">
-      <div className="relative"><Link r={r} small={false} parts={at ? ['-'] : parts} />{up && <DraftDot className="absolute top-1/2 right-11 -translate-y-1/2" />}<button type="button" aria-expanded={open} aria-label={open ? 'Свернуть процессы' : 'Показать процессы'} onClick={(e) => { e.stopPropagation(); setOpen(!open) }} className="absolute inset-y-0 right-0 grid w-10 place-items-center rounded-[10px] text-mute hover:text-ink"><ChevronRight className={cn('size-4 transition-transform', open && 'rotate-90')} /></button></div>
-      {open && <div className="my-1 ml-4.5 grid grid-cols-[minmax(0,1fr)] gap-0.5 border-l border-line pl-2">{procTabs(a, list).map((p) => <a key={p.id} href={`#/p/${encodeURIComponent(p.id)}`} aria-current={at === p.id ? 'page' : undefined} className="flex min-h-8 items-center gap-1.5 rounded-lg px-2 text-sm text-ink no-underline hover:bg-soft aria-[current=page]:bg-on aria-[current=page]:font-semibold aria-[current=page]:text-main2"><span className="text-xs text-mute">{p.id}</span><span className="min-w-0 flex-1 truncate">{p.title}</span>{drafts.some((d) => d.process === p.id) && <DraftDot />}{p.n > 0 && <span className="text-xs text-mute" title={`Ждут вас: ${p.n}`}>{p.n}</span>}</a>)}
-        {!!a.rest.length && <a href="#/screens" aria-current={at === '-' ? 'page' : undefined} className="flex min-h-8 items-center rounded-lg px-2 text-sm text-ink no-underline hover:bg-soft aria-[current=page]:bg-on aria-[current=page]:font-semibold aria-[current=page]:text-main2"><span className="flex-1">Остальные экраны</span><span className="text-xs text-mute">{a.rest.length}</span></a>}</div>}
+    {rows.work.map((r) => r.to === '/talk' && !small ? <div key="t">
+      <div className="relative"><Link r={{ ...r, n: 0 }} small={false} parts={kind && talk ? ['-'] : parts} />{!!r.n && <Badge tone="grey" className="pointer-events-none absolute top-1/2 right-10 -translate-y-1/2">{r.n}</Badge>}<Fold open={talk} set={setTalk} what="виды обсуждений" /></div>
+      {talk && <div className="my-1 ml-4.5 grid grid-cols-[minmax(0,1fr)] gap-0.5 border-l border-line pl-2">{(Object.keys(TALKS) as TalkKind[]).map((k) => <a key={k} href={`#/talk/${k}`} aria-current={kind === k ? 'page' : undefined} className={sub}><span className="min-w-0 flex-1 truncate">{TALKS[k]}</span>{talks[k] > 0 && <span className="text-xs text-mute" title={`Открытых: ${talks[k]}`}>{talks[k]}</span>}</a>)}</div>}
+    </div> : r.to !== '/' || small || !a?.processes.length ? <Link key={r.to} r={r.to === '/' ? { ...r, draft: up } : r} small={small} parts={parts} /> : <div key="p">
+      <div className="relative"><Link r={r} small={false} parts={at ? ['-'] : parts} />{up && <DraftDot className="absolute top-1/2 right-11 -translate-y-1/2" />}<Fold open={open} set={setOpen} what="процессы" /></div>
+      {open && <div className="my-1 ml-4.5 grid grid-cols-[minmax(0,1fr)] gap-0.5 border-l border-line pl-2">{procTabs(a, list).map((p) => <a key={p.id} href={`#/p/${encodeURIComponent(p.id)}`} aria-current={at === p.id ? 'page' : undefined} className={sub}><span className="text-xs text-mute">{p.id}</span><span className="min-w-0 flex-1 truncate">{p.title}</span>{drafts.some((d) => d.process === p.id) && <DraftDot />}{p.n > 0 && <span className="text-xs text-mute" title={`Ждут вас: ${p.n}`}>{p.n}</span>}</a>)}
+        {!!a.rest.length && <a href="#/screens" aria-current={at === '-' ? 'page' : undefined} className={sub}><span className="flex-1">Остальные экраны</span><span className="text-xs text-mute">{a.rest.length}</span></a>}</div>}
     </div>)}
     {small ? <div className="mx-1 my-2 h-px bg-line" /> : <div className="px-2.5 pt-3 pb-1 text-xs font-semibold text-mute">{NAV.proto}</div>}
     {rows.proto.map((r) => <Link key={r.to} r={r} small={small} parts={parts} />)}
