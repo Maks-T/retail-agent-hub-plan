@@ -90,7 +90,10 @@ export class Providers {
     if (!kind || (id && !this.db.prepare('SELECT 1 FROM provider_keys WHERE id = ? AND kind = ?').get(id, kind.id))) throw new AppError(404, 'Такого ключа нет')
     const now = this.gates.view(gate)!, num = (k: keyof Limits, name: string, max: number) => { const v = p[k] ?? now[k]; if (!Number.isInteger(v) || v < 0 || v > max) throw new AppError(400, `${name}: целое число от 0 до ${max}. 0: без ограничения`); return v as number }
     const l = [num('rpm', 'Запросов в минуту', 100_000), num('together', 'Запросов сразу', 1000), num('tokens_day', 'Токенов в день', 1_000_000_000_000)]
-    if (id && p.title !== undefined) this.db.prepare('UPDATE provider_keys SET title = ? WHERE id = ?').run(text(p.title, 'Название', 60), id)
+    const title = p.title === undefined ? null : text(p.title, 'Название', 60)
+    if (title && id) this.db.prepare('UPDATE provider_keys SET title = ? WHERE id = ?').run(title, id)
+    // первый ключ живёт у самой модели, строки в таблице у него нет
+    else if (title) this.db.prepare('INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(`key_title:${kind.id}`, title)
     this.db.prepare('INSERT INTO key_limits VALUES (?,?,?,?) ON CONFLICT(gate) DO UPDATE SET rpm = excluded.rpm, together = excluded.together, tokens_day = excluded.tokens_day').run(gate, ...l)
     // на новом тарифе закрытые модели и паузы проверяем заново
     this.db.prepare('UPDATE providers SET rest = NULL WHERE kind = ?').run(kind.id)
@@ -114,7 +117,7 @@ export class Providers {
       const rows = this.rows().filter((r) => r.kind === k.id)
       if (!rows.length) continue
       const more = this.db.prepare('SELECT id, title FROM provider_keys WHERE kind = ? ORDER BY id').all(k.id) as Row[]
-      out.push({ kind: k.id, title: k.title, ...k.limits, keys: [...(rows.some((r) => r.key) ? [{ id: 0, title: 'Ключ 1' }] : []), ...more].map((x) => ({ ...x, ...this.gates.view(x.id ? `${k.id}#${x.id}` : k.id) })) })
+      out.push({ kind: k.id, title: k.title, ...k.limits, keys: [...(rows.some((r) => r.key) ? [{ id: 0, title: (this.db.prepare('SELECT value FROM meta WHERE key = ?').get(`key_title:${k.id}`) as Row | undefined)?.value ?? 'Ключ 1' }] : []), ...more].map((x) => ({ ...x, ...this.gates.view(x.id ? `${k.id}#${x.id}` : k.id) })) })
     }
     return out
   }

@@ -172,5 +172,8 @@ test('несколько ключей: лимит, деньги, плохой к
   p.gates.enter('nararouter'); p.gates.leave('nararouter', 0); await ask(); assert.deepEqual(keys(), ['a key-two'])
   await call('maxim', 'PATCH', { ...N, id: 0, rpm: 0 }); asked = []; await ask(); assert.deepEqual(keys(), [`a ${KEY}`]); assert.deepEqual((await view()).map((x) => [x.title, x.rpm, x.together, x.tokens_day]), [['Ключ 1', 0, 0, 5_000_000], ['Второй', 30, 2, 30_000_000]])
   assert.equal(JSON.stringify((await s.call('maxim', 'GET', '/api/providers')).body).includes('key-two'), false)
+  // переименовать можно и первый ключ, лимиты при этом те же
+  for (const [id, title] of [[0, 'Основной'], [two, 'Запасной']]) assert.equal((await call('maxim', 'PATCH', { ...N, id, title })).status, 200)
+  assert.deepEqual((await view()).map((x) => [x.title, x.tokens_day]), [['Основной', 5_000_000], ['Запасной', 30_000_000]]); assert.equal((await call('maxim', 'PATCH', { ...N, id: 0, title: ' ' })).status, 400)
   assert.equal((await call('maxim', 'DELETE', {}, `/${two}`)).status, 200); assert.equal((await view()).length, 1)
 })
