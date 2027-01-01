@@ -140,7 +140,7 @@ export class Fixes {
 
   list() {
     const last = new Map((this.db.prepare('SELECT fix_id, title, state, at FROM fix_events WHERE id IN (SELECT max(id) FROM fix_events GROUP BY fix_id)').all() as Row[]).map((e) => [e.fix_id, e]))
-    return (this.db.prepare('SELECT id, screen_id, process, state, text, author, at, kind, done_by, done_at, (SELECT count(*) FROM fix_questions q WHERE q.fix_id = fixes.id AND q.answer IS NULL) asks FROM fixes ORDER BY id DESC LIMIT 300').all() as Row[]).map((r) => ({ ...r, agent: this.agent(r.id, r.author).name, label: r.asks && r.state === 'work' ? 'Агент спрашивает' : LABEL[r.state as FixState], last: last.get(r.id) ?? null }))
+    return (this.db.prepare('SELECT id, screen_id, process, state, text, about, author, at, kind, done_by, done_at, (SELECT count(*) FROM fix_questions q WHERE q.fix_id = fixes.id AND q.answer IS NULL) asks FROM fixes ORDER BY id DESC LIMIT 300').all() as Row[]).map((r) => ({ ...r, agent: this.agent(r.id, r.author).name, label: r.asks && r.state === 'work' ? 'Агент спрашивает' : LABEL[r.state as FixState], last: last.get(r.id) ?? null }))
   }
   /** Какие кусочки можно читать и менять по этой правке: сам экран или экраны процесса и общие части. */
   scope(r: Row): string[] {

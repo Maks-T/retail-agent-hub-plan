@@ -31,6 +31,8 @@ function Page() {
   if (a === 't' && b) return <Theme key={b} id={b} />
   if (a === 'news') return <News />
   if (a === 'project') return <Project tab={b ?? 'plan'} sub={c} />
+  // без номера: весь список правок
+  if (a === 'fix' && !b) return <Talk tab="fixes" />
   if (a === 'fix' && b) return <Fix key={b} id={Number(b)} />
   if (a === 'parts') return <Parts />
   if (a === 'demo') return <Demo />
