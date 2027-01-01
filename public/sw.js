@@ -4,7 +4,7 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
 self.addEventListener('push', (e) => {
   let m = {}
   try { m = e.data.json() } catch {}
-  e.waitUntil(self.registration.showNotification(m.title || 'Vistegra', { body: m.body || '', tag: m.tag, icon: '/icon-192.png', data: { url: m.url || '/' } }))
+  e.waitUntil(self.registration.showNotification(m.title || 'Vistegra', { body: m.body || '', tag: m.tag, icon: '/icon-192.png?v=2', data: { url: m.url || '/' } }))
 })
 self.addEventListener('notificationclick', (e) => {
   e.notification.close()

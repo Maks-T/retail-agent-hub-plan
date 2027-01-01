@@ -32,7 +32,7 @@ export function Tip({ text, keys, side = 'top', children }: { text: ReactNode; k
 }
 /** Логотип: знак и надпись. small: только знак. */
 export function Logo({ small, className }: { small?: boolean; className?: string }) {
-  return <span className={cn('flex items-center gap-2.5', className)}><img src="/mark.png" alt={small ? 'Vistegra' : ''} className={cn('w-auto', small ? 'h-7' : 'h-9')} />{!small && <span className="grid gap-1.5"><img src="/wordmark.png" alt="Vistegra" className="wordmark h-4 w-auto" /><small className="text-[11.5px] leading-none font-medium whitespace-nowrap text-mute">Discussion Platform</small></span>}</span>
+  return <span className={cn('flex items-center gap-2.5', className)}><img src="/mark.png?v=2" alt={small ? 'Vistegra' : ''} className={cn('w-auto', small ? 'h-7' : 'h-9')} />{!small && <span className="grid gap-1.5"><img src="/wordmark.png" alt="Vistegra" className="wordmark h-4 w-auto" /><small className="text-[11.5px] leading-none font-medium whitespace-nowrap text-mute">Discussion Platform</small></span>}</span>
 }
 /** Кнопка из одной иконки: подпись и подсказка обязательны. */
 export function IconButton({ label, icon: I, keys, side, on, look = 'ghost', size = 'icons', className, ...p }: Omit<ComponentProps<'button'>, 'children'> & Look & { label: string; icon: LucideIcon; keys?: string; side?: 'top' | 'right' | 'bottom' | 'left'; on?: boolean }) {
