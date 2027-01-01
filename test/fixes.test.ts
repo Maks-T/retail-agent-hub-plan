@@ -227,3 +227,13 @@ test('правка задевает другой экран: агент пред
   // не трогать: обсуждения нет
   const c = await start(); await c.go('POST', '/screen', near); await reply(c.id, (await q(c.id)).id, 'no'); assert.equal((await q(c.id)).mark, null); await s.call('maxim', 'POST', `/api/fixes/${c.id}/drop`, {})
 })
+
+test('«работает» только когда агент на связи: после ответа и после долгой тишины ждём его', async () => {
+  const f = (await s.call('maxim', 'POST', '/api/fixes', { screen_id: '32', text: 'Статус' })).body, go = link(f.url), row = async () => { const x = (await s.call('maxim', 'GET', '/api/fixes')).body.find((y: any) => y.id === f.id); return [x.label, x.on] }
+  assert.deepEqual(await row(), ['Ждёт агента', false]); await go('GET'); assert.deepEqual(await row(), ['Агент работает', true])
+  await go('POST', '/question', { questions: [{ text: 'Какой?', options: ['А', 'Б'] }] }); assert.deepEqual(await row(), ['Агент спрашивает', false])
+  await s.call('maxim', 'POST', `/api/fixes/${f.id}/questions/${(await state(f.id)).questions[0].id}`, { answer: 'А' }); assert.deepEqual(await row(), ['Ждёт агента', false]); assert.equal((await state(f.id)).on, false)
+  await new Promise((r) => setTimeout(r, 5)); await go('GET', '/answers'); assert.deepEqual(await row(), ['Агент работает', true])
+  const now = s.app.core.now; s.app.core.now = () => new Date(Date.now() + 11 * 60_000).toISOString(); assert.deepEqual(await row(), ['Ждёт агента', false]); await go('POST', '/step', { title: 'Вернулся' }); assert.deepEqual(await row(), ['Агент работает', true]); s.app.core.now = now
+  await s.call('maxim', 'POST', `/api/fixes/${f.id}/drop`, {})
+})

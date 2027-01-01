@@ -14,6 +14,8 @@ type Row = Record<string, any>
 type Change = { base: string; sha: string }
 export type FixState = 'wait' | 'work' | 'sent' | 'accepted' | 'back' | 'dropped'
 const LABEL: Record<FixState, string> = { wait: 'Ждёт агента', work: 'Агент работает', sent: 'Агент прислал', accepted: 'Принято', back: 'Вернули как было', dropped: 'Отменена' }
+/** Агент обращался не раньше: считаем, что он за работой. */
+const NEAR = 10 * 60_000
 const DAY = 86_400_000, sha = (s: string) => createHash('sha256').update(s).digest('hex')
 const TEXT = /\.(tsx?|jsx?|json|css|md|svg)$/
 
@@ -41,6 +43,18 @@ export class Fixes {
   private changes(r: Row): Record<string, Change> { return JSON.parse(r.files ?? '{}') }
   private round(id: number) { return ((this.db.prepare('SELECT max(round) m FROM fix_events WHERE fix_id = ?').get(id) as Row).m ?? 1) as number }
   /** Шаг работы. own: это платформа видела сама, остальное прислал агент. */
+  /** Последнее обращение агента по ссылке. После перезапуска берём его последний шаг. */
+  private contact = new Map<number, number>()
+  touch(id: number) {
+    const was = this.pulse(id).on
+    this.contact.set(id, Date.parse(this.core.now()))
+    if (!was && this.pulse(id).on) this.onChange(id)
+  }
+  /** На связи ли агент. Человек ответил, а агент после этого не приходил: он об ответе ещё не знает. */
+  pulse(id: number): { on: boolean; seen: string | null } {
+    const r = this.db.prepare("SELECT max(CASE WHEN kind NOT IN ('answer','again','accepted','back') THEN at END) agent, max(CASE WHEN kind IN ('answer','again') THEN at END) human FROM fix_events WHERE fix_id = ?").get(id) as Row, seen = Math.max(this.contact.get(id) ?? 0, r.agent ? Date.parse(r.agent) : 0)
+    return { on: !!seen && (!r.human || seen > Date.parse(r.human)) && Date.parse(this.core.now()) - seen < NEAR, seen: seen ? new Date(seen).toISOString() : null }
+  }
   event(id: number, e: { kind: string; title: string; text?: string; state?: 'doing' | 'done' | 'bad'; own?: boolean; round?: number }) {
     const round = e.round ?? this.round(id)
     this.db.prepare('INSERT INTO fix_events(fix_id, round, at, kind, title, text, state, own) VALUES (?,?,?,?,?,?,?,?)').run(id, round, this.core.now(), e.kind, clean(e.title).slice(0, 200), clean(e.text ?? '').slice(0, 4000), e.state ?? 'done', e.own ? 1 : 0)
@@ -140,7 +154,7 @@ export class Fixes {
 
   list() {
     const last = new Map((this.db.prepare('SELECT fix_id, title, state, at FROM fix_events WHERE id IN (SELECT max(id) FROM fix_events GROUP BY fix_id)').all() as Row[]).map((e) => [e.fix_id, e]))
-    return (this.db.prepare('SELECT id, screen_id, process, state, text, about, author, at, kind, done_by, done_at, (SELECT count(*) FROM fix_questions q WHERE q.fix_id = fixes.id AND q.answer IS NULL) asks FROM fixes ORDER BY id DESC LIMIT 300').all() as Row[]).map((r) => ({ ...r, agent: this.agent(r.id, r.author).name, label: r.asks && r.state === 'work' ? 'Агент спрашивает' : LABEL[r.state as FixState], last: last.get(r.id) ?? null }))
+    return (this.db.prepare('SELECT id, screen_id, process, state, text, about, author, at, kind, done_by, done_at, (SELECT count(*) FROM fix_questions q WHERE q.fix_id = fixes.id AND q.answer IS NULL) asks FROM fixes ORDER BY id DESC LIMIT 300').all() as Row[]).map((r) => { const on = r.state === 'work' && !r.asks && this.pulse(r.id).on; return { ...r, on, agent: this.agent(r.id, r.author).name, label: r.state !== 'work' ? LABEL[r.state as FixState] : r.asks ? 'Агент спрашивает' : on ? LABEL.work : LABEL.wait, last: last.get(r.id) ?? null } })
   }
   /** Какие кусочки можно читать и менять по этой правке: сам экран или экраны процесса и общие части. */
   scope(r: Row): string[] {
@@ -153,7 +167,7 @@ export class Fixes {
   view(me: User, id: number) {
     const r = this.row(id), l = this.live(id), code = !isGuest(me), ch = this.changes(r)
     return {
-      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, notes: this.notes(id).map((n) => ({ id: n.id, screen: n.screen_id, text: n.text, author: n.author, open: !n.resolved_at })), questions: this.asks.view(id), agent: this.agent(id, r.author), build: r.build, done_by: r.done_by, done_at: r.done_at,
+      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, notes: this.notes(id).map((n) => ({ id: n.id, screen: n.screen_id, text: n.text, author: n.author, open: !n.resolved_at })), questions: this.asks.view(id), ...this.pulse(id), agent: this.agent(id, r.author), build: r.build, done_by: r.done_by, done_at: r.done_at,
       shots: JSON.parse(r.shot ?? '[]').map((s: string) => this.core.file(s)), after: (JSON.parse(r.editions ?? 'null')?.build ?? null) as number | null,
       link: l ? { expires: l.expires, opened: l.opened } : null, round: this.round(id),
       events: (this.db.prepare('SELECT * FROM fix_events WHERE fix_id = ? ORDER BY id').all(id) as Row[]).map(({ fix_id: _, ...e }) => ({ ...e, own: !!e.own })),

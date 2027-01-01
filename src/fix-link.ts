@@ -46,6 +46,7 @@ export function fixLink(fixes: Fixes, site: string) {
   return async (req: IncomingMessage, res: ServerResponse, token: string, path: string) => {
     const r = fixes.byToken(token)
     if (!r) throw new AppError(404, 'Ссылка не подходит: её отозвали, сутки прошли или правка закрыта. Попросите новую')
+    fixes.touch(r.id)
     const key = `${req.method} ${path}`, file = path.match(/^\/file\/([^/]{1,20})\/([\w./-]{1,120})$/), shot = path.match(/^\/shot\/(\d)$/), url = `${site}/fix/${token}`
     if (key === 'GET ') { const t = task(r, url); fixes.opened(r); return plain(res, t) }
     if (key === 'GET /files') return json(res, 200, fixes.files(r))
@@ -87,5 +88,5 @@ export const fixRoutes = (fixes: Fixes, site: string): Route => async ({ key, p,
   if (k === 'POST forward') return say(fixes.asks.forward(me, id, await body(req)), 201)
   if (k === 'GET answers') return say(fixes.asks.answers(fixes.row(id)))
   // агент с токеном платформы работает без ссылки, права те же
-  if (['POST step', 'POST variant', 'POST question', 'POST screen', 'POST process', 'POST scheme'].includes(k) && via === 'token' && !me.human) { const r = fixes.row(id); if (!['wait', 'work', 'sent'].includes(r.state)) throw new AppError(409, 'Правка уже закрыта'); const b = await body(req); fixes.named(r.id, me.id); if (m[3] === 'step') return say(fixes.step(r, b)); if (m[3] === 'question') return say(fixes.asks.ask(r, b)); if (m[3] === 'screen') return say(fixes.asks.near(r, b)); if (m[3] === 'process') return say(fixes.asks.check(r, b)); if (m[3] === 'scheme') return say(fixes.asks.scheme(r, b)); const a = await fixes.send(r, b); return say(a, a.ok ? 200 : 422) }
+  if (['POST step', 'POST variant', 'POST question', 'POST screen', 'POST process', 'POST scheme'].includes(k) && via === 'token' && !me.human) { const r = fixes.row(id); if (!['wait', 'work', 'sent'].includes(r.state)) throw new AppError(409, 'Правка уже закрыта'); const b = await body(req); fixes.named(r.id, me.id); fixes.touch(r.id); if (m[3] === 'step') return say(fixes.step(r, b)); if (m[3] === 'question') return say(fixes.asks.ask(r, b)); if (m[3] === 'screen') return say(fixes.asks.near(r, b)); if (m[3] === 'process') return say(fixes.asks.check(r, b)); if (m[3] === 'scheme') return say(fixes.asks.scheme(r, b)); const a = await fixes.send(r, b); return say(a, a.ok ? 200 : 422) }
 }
