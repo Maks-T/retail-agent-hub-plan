@@ -93,3 +93,12 @@ test('кто согласен: видно в «Ждёт меня», на кар�
   await p.getByText('Ещё без согласия').click(); await p.getByRole('link', { name: /Экран 200/ }).first().waitFor(); assert.equal(await p.getByRole('img', { name: 'Хорошо: Виталий' }).count(), 0)
   await p.goto(`${s.base}/#/s/34`); await p.getByRole('list', { name: 'Кто согласен' }).getByText('хорошо').waitFor(); await p.goto(`${s.base}/#/s/32`); await p.getByText('Виталий: пока без отметки').waitFor()
 })
+
+test('обсуждения находятся по метке на экране: точка, область, стрелка', { skip }, async () => {
+  const me = s.app.core.users.get('vitaly')!, add = (text: string, x: object) => s.app.core.addNote(me, '32', text, [], null, undefined, undefined, undefined, undefined, { build: 1, state: 'default', x: .2, y: .3, ...x } as any)
+  add('Метка точкой', {}); add('Метка областью', { w: .3, h: .1 }); add('Метка стрелкой', { to: { x: .6, y: .6 } })
+  const p = await b.open('maxim'), seen = (t: string) => p.getByText(t, { exact: true }).count(); await p.goto(`${s.base}/#/talk/screens`); const pick = p.getByLabel('Метка на экране'); await p.getByText('Метка точкой', { exact: true }).waitFor()
+  for (const [k, yes, no] of [['point', 'Метка точкой', 'Метка областью'], ['area', 'Метка областью', 'Метка стрелкой'], ['arrow', 'Метка стрелкой', 'Метка точкой'], ['none', 'Кнопка мелкая', 'Метка точкой']]) { await pick.selectOption(k); await p.getByText(yes, { exact: true }).waitFor(); assert.equal(await seen(no), 0, k); assert.match(p.url(), new RegExp(`spot=${k}$`)) }
+  // словом тоже находится
+  await pick.selectOption(''); await p.getByLabel('Найти в обсуждениях').fill('область'); await p.getByText('Метка точкой', { exact: true }).waitFor({ state: 'detached' }); assert.equal(await seen('Метка областью'), 1)
+})
