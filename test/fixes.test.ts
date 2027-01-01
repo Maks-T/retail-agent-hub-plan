@@ -127,6 +127,9 @@ test('обсуждение → агенту: переписка в задани�
   const was = css('32')
   const sent = await go('POST', '/variant', { about: 'Выручка зелёная', edits: { '32/screen.tsx': [{ old: was, new: `${was}\n// выручка\n` }] } })
   assert.equal(sent.status, 200, JSON.stringify(sent.body)); assert.equal((await seen(a)).resolved_at, null)
+  // видно, чей агент работает и какой программой; разметка в названии не проходит
+  assert.deepEqual((await state(f.id)).agent, { name: 'Агент Максима', tool: null }); await go('POST', '/step', { title: 'Смотрю', agent: '<b>Claude</b> Code' }); assert.deepEqual((await state(f.id)).agent, { name: 'Агент Максима', tool: 'bClaudeb Code' })
+  await s.call('agent-vitaly', 'POST', `/api/fixes/${f.id}/step`, { title: 'Чужой' }); assert.ok(['Агент Максима', 'Агент Виталия'].includes((await state(f.id)).agent.name)); assert.equal((await s.call('maxim', 'GET', '/api/fixes')).body.find((x: any) => x.id === f.id).agent, (await state(f.id)).agent.name)
   // показали на телефоне: агент это знает
   assert.match((await go('GET')).body, /Показали на ширине телефона, 390 px/)
   // одну ветку человек закрыл сам: возврат её не тронет

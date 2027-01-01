@@ -140,7 +140,7 @@ export class Fixes {
 
   list() {
     const last = new Map((this.db.prepare('SELECT fix_id, title, state, at FROM fix_events WHERE id IN (SELECT max(id) FROM fix_events GROUP BY fix_id)').all() as Row[]).map((e) => [e.fix_id, e]))
-    return (this.db.prepare('SELECT id, screen_id, process, state, text, author, at, kind, done_by, done_at, (SELECT count(*) FROM fix_questions q WHERE q.fix_id = fixes.id AND q.answer IS NULL) asks FROM fixes ORDER BY id DESC LIMIT 300').all() as Row[]).map((r) => ({ ...r, label: r.asks && r.state === 'work' ? 'Агент спрашивает' : LABEL[r.state as FixState], last: last.get(r.id) ?? null }))
+    return (this.db.prepare('SELECT id, screen_id, process, state, text, author, at, kind, done_by, done_at, (SELECT count(*) FROM fix_questions q WHERE q.fix_id = fixes.id AND q.answer IS NULL) asks FROM fixes ORDER BY id DESC LIMIT 300').all() as Row[]).map((r) => ({ ...r, agent: this.agent(r.id, r.author).name, label: r.asks && r.state === 'work' ? 'Агент спрашивает' : LABEL[r.state as FixState], last: last.get(r.id) ?? null }))
   }
   /** Какие кусочки можно читать и менять по этой правке: сам экран или экраны процесса и общие части. */
   scope(r: Row): string[] {
@@ -150,7 +150,7 @@ export class Fixes {
   view(me: User, id: number) {
     const r = this.row(id), l = this.live(id), code = !isGuest(me), ch = this.changes(r)
     return {
-      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, notes: this.notes(id).map((n) => ({ id: n.id, text: n.text, author: n.author, open: !n.resolved_at })), questions: this.asks.view(id), build: r.build, done_by: r.done_by, done_at: r.done_at,
+      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, notes: this.notes(id).map((n) => ({ id: n.id, text: n.text, author: n.author, open: !n.resolved_at })), questions: this.asks.view(id), agent: this.agent(id, r.author), build: r.build, done_by: r.done_by, done_at: r.done_at,
       shots: JSON.parse(r.shot ?? '[]').map((s: string) => this.core.file(s)), after: (JSON.parse(r.editions ?? 'null')?.build ?? null) as number | null,
       link: l ? { expires: l.expires, opened: l.opened } : null, round: this.round(id),
       events: (this.db.prepare('SELECT * FROM fix_events WHERE fix_id = ? ORDER BY id').all(id) as Row[]).map(({ fix_id: _, ...e }) => ({ ...e, own: !!e.own })),
@@ -178,6 +178,17 @@ export class Fixes {
     }
     const all = this.core.listScreens().filter((s) => isScreen(s.id) && !s.skip).filter((s) => { if (own.includes(s.id)) return true; const p = this.pieces.current(s.id, true); return !!p && words.size > 0 && [...this.pieces.read(p.sha)].some(([f, d]) => /\.tsx?$/.test(f) && [...words].some((w) => uses(d.toString('utf8'), w))) })
     return all.map((s) => s.id)
+  }
+
+  /** Чей агент работает. По ссылке вход не нужен, поэтому это агент того, кто её выдал. Программу агент называет сам. */
+  agent(id: number, author: string): { name: string; tool: string | null } {
+    const a = this.db.prepare('SELECT who, tool FROM fix_agents WHERE fix_id = ?').get(id) as Row | undefined, by = (this.db.prepare('SELECT by FROM fix_links WHERE fix_id = ? ORDER BY revoked, expires DESC LIMIT 1').get(id) as Row | undefined)?.by ?? author
+    return { name: this.core.users.get(a?.who ?? `agent-${by}`)?.name ?? 'Агент', tool: a?.tool ?? null }
+  }
+  /** who: вошёл с токеном. tool: как назвал себя сам, например «Claude Code». */
+  named(id: number, who: string | null, tool: unknown) {
+    const t = typeof tool === 'string' ? clean(tool).replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40) || null : null
+    if (who || t) this.db.prepare('INSERT INTO fix_agents VALUES (?,?,?) ON CONFLICT DO UPDATE SET who = coalesce(excluded.who, who), tool = coalesce(excluded.tool, tool)').run(id, who, t)
   }
 
   // ---------- работа агента по ссылке
