@@ -180,16 +180,13 @@ export class Fixes {
     return all.map((s) => s.id)
   }
 
-  /** Чей агент работает. По ссылке вход не нужен, поэтому это агент того, кто её выдал. Программу агент называет сам. */
-  agent(id: number, author: string): { name: string; tool: string | null } {
-    const a = this.db.prepare('SELECT who, tool FROM fix_agents WHERE fix_id = ?').get(id) as Row | undefined, by = (this.db.prepare('SELECT by FROM fix_links WHERE fix_id = ? ORDER BY revoked, expires DESC LIMIT 1').get(id) as Row | undefined)?.by ?? author
-    return { name: this.core.users.get(a?.who ?? `agent-${by}`)?.name ?? 'Агент', tool: a?.tool ?? null }
+  /** Чей агент работает. По ссылке вход не нужен, поэтому это агент того, кто её выдал. Какой программой он пользуется, не спрашиваем и не храним. */
+  agent(id: number, author: string) {
+    const who = (this.db.prepare('SELECT who FROM fix_agents WHERE fix_id = ?').get(id) as Row | undefined)?.who, by = (this.db.prepare('SELECT by FROM fix_links WHERE fix_id = ? ORDER BY revoked, expires DESC LIMIT 1').get(id) as Row | undefined)?.by ?? author
+    return { name: (this.core.users.get(who ?? `agent-${by}`)?.name ?? 'Агент') as string }
   }
-  /** who: вошёл с токеном. tool: как назвал себя сам, например «Claude Code». */
-  named(id: number, who: string | null, tool: unknown) {
-    const t = typeof tool === 'string' ? clean(tool).replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 40) || null : null
-    if (who || t) this.db.prepare('INSERT INTO fix_agents VALUES (?,?,?) ON CONFLICT DO UPDATE SET who = coalesce(excluded.who, who), tool = coalesce(excluded.tool, tool)').run(id, who, t)
-  }
+  /** Агент вошёл с токеном: знаем его точно. */
+  named(id: number, who: string) { this.db.prepare('INSERT INTO fix_agents(fix_id, who) VALUES (?,?) ON CONFLICT DO UPDATE SET who = excluded.who').run(id, who) }
 
   // ---------- работа агента по ссылке
   /** Агент снова в деле: спросил или сверил. Присланный вариант ждёт следующего. */
