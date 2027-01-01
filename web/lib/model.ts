@@ -99,3 +99,5 @@ export const talkKind = (t: any): TalkKind => (t.issue ? 'issues' : t.kind === '
 export const fixOpen = (f: any) => ['wait', 'work', 'sent'].includes(f.state)
 /** Сколько открытых в каждом виде. */
 export const talkCounts = (topics: any[], fixes: any[]) => { const n: Record<TalkKind, number> = { screens: 0, free: 0, fixes: fixes.filter(fixOpen).length, issues: 0 }; for (const t of topics) if (!t.closed) n[talkKind(t)]++; return n }
+/** Кому предложение понравилось. Решает один человек, остальные голоса это мнение. */
+export const likes = (s: Screen | undefined) => (s?.open?.votes ?? []).filter((v) => v.vote === 'yes').map((v) => v.user_id)

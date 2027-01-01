@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, BadgeRussianRuble, Check, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, FileText, Flag, History, Image, Link2, ListChecks, MessageSquare, MessageSquareWarning, MonitorSmartphone, MoreHorizontal, Pencil, Plus, ScrollText, ShieldCheck, Sparkles, Target, ThumbsUp, Undo2, X } from 'lucide-react'
 import { createElement, type ReactNode, useEffect, useRef, useState } from 'react'
 import { api, base, refresh, useData } from '../lib/api'
-import { can, homes, isScreen, label, pic, useAtlas, useMe, useName, useScreenMap, useUser } from '../lib/model'
+import { can, homes, isScreen, label, likes, pic, type Screen, useAtlas, useMe, useName, useScreenMap, useUser } from '../lib/model'
 import { at, go, href, query, useRoute } from '../lib/router'
 import { cn, copy, plural, when } from '../lib/util'
 import { ask, attempt, Badge, Button, Dropdown, Empty, Face, Field, H3, Help, IconButton, Input, type Item, Loading, Modal, Note, Oops, Seg, Textarea, toast, useBusy } from '../ui/kit'
@@ -131,6 +131,17 @@ function Old({ e, now }: { e: any; now: any }) {
   return <div className="mt-2 grid gap-2 rounded-xl bg-soft p-3 text-sm">{FIELDS.map(([f, t]) => { const l = list(e.spec[f]), n = now && now.id !== e.id ? list(now.spec[f]) : l; return l.length > 0 && <div key={f}><b>{t}</b><ul className="m-0 pl-4">{l.map((x) => <li key={x} className={cn(!n.includes(x) && 'bg-goodbg')}>{x}</li>)}</ul></div> })}{e.piece_sha && <small className="text-mute">Вместе с экраном прототипа</small>}</div>
 }
 
+/** Кто уже отметил «хорошо»: лица рядом с названием экрана. Тесно: size 0, только палец. */
+export function Likes({ s, size = 18 }: { s: Screen | undefined; size?: number }) {
+  const user = useUser(), l = likes(s), who = l.map((x) => user(x)?.name).join(', ')
+  return l.length ? <span role="img" aria-label={`Хорошо: ${who}`} title={`Хорошо: ${who}`} className="inline-flex shrink-0 items-center gap-0.5 text-good"><ThumbsUp className="size-3.5" aria-hidden />{size > 0 && l.slice(0, 3).map((x) => <Face key={x} who={user(x)} size={size} />)}</span> : null
+}
+/** Кто что сказал о предложении и кто из заказчиков ещё не смотрел. */
+function Said({ p }: { p: any }) {
+  const user = useUser(), name = useName(), wait = (p.waiting as string[]).filter((x) => user(x)?.kind === 'client')
+  if (!p.votes.length && !wait.length) return null
+  return <ul aria-label="Кто согласен" className="m-0 mb-2.5 flex list-none flex-wrap gap-x-4 gap-y-1.5 p-0 text-sm">{p.votes.map((v: any) => <li key={v.user_id} className="flex items-center gap-1.5"><Face who={user(v.user_id)} size={22} /><span>{name(v.user_id)}: <b className={v.vote === 'yes' ? 'text-good' : 'text-bad'}>{v.vote === 'yes' ? 'хорошо' : 'против'}</b> <small className="text-mute">{when(v.at)}</small></span></li>)}{wait.map((x) => <li key={x} className="flex items-center gap-1.5 text-mute"><Face who={user(x)} size={22} className="opacity-60" />{name(x)}: пока без отметки</li>)}</ul>
+}
 function Footer({ s, next, order, move }: { s: any; next?: string; order: string[]; move: (id: string) => void }) {
   const me = useMe()!.me, map = useScreenMap(), [busy, run] = useBusy(), p = s.proposal, mine = p?.votes.find((v: any) => v.user_id === me.id), boss = can(me, 'decide'), [no, setNo] = useState(false)
   const waiting = order.slice(order.indexOf(s.id) + 1).concat(order.slice(0, Math.max(0, order.indexOf(s.id)))).find((x) => map.get(x)?.waits_me && x !== s.id)
@@ -141,6 +152,7 @@ function Footer({ s, next, order, move }: { s: any; next?: string; order: string
   })
   const more: Item[] = [boss && { label: p?.money ? 'Снять «про деньги и правила»' : 'Пометить «про деньги и правила»', icon: BadgeRussianRuble, act: () => attempt(async () => { await api('POST', `/editions/${p.id}/money`, { on: !p.money }); await refresh() }) }, boss && { label: 'Отклонить предложение', icon: X, bad: true, act: () => attempt(async () => { const why = await ask({ title: 'Отклонить предложение?', input: { label: 'Почему', need: true }, yes: 'Отклонить', bad: true }); if (!why) return; await api('POST', `/editions/${p.id}/reject`, { reason: why }); await refresh(); toast('Предложение отклонено, действует прежнее') }) }]
   return <div className="shrink-0 border-t border-line px-4 py-3">
+    {p && !p.blocked && <Said p={p} />}
     {!p ? <div className="flex items-center gap-2">{s.actual ? <span className="flex flex-1 items-center gap-2 text-sm font-semibold text-good"><Check className="size-4" />Принято, редакция {s.actual.n}</span> : <span className="flex-1 text-sm text-mute">Принимать пока нечего</span>}{waiting ? <Button look="main" onClick={() => move(waiting)}>Следующий<ChevronRight /></Button> : next && <Button onClick={() => move(next)}>Дальше<ChevronRight /></Button>}<IconButton label="Замечание" icon={MessageSquareWarning} size="icon" look="plain" onClick={() => query({ panel: 'talk' })} /></div>
       : p.blocked ? <Note tone="warn" icon={CircleHelp}>Принять нельзя: {s.proposal.spec.ask.length ? `сначала ответьте на вопросы, их ${s.proposal.spec.ask.length}` : 'ТЗ пустое'}</Note>
       : <div className="flex gap-2"><Button look="main" size="lg" className="min-w-0 flex-1 px-3" icon={boss ? Check : ThumbsUp} busy={busy} disabled={!me.canVote || (!boss && mine?.vote === 'yes')} onClick={say}>{boss ? 'Принять' : mine?.vote === 'yes' ? 'Вы отметили: хорошо' : 'Всё хорошо'}{waiting && !mine ? ', дальше' : ''}</Button><Button size="lg" look="bad" className="px-3" icon={MessageSquareWarning} onClick={() => (boss ? query({ panel: 'talk' }) : setNo(true))}>Замечание</Button>{boss && <Dropdown side="top" items={more} trigger={<IconButton label="Ещё действия с предложением" icon={MoreHorizontal} size="icon" look="plain" className="h-11 w-9" />} />}</div>}

@@ -85,3 +85,11 @@ test('название экрана открывает плитки, выбра�
     await box.getByRole('button', { name: /№34/ }).click(); await box.waitFor({ state: 'detached' }); await p.waitForURL(/proto\/34/); await card('34').waitFor()
   }
 })
+
+test('кто согласен: видно в «Ждёт меня», на карточке и в ленте экранов', { skip }, async () => {
+  const e = s.app.core.getScreen('34').proposal!; assert.equal((await s.call('vitaly', 'POST', `/api/editions/${e.id}/vote`, { vote: 'yes' })).status, 200)
+  const p = await b.open('maxim'); await p.goto(`${s.base}/#/waits`); await h1(p, 'Ждёт меня'); await p.getByRole('img', { name: 'Хорошо: Виталий' }).first().waitFor()
+  await p.getByText('Есть согласие').first().click(); await p.getByRole('link', { name: /34/ }).first().waitFor(); assert.equal(await p.getByRole('link', { name: /Экран 200/ }).count(), 0); assert.ok(await p.getByText('Принять эти').count())
+  await p.getByText('Ещё без согласия').click(); await p.getByRole('link', { name: /Экран 200/ }).first().waitFor(); assert.equal(await p.getByRole('img', { name: 'Хорошо: Виталий' }).count(), 0)
+  await p.goto(`${s.base}/#/s/34`); await p.getByRole('list', { name: 'Кто согласен' }).getByText('хорошо').waitFor(); await p.goto(`${s.base}/#/s/32`); await p.getByText('Виталий: пока без отметки').waitFor()
+})
