@@ -17,7 +17,7 @@ type Look = { w: number; h: number; doc: number; top: number; in: { x: number; y
 export type At = { id: string; state: string }
 
 /** Рамка с прототипом. Он изолирован: сообщает только экран, состояние, размеры и прокрутку. */
-export function Frame({ build, at, device, onAt, children, glow, parts, box, className, demo }: { build: number; at: At; device: Device; onAt?: (a: At) => void; children?: (f: { look: Look; scale: number; send: (m: object) => void }) => ReactNode; glow?: boolean; parts?: object; box?: { w: number; h: number }; className?: string; /** Данные с демо-сервера. */ demo?: boolean }) {
+export function Frame({ build, at, device, onAt, children, glow, parts, box, className, demo, told }: { /** Ответы прототипа: что открыто и получилось ли открыть окно. */ told?: (d: { seen?: any; played?: boolean }) => void; build: number; at: At; device: Device; onAt?: (a: At) => void; children?: (f: { look: Look; scale: number; send: (m: object) => void }) => ReactNode; glow?: boolean; parts?: object; box?: { w: number; h: number }; className?: string; /** Данные с демо-сервера. */ demo?: boolean }) {
   const host = useRef<HTMLDivElement>(null), frame = useRef<HTMLIFrameElement>(null), [size, setSize] = useState(box ?? { w: 0, h: 0 }), [look, setLook] = useState<Look | null>(null), [ready, setReady] = useState(false), now = useRef(at), [theme] = useKeep<string>('proto.theme', 'light')
   // на самом телефоне прототип во всю ширину, высота какая есть
   const own = usePhone() && device === 'phone' && !box, [W, h0] = DEVICES[device], scale = !size.w ? 0 : own ? size.w / W : Math.min(1, (size.w - 8) / W, (size.h - 8) / h0), H = own && scale ? size.h / scale : h0
@@ -35,15 +35,17 @@ export function Frame({ build, at, device, onAt, children, glow, parts, box, cla
       const v = d.view
       if (v && [v.w, v.h, v.doc, v.top].every(Number.isFinite) && v.w > 0) setLook({ w: v.w, h: v.h, doc: v.doc, top: v.top, in: v.in && [v.in.x, v.in.y, v.in.w, v.in.h, v.in.top].every(Number.isFinite) ? v.in : null })
       if (d.demo) port.current?.said(d.demo)
+      if (d.seen || typeof d.played === 'boolean') told?.(d)
     }
     addEventListener('message', said); return () => removeEventListener('message', said)
-  }, [onAt, send, parts])
+  }, [onAt, send, parts, told])
   useEffect(() => { if (ready && parts) send({ parts }) }, [parts, ready, send])
   // экран выбрали снаружи: прототип идёт туда сам, страница не перезагружается
   useEffect(() => { if (ready && (at.id !== now.current.id || (at.state && at.state !== now.current.state))) { now.current = at; send({ go: { id: at.id, state: at.state || undefined } }) } }, [at.id, at.state, ready, send])
-  return <div ref={host} className={cn('relative grid size-full place-items-center overflow-hidden', className)}>{scale > 0 && <div className={cn('relative overflow-hidden border border-line bg-white shadow-two transition-shadow', own ? 'rounded-t-2xl border-b-0' : device === 'phone' ? 'rounded-[26px]' : 'rounded-2xl', glow && 'shadow-[0_0_0_3px_var(--c-agent),0_0_50px_color-mix(in_srgb,var(--c-agent)_40%,transparent)]')} style={{ width: W * scale, height: H * scale }}>
+  return <div ref={host} className={cn('relative grid size-full place-items-center overflow-hidden', className)}>{scale > 0 && <div className={cn('relative overflow-hidden border border-line bg-soft shadow-two transition-shadow', own ? 'rounded-t-2xl border-b-0' : device === 'phone' ? 'rounded-[26px]' : 'rounded-2xl', glow && 'shadow-[0_0_0_3px_var(--c-agent),0_0_50px_color-mix(in_srgb,var(--c-agent)_40%,transparent)]')} style={{ width: W * scale, height: H * scale }}>
     <iframe ref={frame} key={`${build}-${theme}`} title="Прототип" src={src} className="origin-top-left border-0" style={{ width: W, height: H, transform: `scale(${scale})` }} />
     {glow && <i className="pointer-events-none absolute inset-x-0 h-16 animate-scan bg-gradient-to-b from-transparent via-agent/25 to-transparent" />}
+    {!look && <i aria-hidden className="absolute inset-0 animate-pulse bg-soft" />}
     {look && children?.({ look, scale, send })}
   </div>}</div>
 }
@@ -78,9 +80,12 @@ export function useMarkShown(hide: () => void) {
   useEffect(() => { const f = () => { at.current = Date.now(); hide() }; addEventListener('mark-show', f); return () => removeEventListener('mark-show', f) })
   return () => Date.now() - at.current < 600
 }
-/** Прокручивает к отметке, когда рамка готова. */
-function Reveal({ y, send }: { y: number; send: (m: object) => void }) {
-  useEffect(() => { const t = setTimeout(() => send({ show: { y } }), 350); return () => clearTimeout(t) }, [])
+type Seen = { id: number; y: number; n: number; go: At | null; view?: PlaceView }
+type PlaceView = { layer: string; sign: string; steps: { t: string; n: number }[] }
+/** Возвращает экран в начало, открывает окно, которое было под отметкой, и прокручивает к ней. Рамка при этом не перезагружается. */
+function Reveal({ seen, send, played, alone }: { alone: boolean; seen: Seen; send: (m: object) => void; played: boolean | null }) {
+  useEffect(() => { if (seen.go) send({ go: { id: seen.go.id, state: seen.go.state || undefined } }); if (seen.view) send({ play: { ...seen.view, free: alone } }); const t = setTimeout(() => send({ show: { y: seen.y } }), 350); return () => clearTimeout(t) }, [])
+  useEffect(() => { if (played !== null) send({ show: { y: seen.y } }) }, [played])
   return null
 }
 /** Запоминает, что экран это страница: шторка на ней открылась потом. Экран, который сам шторка, сюда не попадает. */
@@ -112,7 +117,7 @@ export function useBuild() {
 
 /** Прототип целиком: рамка, отметки, инструменты. */
 export function Stage({ at, onAt, left, right, full, setFull, force, glow, top, note, lead, onRoom }: { at: At; onAt: (a: At) => void; left?: ReactNode; right?: ReactNode; full?: boolean; setFull?: (v: boolean) => void; force?: number | null; glow?: boolean; top?: ReactNode; note?: number | null; lead?: ReactNode; onRoom?: (v: boolean) => void }) {
-  const b = useBuild(), me = useMe()!.me, name = useName(), phone = usePhone(), [room, setRoom] = useState(false), box = useRef<HTMLDivElement>(null), [device, setDevice] = useKeep<Device>('device', 'phone'), [hide, setHide] = useKeep('marks.hide', false), [tool, setTool] = useState<Tool>('pick'), [draft, setDraft] = useState<(Spot & { tool: Tool }) | null>(null), [vers, setVers] = useState(false), [seen, setSeen] = useState<{ id: number; y: number; n: number } | null>(null), [flash, setFlash] = useState<number | null>(null), [plain, setPlain] = useState(false)
+  const b = useBuild(), me = useMe()!.me, name = useName(), phone = usePhone(), [room, setRoom] = useState(false), box = useRef<HTMLDivElement>(null), [device, setDevice] = useKeep<Device>('device', 'phone'), [hide, setHide] = useKeep('marks.hide', false), [tool, setTool] = useState<Tool>('pick'), [draft, setDraft] = useState<(Spot & { tool: Tool }) | null>(null), [vers, setVers] = useState(false), [seen, setSeen] = useState<Seen | null>(null), [played, setPlayed] = useState<boolean | null>(null), wire = useRef<((m: object) => void) | null>(null), under = useRef<PlaceView | null>(null), back = useRef<number | null>(null), [clean, setClean] = useState(false), alone = clean || !!force, [flash, setFlash] = useState<number | null>(null), [plain, setPlain] = useState(false)
   const parts = usePartStates()
   // хватает ли места по бокам рамки: меню и ТЗ могут быть открыты или свёрнуты
   useEffect(() => { const el = box.current; if (!el) return; const o = new ResizeObserver(() => { const v = el.clientWidth >= 640; setRoom(v); onRoom?.(v) }); o.observe(el); return () => o.disconnect() }, [!!b.info && !!(force ?? b.build)])
@@ -124,27 +129,42 @@ export function Stage({ at, onAt, left, right, full, setFull, force, glow, top, 
   useEffect(() => { if (!note) { turned.current = null; return } const n = s?.notes.find((x: any) => x.id === note), root = n?.parent_id ? s.notes.find((x: any) => x.id === n.parent_id) : n; if (!root || turned.current === note) return; turned.current = note; if (root.place) setDevice(sideOf(root.place)) }, [note, s])
   // «Показать на экране»: тот же вид и состояние, рамка открывается заново без лишних шторок
   useEffect(() => {
-    const show = (e: Event) => { const id = (e as CustomEvent).detail as number, n = s?.notes.find((x: any) => x.id === id); if (!n?.place || !build) return; e.preventDefault(); setHide(false); setTool('pick'); setDevice(sideOf(n.place)); if (n.place.state && n.place.state !== at.state) onAt({ id: at.id, state: n.place.state }); if (note !== id) query({ note: String(id) }); setSeen((x) => ({ id, y: n.place.y, n: (x?.n ?? 0) + 1 })); setFlash(id) }
+    const show = (e: Event) => {
+      const id = (e as CustomEvent).detail as number, n = s?.notes.find((x: any) => x.id === id)
+      if (!n?.place || !build) return
+      e.preventDefault(); setHide(false); setTool('pick'); setDevice(sideOf(n.place)); setPlayed(null); setFlash(id)
+      // экран переделали: место верно только на той версии, где отметку ставили
+      const old = n.moved ? n.place.build as number : null, go = { id: at.id, state: n.place.state || at.state }
+      back.current = old ? id : null
+      if (go.state !== at.state) onAt(go)
+      if (note !== id || old !== (force ?? null)) query({ note: String(id), build: old ? String(old) : null })
+      setSeen((x) => ({ id, y: n.place.y, n: (x?.n ?? 0) + 1, go, view: n.place.view }))
+    }
     addEventListener('mark-show', show); return () => removeEventListener('mark-show', show)
   })
   useEffect(() => { if (!flash) return; const t = setTimeout(() => setFlash(null), 3500); return () => clearTimeout(t) }, [flash, seen?.n])
-  useEffect(() => { setSeen((x) => (x && note !== x.id ? null : x)) }, [note])
-  const pins: Pin[] = all.filter((n) => sideOf(n.place) === device).map((n: any) => ({ id: n.id, text: n.text || 'Файл', author: name(n.author), done: !!n.resolved_at, mine: me.canVote || n.author === me.id, kind: n.mark?.kind, ...n.place }))
-  const place = (d: Spot) => ({ build, state: at.state, x: d.x, y: d.y, ...(d.w ? { w: d.w, h: d.h } : {}), ...(d.to ? { to: d.to } : {}), side: device })
+  useEffect(() => { setSeen((x) => (x && note !== x.id ? null : x)); if (back.current && note !== back.current) { back.current = null; query({ build: null }) } }, [note])
+  const told = useCallback((d: any) => { if (d.seen) under.current = d.seen; if (typeof d.played === 'boolean') setPlayed(d.played) }, [])
+  // в общем магазине уже другое состояние, и нужной кнопки нет: открываем прототип со своими данными и проходим шаги с начала
+  useEffect(() => { if (played === false && seen?.view?.steps.length && !alone) { setClean(true); setPlayed(null); setSeen({ ...seen, n: seen.n + 1 }) } }, [played])
+  useEffect(() => { if (!seen) setClean(false) }, [seen])
+  const put = (d: (Spot & { tool: Tool }) | null) => { if (d) { under.current = null; wire.current?.({ ask: 'view' }) } setDraft(d) }
+  const mine = s?.notes.find((n: any) => n.id === note), root = mine?.parent_id ? s.notes.find((n: any) => n.id === mine.parent_id) : mine
+  const pins: Pin[] = all.filter((n) => sideOf(n.place) === device && (!force || n.place.build === force)).map((n: any) => ({ old: !!n.moved && !force, layer: n.place.view?.layer, id: n.id, text: n.text || 'Файл', author: name(n.author), done: !!n.resolved_at, mine: me.canVote || n.author === me.id, kind: n.mark?.kind, ...n.place }))
+  const place = (d: Spot) => ({ build, state: at.state, x: d.x, y: d.y, ...(d.w ? { w: d.w, h: d.h } : {}), ...(d.to ? { to: d.to } : {}), side: device, ...(under.current ? { view: under.current } : {}) })
   const save = async (text: string, files: any[]) => { const r = await api('POST', `/screens/${encodeURIComponent(at.id)}/notes`, { text, files: files.map((f) => f.sha), place: place(draft!) }); setDraft(null); setTool('pick'); undoable('отметку', async () => { await api('DELETE', `/notes/${r.note_id}`); await refresh() }); await refresh(); query({ panel: 'talk', note: String(r.note_id) }) }
   const fix = async (text: string, files: any[]) => { const r = await api('POST', '/fixes', { screen_id: at.id, text, files: files.map((f: any) => f.sha), place: place(draft!) }); setDraft(null); setTool('pick'); try { sessionStorage.setItem(`v2.fix.${r.id}`, r.url) } catch {} await refresh(); goTo(`/fix/${r.id}`) }
   const move = (p: Pin, to: Spot) => attempt(async () => { const was = s.notes.find((n: any) => n.id === p.id).place, put = async (x: Spot) => { await api('PATCH', `/notes/${p.id}`, { place: { build: was.build, state: was.state, side: was.side ?? 'phone', x: Math.min(1, Math.max(0, x.x)), y: Math.max(0, x.y), ...(p.w ? { w: p.w, h: p.h } : {}), ...(x.to ? { to: { x: Math.min(1, Math.max(0, x.to.x)), y: Math.max(0, x.to.y) } } : {}) } }); await refresh() }; await put(to); undoable('перенос отметки', () => put(was)) })
-  const turn = useRef(0); if (seen && seen.n > turn.current) turn.current = seen.n
   const form = draft && (draft.tool === 'fix' ? <><b className="mb-2 block">Что изменить?</b><Composer id={`fix${at.id}`} auto rows={3} label="Решено, агенту" icon={Zap} place="Коротко: что должно стать" cancel={() => { setDraft(null); setTool('pick') }} send={fix} /></> : <><b className="mb-2 block">{draft.to ? 'Что здесь должно происходить?' : 'Что не так с этим местом?'}</b><Composer id={`mark${at.id}`} auto label="Отправить" cancel={() => { setDraft(null); setTool('pick') }} send={save} /></>)
   if (!b.info) return <div className="size-full animate-pulse bg-stage" />
   if (!build) return <div className="grid size-full place-items-center bg-stage"><Empty icon={Smartphone} title={b.busy ? 'Собираем прототип' : b.info.missing.length === b.info.screens.length ? 'Прототипа пока нет' : b.info.ready ? 'Прототип ещё не собран' : 'Служба сборки не отвечает'} text={b.busy ? 'Обычно это несколько секунд' : b.info.missing.length === b.info.screens.length ? 'Экраны появятся здесь, когда агент пришлёт первый. Схемы и обсуждения работают и без него.' : b.info.ready ? undefined : 'Схемы, ТЗ и обсуждения работают. Архитектору: проверьте службу plan-build на сервере.'}>{b.info.ready && b.mayBuild && <Button look="main" icon={RefreshCw} busy={b.busy} onClick={b.make}>Собрать</Button>}</Empty></div>
   return <div ref={box} className="relative flex size-full min-h-0 flex-col bg-stage">{top}
     <div className="flex min-h-0 flex-1">
       {room && device === 'phone' && left && !full && <div className="flex min-w-[124px] flex-1 flex-col items-end gap-2 overflow-auto px-3 py-4 text-right">{left}</div>}
-      <div className={cn('min-w-0 px-2 pt-3 max-md:px-0 max-md:pt-0', room && device === 'phone' && (left || right) && !full ? 'w-[380px] shrink-0' : 'flex-1')}><Frame key={turn.current} build={build} at={at} device={device} onAt={onAt} glow={glow} parts={parts} demo={!force}>{({ look, scale, send }) => <><Plain on={!look.in} set={() => setPlain(true)} />{seen && <Reveal key={seen.n} y={seen.y} send={send} />}<Board face={overFrame(look, scale, send, plain)} flash={flash} pins={pins} tool={tool} setTool={setTool} draft={draft} setDraft={setDraft} open={note ?? null} pick={(id) => query({ panel: 'talk', note: String(id) })} move={move} form={form} hidden={hide} /></>}</Frame></div>
+      <div className={cn('min-w-0 px-2 pt-3 max-md:px-0 max-md:pt-0', room && device === 'phone' && (left || right) && !full ? 'w-[380px] shrink-0' : 'flex-1')}><Frame key={clean ? `clean${seen?.n ?? 0}` : 'demo'} told={told} build={build} at={at} device={device} onAt={onAt} glow={glow} parts={parts} demo={!alone}>{({ look, scale, send }) => { wire.current = send; return <><Plain on={!look.in} set={() => setPlain(true)} />{seen && <Reveal key={seen.n} seen={seen} send={send} played={played} alone={alone} />}<Board face={overFrame(look, scale, send, plain)} flash={flash} pins={pins} tool={tool} setTool={setTool} draft={draft} setDraft={put} open={note ?? null} pick={(id) => query({ panel: 'talk', note: String(id) })} move={move} form={form} hidden={hide} /></> }}</Frame></div>
       {room && device === 'phone' && right && !full && <div className="flex min-w-[124px] flex-1 flex-col items-start gap-2 overflow-auto px-3 py-4">{right}</div>}
     </div>
-    <div className="grid shrink-0 justify-items-center gap-1.5 px-2 py-2.5 max-md:py-1.5">{tool !== 'pick' && !draft && <p role="status" className="rounded-lg bg-[#0b1930] px-3 py-1.5 text-[13px] text-white">{tool === 'point' ? 'Нажмите на место' : tool === 'arrow' ? 'Проведите стрелку' : 'Обведите место на экране'}. Esc: отмена</p>}
+    <div className="grid shrink-0 justify-items-center gap-1.5 px-2 py-2.5 max-md:py-1.5">{root?.place && root.moved && (force ? force === root.place.build : true) && <p role="status" className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-xl border border-line bg-card px-3 py-1.5 text-center text-[13px] shadow-two">{force ? <>Версия от {new Date(root.moved.at).toLocaleString('ru', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}: так было, когда ставили отметку {root.id}<button type="button" className="font-semibold text-main2" onClick={() => { back.current = null; query({ build: null }) }}>Как сейчас</button></> : <>Экран с тех пор изменили, отметка {root.id} может стоять не там<button type="button" className="font-semibold text-main2" onClick={() => showMark(root.id)}>Как было тогда</button></>}</p>}{seen && played === false && alone && seen.view?.layer && <p role="status" className="rounded-lg bg-warnbg px-3 py-1.5 text-[13px] text-warn">Отметка в окне «{seen.view.layer}». Откройте его сами: по шагам оно не открылось</p>}{tool !== 'pick' && !draft && <p role="status" className="rounded-lg bg-[#0b1930] px-3 py-1.5 text-[13px] text-white">{tool === 'point' ? 'Нажмите на место' : tool === 'arrow' ? 'Проведите стрелку' : 'Обведите место на экране'}. Esc: отмена</p>}
       <Toolbar lead={lead} tool={tool} setTool={(t) => { setDraft(null); setTool(t) }} hide={hide} setHide={setHide} fix={can(me, 'fix')} device={device} setDevice={setDevice} marks={marks} full={full} setFull={phone ? undefined : setFull} versions={() => setVers(true)} /></div>
     {b.info.stale && !b.busy && !force && <div className="absolute top-2 left-1/2 -translate-x-1/2"><Badge tone="warn">Есть новые правки{b.mayBuild && <button type="button" className="ml-1 underline" onClick={b.make}>Собрать</button>}</Badge></div>}
     {b.busy && <div className="absolute top-2 left-1/2 -translate-x-1/2"><Badge tone="main"><RefreshCw className="animate-spin1" />Собираем свежую версию</Badge></div>}

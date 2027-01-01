@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { Core } from './core.ts'
 import { MAX_FILE } from './files.ts'
 import type { Contract, Pieces } from './pieces.ts'
-import { AppError, isGuest, isScreen, type Place, SHARED, type User } from './types.ts'
+import { AppError, isGuest, isScreen, type Place, type PlaceView, SHARED, type User } from './types.ts'
 import { unzip, zip } from './zip.ts'
 
 type Row = Record<string, any>
@@ -140,8 +140,20 @@ export class Builds {
     const state = String(v.state ?? '')
     if (part ? !Object.hasOwn(this.contract(part.sha)?.states ?? {}, state) : state) throw new AppError(400, `Состояния «${state.slice(0, 40)}» у экрана нет`)
     if (v.side !== undefined && !['phone', 'tablet', 'desktop'].includes(v.side)) throw new AppError(400, 'place.side: phone, tablet или desktop')
-    const cut = (x: number) => Math.round(x * 1e4) / 1e4
-    return { build: v.build, state, x: cut(v.x), y: cut(v.y), ...(v.side === 'tablet' || v.side === 'desktop' ? { side: v.side as 'tablet' | 'desktop' } : {}), ...(v.w !== undefined ? { w: cut(v.w), h: cut(v.h) } : {}), ...(v.to ? { to: { x: cut(v.to.x), y: cut(v.to.y) } } : {}) }
+    const cut = (x: number) => Math.round(x * 1e4) / 1e4, view = this.seenView(v.view)
+    return { build: v.build, state, x: cut(v.x), y: cut(v.y), ...(v.side === 'tablet' || v.side === 'desktop' ? { side: v.side as 'tablet' | 'desktop' } : {}), ...(v.w !== undefined ? { w: cut(v.w), h: cut(v.h) } : {}), ...(v.to ? { to: { x: cut(v.to.x), y: cut(v.to.y) } } : {}), ...(view ? { view } : {}) }
+  }
+  /** Что было открыто под отметкой. Присылает страница, поэтому берём только короткие строки. */
+  private seenView(v: any): PlaceView | null {
+    if (v === undefined || v === null) return null
+    const line = (x: unknown, max: number) => typeof x === 'string' && x.length <= max
+    if (typeof v !== 'object' || !line(v.layer, 120) || !line(v.sign, 20) || !Array.isArray(v.steps) || v.steps.length > 20 || v.steps.some((s: any) => !line(s?.t, 80) || !s.t || !Number.isInteger(s.n) || s.n < 0 || s.n > 500)) throw new AppError(400, 'place.view: layer, sign и steps, до 20 нажатий')
+    return { layer: v.layer, sign: v.sign, steps: v.steps.map((s: any) => ({ t: s.t, n: s.n })) }
+  }
+  /** Экран с тех пор переделали: на нынешнем виде отметка может стоять не там. */
+  moved(id: string, n: number): { at: string } | null {
+    const r = this.db.prepare('SELECT parts, at FROM builds WHERE n = ?').get(n) as Row | undefined, was = r && (JSON.parse(r.parts) as Part[]).find((p) => p.id === id)?.sha, now = this.pieces.current(id, true)?.sha
+    return r && was && now && was !== now ? { at: r.at } : null
   }
   /** Проверка без сохранения: запреты рядом с нынешними общими кусочками и пробная сборка. */
   async check(me: User, id: string) {

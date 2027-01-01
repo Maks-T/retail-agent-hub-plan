@@ -30,6 +30,17 @@ const inner = () => {
   return hit
 }
 
+/** Имя кнопки так, как его видит человек. Числа меняются, поэтому для сравнения их убираем. */
+const PRESS = 'button, a[href], [role=button], [role=tab], [role=switch]'
+const named = (el: Element) => (el.getAttribute('aria-label') || (el as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+/** Такое меняет данные магазина: сами эти кнопки не нажимаем. */
+const DEED = /^(удалить|оплатить|провести|завершить|списать|вернуть|отправить|сохранить|добавить в|очистить|убрать|подтвердить|выдать|отменить|принять заказ|закрыть смену)/i
+const buttons = () => [...document.querySelectorAll<HTMLElement>(PRESS)].filter((el) => el.getClientRects().length > 0)
+const sign = () => { let h = 5381; for (const c of buttons().map((b) => named(b).replace(/\d+/g, '')).join('|')) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0; return h.toString(36) }
+const same = (t: string, n: number) => { const l = buttons().filter((b) => named(b) === t); return l[n] ?? l[0] ?? null }
+/** Заголовок верхнего окна или самой страницы. */
+const layer = () => { const p = inner(), box = p && over(p) ? (p.closest('[role=dialog], dialog') ?? p.parentElement ?? p) : document; return ([...box.querySelectorAll('h1, h2')].map((h) => (h as HTMLElement).innerText.trim()).find(Boolean) ?? '').slice(0, 120) }
+
 export function start({ screens, order, titles, app, data, build }: Input) {
   const first = has(screens, String(app.start)) ? String(app.start) : (order.find((id) => screens[id].view) ?? order[0] ?? '')
   const place = (id: string, state?: string | null): Place => {
@@ -49,6 +60,9 @@ export function start({ screens, order, titles, app, data, build }: Input) {
 
   // платформа рисует отметки поверх рамки сама, для этого ей нужны только размеры и прокрутка
   let linked = false
+  /** Что человек нажимал на этом экране: по этому следу отметка откроет то же окно. */
+  let trail: { t: string; n: number }[] = []
+  if (frame) addEventListener('click', (e) => { const b = e.isTrusted && (e.target as Element)?.closest?.(PRESS), t = b && named(b); if (b && t) trail = [...trail, { t, n: Math.max(0, buttons().filter((x) => named(x) === t).indexOf(b as HTMLElement)) }].slice(-20) }, true)
   let part: HTMLElement | null = null, wait = 0, last = ''
   const look = (find?: boolean) => {
     if (!frame) return
@@ -92,7 +106,7 @@ export function start({ screens, order, titles, app, data, build }: Input) {
       const hash = `#/s/${at.id}${at.state ? `?state=${at.state}` : ''}`
       if (!open.bare && decodeURI(location.hash) !== hash) history.replaceState(null, '', hash)
       window.scrollTo(0, 0)
-      tell({ at }); last = ''; look(true)
+      trail = []; tell({ at }); last = ''; look(true)
     }, [at])
     useEffect(() => {
       const hash = () => setStack((x) => { const n = read().at, l = x[x.length - 1]; return n.id === l.id && n.state === l.state ? x : [...x, n] })
@@ -106,6 +120,20 @@ export function start({ screens, order, titles, app, data, build }: Input) {
         if (e.data.other) setOther(e.data.other)
         if (e.data.back) { setLost(''); setStack((x) => (x.length > 1 ? x.slice(0, -1) : x)) }
         if (e.data.scroll) (part ?? window).scrollBy(0, Number(e.data.scroll) || 0)
+        // «что сейчас открыто»: спрашивают, когда ставят отметку
+        if (e.data.ask === 'view') tell({ seen: { layer: layer(), sign: sign(), steps: trail } })
+        // открыть то же окно: ищем самое позднее нажатие, которое уже доступно, и идём от него дальше
+        if (e.data.play) void (async () => {
+          const { sign: want, layer: title, steps, free } = e.data.play as { /** Данные свои, не общие: можно нажимать всё. */ free?: boolean; sign: string; layer: string; steps: { t: string; n: number }[] }, pause = (ms: number) => new Promise((r) => setTimeout(r, ms)), there = () => sign() === want || (title !== '' && layer() === title)
+          await pause(350)
+          for (let i = 0, tries = 0, idle = 0; !there() && tries < 24; tries++) {
+            let k = -1
+            for (let j = steps.length - 1; j >= i; j--) if ((free || !DEED.test(steps[j].t)) && same(steps[j].t, steps[j].n)) { k = j; break }
+            if (k < 0) { if (i >= steps.length || ++idle > 8) break; await pause(150); continue }
+            same(steps[k].t, steps[k].n)!.click(); trail = steps.slice(0, k + 1); i = k + 1; await pause(350)
+          }
+          last = ''; look(true); tell({ played: there() })
+        })()
         if (e.data.show) { const y = Number(e.data.show.y); if (y >= 10) (part = inner())?.scrollTo({ top: (y - 10) * 1000 - part.clientHeight / 2 }); else scrollTo({ top: y * Math.max(document.documentElement.scrollHeight, innerHeight) - innerHeight / 2 }); last = ''; look(true) }
         if (e.data.mark !== undefined) { setBox(null); setMark(!!e.data.mark); setPin(null) }
         if (e.data.pin) setPin(e.data.pin)

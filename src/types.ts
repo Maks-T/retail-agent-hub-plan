@@ -45,7 +45,8 @@ export type FileRef = { sha: string; name: string; mime: string; size: number }
 /** Что это за тема: ask вопрос, fix исправить, gap после кнопки action нет экрана. to: куда кнопка ведёт теперь, done: экран уже указан или не нужен. */
 export type Mark = { kind: 'ask' | 'fix' | 'gap'; action?: string; link_id?: number | null; to?: string | null; done?: boolean }
 /** Место на экране собранного прототипа: доли ширины и высоты страницы. */
-export type Place = { build: number; state: string; x: number; y: number; /** Без side: телефон. */ side?: 'tablet' | 'desktop'; /** Область: ширина и высота долями страницы. */ w?: number; h?: number; /** Конец стрелки. */ to?: { x: number; y: number } }
+export type Place = { build: number; state: string; x: number; y: number; /** Без side: телефон. */ side?: 'tablet' | 'desktop'; /** Область: ширина и высота долями страницы. */ w?: number; h?: number; /** Конец стрелки. */ to?: { x: number; y: number }; /** Что было открыто: название окна, отпечаток кнопок и нажатия, которые к нему привели. */ view?: PlaceView }
+export type PlaceView = { layer: string; sign: string; steps: { t: string; n: number }[] }
 /** Место на схеме процесса. node: блок, без него точка x, y или весь лист. title: название блока на день комментария. */
 export type SchemePlace = { process: string; sheet: string; node: string | null; title: string | null; x: number | null; y: number | null; shape?: Shape }
 /** Отметка на схеме сложнее точки. x и y от угла блока node, без него от угла листа: блок сдвинули, отметка едет с ним. */

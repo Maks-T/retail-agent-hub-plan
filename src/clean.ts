@@ -6,7 +6,7 @@ import { isScreen, AppError, SHARED, type User } from './types.ts'
 
 type Row = Record<string, any>
 /** Места комментариев. Лежат рядом с комментариями, поэтому убирать их нужно вместе. */
-export const PLACES = ['note_places', 'wide_places', 'desk_places', 'area_places', 'scheme_places', 'scheme_shapes', 'arrow_places', 'closes']
+export const PLACES = ['note_places', 'wide_places', 'desk_places', 'area_places', 'scheme_places', 'scheme_shapes', 'arrow_places', 'note_views', 'closes']
 const one = (core: Core, sql: string, ...a: any[]) => (core.db.prepare(sql).get(...a) as Row).c as number
 // замечания о работающем приложении очистка обсуждений не трогает
 const TALK = 'screen_id = ? AND issue IS NULL AND (parent_id IS NULL OR parent_id NOT IN (SELECT id FROM notes WHERE issue IS NOT NULL))'

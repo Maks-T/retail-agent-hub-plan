@@ -7,6 +7,8 @@ export const NEW: { table: string; file?: string; sql: string; order?: string }[
   { table: 'weighty', file: 'weighty.jsonl', sql: 'edition_id INTEGER PRIMARY KEY, by TEXT NOT NULL, at TEXT NOT NULL' },
   // конец стрелки в прототипе, начало лежит в note_places
   { table: 'arrow_places', file: 'arrow-places.jsonl', sql: 'note_id INTEGER PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL' },
+  // какое окно было открыто под отметкой: название, отпечаток кнопок и что нажали, чтобы его открыть
+  { table: 'note_views', file: 'note-views.jsonl', sql: 'note_id INTEGER PRIMARY KEY, layer TEXT NOT NULL, sign TEXT NOT NULL, steps TEXT NOT NULL' },
   // отметка стоит на виде для компьютера. Прежняя версия про неё не знает и показывает как планшет
   { table: 'desk_places', file: 'desk-places.jsonl', sql: 'note_id INTEGER PRIMARY KEY' },
   // постоянные номера пунктов ТЗ: №44-п2. Пункт убрали, номер другому не отдаём

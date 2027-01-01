@@ -237,3 +237,8 @@ test('«работает» только когда агент на связи: �
   const now = s.app.core.now; s.app.core.now = () => new Date(Date.now() + 11 * 60_000).toISOString(); assert.deepEqual(await row(), ['Ждёт агента', false]); await go('POST', '/step', { title: 'Вернулся' }); assert.deepEqual(await row(), ['Агент работает', true]); s.app.core.now = now
   await s.call('maxim', 'POST', `/api/fixes/${f.id}/drop`, {})
 })
+
+test('в задании видно, какое окно было открыто под отметкой', async () => {
+  const b = s.app.spaces.get('main')!.builds.last()!.n, f = (await s.call('maxim', 'POST', '/api/fixes', { screen_id: '32', text: 'Тут', place: { build: b, state: Object.keys(JSON.parse(s.app.pieces.read(s.app.pieces.current('32', true)!.sha).get('screen.json')!.toString()).states)[0], x: .5, y: 10.2, view: { layer: 'Выбор', sign: 'a', steps: [{ t: 'Открыть', n: 0 }] } } })).body
+  assert.match((await link(f.url)('GET')).body, /Было открыто: «Выбор», нажимали: «Открыть»\./); await s.call('maxim', 'POST', `/api/fixes/${f.id}/drop`, {})
+})

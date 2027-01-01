@@ -13,7 +13,7 @@
     "test": "node --test test/*.test.ts",
     "web": "node web/build.mjs"
   },
-  "released": "2027-01-01T20:48:41.000Z",
+  "released": "2027-01-01T20:58:12.000Z",
   "dependencies": {
     "@babel/parser": "8.1.9",
     "esbuild": "0.28.2",

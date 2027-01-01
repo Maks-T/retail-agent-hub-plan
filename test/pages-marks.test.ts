@@ -121,3 +121,13 @@ test('значок отметки в обсуждении: тот же номе�
   const p = await b.open('maxim', 1280, `/p/${P}/proto/34?panel=talk`); await frame(p); const icon = p.getByRole('link', { name: 'Показать на экране: область, планшет' }), pin = p.getByRole('button', { name: new RegExp(`^Отметка ${id}:`) })
   await icon.waitFor(); assert.equal(await icon.innerText(), String(id)); assert.equal(await pin.count(), 0); await icon.click(); await pin.waitFor(); assert.match(p.url(), new RegExp(`note=${id}`))
 })
+
+test('отметка помнит открытое окно и версию прототипа', { skip }, async () => {
+  const k = s.app.core, me = k.users.get('vitaly')!, place = (v: any) => s.app.builds.place(v, '34'), at = { build: s.app.builds.last()!.n, state: 'default', x: .3, y: .5 }, view = { layer: 'Окно', sign: 'abc', steps: [{ t: 'Открыть', n: 0 }] }
+  for (const bad of [{ layer: 1 }, { ...view, sign: 'x'.repeat(21) }, { ...view, steps: [{ t: '', n: 0 }] }, { ...view, steps: [{ t: 'a', n: -1 }] }, { ...view, steps: Array(21).fill({ t: 'a', n: 0 }) }]) assert.throws(() => place({ ...at, view: bad }), /place.view/)
+  const id = k.addNote(me, '34', 'В окне', [], null, undefined, undefined, undefined, undefined, place({ ...at, view: { ...view, extra: 'x' } })).note_id
+  assert.deepEqual(k.placeOf(id)!.view, view)
+  // подвинули: окно прежнее. Убрали с экрана: и его не осталось
+  k.movePlace(me, id, place({ ...at, x: .6 })); assert.deepEqual([k.placeOf(id)!.x, k.placeOf(id)!.view], [.6, view]); k.movePlace(me, id, null); assert.equal(k.placeOf(id), null); assert.equal(k.db.prepare('SELECT count(*) c FROM note_views WHERE note_id = ?').get(id)!.c, 0)
+  assert.equal(s.app.builds.moved('34', at.build), null); assert.equal(s.app.builds.moved('34', 99_999), null)
+})

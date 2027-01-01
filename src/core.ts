@@ -329,9 +329,13 @@ export class Core {
   }
   placeOf(id: number): Place | null {
     const r = this.db.prepare('SELECT build, state, x, y FROM note_places WHERE note_id = ?').get(id) as Row | undefined, to = r && (this.db.prepare('SELECT x, y FROM arrow_places WHERE note_id = ?').get(id) as Row | undefined)
-    return r ? ({ ...r, ...(this.db.prepare('SELECT 1 FROM wide_places WHERE note_id = ?').get(id) ? { side: this.db.prepare('SELECT 1 FROM desk_places WHERE note_id = ?').get(id) ? 'desktop' : 'tablet' } : {}), ...(this.db.prepare('SELECT w, h FROM area_places WHERE note_id = ?').get(id) as Row | undefined), ...(to ? { to: { ...to } } : {}) } as Place) : null
+    return r ? ({ ...r, ...(this.db.prepare('SELECT 1 FROM wide_places WHERE note_id = ?').get(id) ? { side: this.db.prepare('SELECT 1 FROM desk_places WHERE note_id = ?').get(id) ? 'desktop' : 'tablet' } : {}), ...(this.db.prepare('SELECT w, h FROM area_places WHERE note_id = ?').get(id) as Row | undefined), ...(to ? { to: { ...to } } : {}), ...this.viewOf(id) } as Place) : null
   }
+  private viewOf(id: number) { const v = this.db.prepare('SELECT layer, sign, steps FROM note_views WHERE note_id = ?').get(id) as Row | undefined; return v ? { view: { layer: v.layer, sign: v.sign, steps: JSON.parse(v.steps) } } : {} }
   private savePlaceIn(id: number, at: Place | null) {
+    // отметку только подвинули: открытое под ней окно прежнее
+    if (!at || at.view) this.db.prepare('DELETE FROM note_views WHERE note_id = ?').run(id)
+    if (at?.view) this.db.prepare('INSERT INTO note_views VALUES (?,?,?,?)').run(id, at.view.layer, at.view.sign, JSON.stringify(at.view.steps))
     for (const t of ['note_places', 'wide_places', 'desk_places', 'area_places', 'arrow_places']) this.db.prepare(`DELETE FROM ${t} WHERE note_id = ?`).run(id)
     if (!at) return
     this.db.prepare('INSERT INTO note_places VALUES (?,?,?,?,?)').run(id, at.build, at.state, at.x, at.y)
@@ -1172,7 +1176,7 @@ export class Core {
     // удалили последний ответ: пустая ветка исчезнет вместе с ним
     const ids = n.parent_id ? [n.parent_id, n.id] : [n.id]
     for (const x of ids) take('notes', 'SELECT * FROM notes WHERE id = ?', x)
-    for (const x of ids) for (const t of ['mentions', 'note_places', 'wide_places', 'desk_places', 'area_places', 'scheme_places', 'scheme_shapes', 'arrow_places', 'closes']) take(t, `SELECT * FROM ${t} WHERE note_id = ?`, x)
+    for (const x of ids) for (const t of ['mentions', 'note_places', 'wide_places', 'desk_places', 'area_places', 'scheme_places', 'scheme_shapes', 'arrow_places', 'note_views', 'closes']) take(t, `SELECT * FROM ${t} WHERE note_id = ?`, x)
     take('events', "SELECT * FROM events WHERE json_extract(data, '$.note_id') = ?", n.id)
     this.gone.set(n.id, { by: me.id, till: Date.now() + 10 * 60_000, rows, note: n })
   }
