@@ -25,7 +25,7 @@ export function useWaits() {
   const list = useScreens(), me = useMe()?.me, mentions = useData<any[]>('/mentions').data ?? [], issues = useData<any[]>('/issues').data ?? [], fixes = useData<any[]>('/fixes').data ?? []
   const schemes = useDrafts()
   const accept = list.filter((s) => s.waits_me), polls = list.filter((s) => s.polls_wait_me > 0)
-  const bugs = issues.filter((x) => x.waits_me), ready = fixes.filter((f) => f.state === 'sent' && me?.rights.includes('decide'))
+  const bugs = issues.filter((x) => x.waits_me), ready = fixes.filter((f) => (f.state === 'sent' && me?.rights.includes('decide')) || (f.asks > 0 && ['wait', 'work'].includes(f.state) && me?.rights.includes('fix')))
   return { accept, answer: mentions.length + polls.length + bugs.length + ready.length + schemes.length, mentions, polls, bugs, ready, schemes }
 }
 function useRows(): { work: Row[]; proto: Row[]; tools: Row[] } {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -139,4 +139,48 @@ test('обсуждение → агенту: переписка в задани�
   assert.equal((await seen(a)).resolved_at, null); assert.ok((await seen(b)).resolved_at)
   // отменили: ветка остаётся открытой, можно начать заново
   const g = (await make([a])).body; await s.call('maxim', 'POST', `/api/fixes/${g.id}/drop`, {}); assert.equal((await seen(a)).resolved_at, null); assert.equal((await make([a])).status, 201)
+})
+
+test('агент спрашивает и сверяет с процессом: без ответов вариант не принять, расхождение решает человек', async () => {
+  const node = (id: string, kind: string, title: string, screens: string[], y: number, code: string | null = null) => ({ id, kind, code, marks: [], title, text: '', tag: '', screens, x: 0, y, w: 200, h: 80, fill: null, stroke: null })
+  mkdirSync(join(tmp, 'hub/processes'), { recursive: true })
+  writeFileSync(join(tmp, 'hub/processes/П1.json'), JSON.stringify({ id: 'П1', title: 'Заказ', about: '', sheets: [{ title: 'Как будет', w: 900, h: 900, nodes: [node('n1', 'step', 'Оплата', ['32'], 0, 'П1-Ш1'), node('n2', 'step', 'Выдача', ['34'], 200, 'П1-Ш2')], edges: [{ from: 'n1', to: 'n2', label: 'оплачено', lines: [[[100, 80], [100, 200]]], color: '#556173', both: false }], texts: [], labels: [] }], notes: [{ code: 'П1-В1', title: 'Сначала деньги', text: 'Выдаём после оплаты' }] }))
+  const talk = (await s.call('vitaly', 'POST', '/api/screens/32/notes', { text: 'Сделать иначе' })).body.note_id, src = () => s.app.pieces.read(s.app.pieces.current('32', true)!.sha).get('screen.tsx')!.toString()
+  const start = async (notes: number[] = []) => { const f = (await s.call('maxim', 'POST', '/api/fixes', { screen_id: '32', text: 'Сделать иначе', notes })).body; return { id: f.id as number, go: link(f.url) } }
+  const variant = (go: ReturnType<typeof link>) => { const line = src().split('\n').find((l) => l.startsWith('import'))!; return go('POST', '/variant', { about: 'Иначе', edits: { '32/screen.tsx': [{ old: line, new: `${line}\n// ещё ${Math.random()}` }] } }) }
+  const q = async (id: number) => (await state(id)).questions as any[], reply = (id: number, x: number, answer: string, who = 'maxim') => s.call(who, 'POST', `/api/fixes/${id}/questions/${x}`, { answer })
+  const a = await start([talk]), task = (await a.go('GET')).body
+  assert.match(task, /## Бизнес-процесс[\s\S]*П1-Ш1\. Оплата\. До: нет\. После: «Выдача» \(оплачено\)[\s\S]*не угадывайте, спросите/)
+  const whole = await a.go('GET', `/process/${encodeURIComponent('П1')}`); assert.equal(whole.body.rules[0].code, 'П1-В1'); assert.equal((await a.go('GET', `/process/${encodeURIComponent('П9')}`)).status, 403)
+  // без сверки не принимаем
+  assert.match((await variant(a.go)).body.error, /сверьте правку с бизнес-процессом/)
+  for (const bad of [{}, { questions: [] }, { questions: [{ text: '' }] }, { questions: [{ text: 'x', note: 1e6 }] }]) assert.equal((await a.go('POST', '/question', bad)).status, 400)
+  assert.equal((await a.go('POST', '/question', { questions: [{ text: 'Какой цвет?', options: ['Зелёный', 'Синий'] }, { text: 'Где поставить?' }] })).status, 200)
+  assert.equal((await s.call('maxim', 'GET', '/api/fixes')).body.find((x: any) => x.id === a.id).label, 'Агент спрашивает'); assert.match((await variant(a.go)).body.error, /осталось: 2/)
+  // переспросили автора в его же ветке, он ответил, ответ виден под вопросом
+  let [one, two] = await q(a.id); assert.deepEqual([one.author, one.note, one.options], ['vitaly', talk, ['Зелёный', 'Синий']])
+  assert.equal((await s.call('vitaly', 'POST', `/api/fixes/${a.id}/forward`, { ids: [one.id], text: 'x' })).status, 403)
+  const said = (await s.call('maxim', 'POST', `/api/fixes/${a.id}/forward`, { ids: [one.id, two.id], text: '@Виталий, какой цвет и где?' })).body.note_id
+  assert.ok((await s.call('vitaly', 'GET', '/api/mentions')).body.some((m: any) => m.note_id === said))
+  await s.call('vitaly', 'POST', '/api/screens/32/notes', { text: 'Зелёный, справа', reply_to: talk }); [one, two] = await q(a.id); assert.deepEqual(one.replies, [{ author: 'vitaly', text: 'Зелёный, справа' }])
+  assert.equal((await reply(a.id, one.id, 'Синий', 'vitaly')).status, 403); await reply(a.id, one.id, 'Зелёный'); assert.equal((await reply(a.id, two.id, 'Справа', 'andrey')).body.left, 0)
+  assert.deepEqual((await a.go('GET', '/answers')).body.questions.map((x: any) => x.answer), ['Зелёный', 'Справа']); assert.match((await a.go('GET')).body, /Какой цвет\? Ответ: Зелёный/)
+  // расходится: решили оставить пометку. До «Принять» на схеме её нет
+  assert.equal((await a.go('POST', '/process', { fits: false, process: 'П1', step: 'нет такого', why: 'x', suggest: 'y' })).status, 404)
+  await a.go('POST', '/process', { fits: false, process: 'П1', step: 'П1-Ш1', why: 'Экран выдаёт до оплаты', suggest: 'Поменять шаги местами' }); assert.equal((await a.go('POST', '/scheme', { ops: [] })).status, 403)
+  const odd = (await q(a.id))[2]; assert.deepEqual([odd.kind, odd.step], ['process', 'Оплата']); assert.equal((await reply(a.id, odd.id, 'как-нибудь')).status, 400); await reply(a.id, odd.id, 'mark')
+  const sent = await variant(a.go); assert.equal(sent.status, 200, JSON.stringify(sent.body)); const off = async () => (await s.call('vitaly', 'GET', '/api/screens/32')).body.off_process
+  assert.deepEqual(await off(), []); assert.equal((await s.call('maxim', 'POST', `/api/fixes/${a.id}/accept`, {})).status, 200)
+  const [m] = await off(); assert.deepEqual([m.process, m.step, m.text], ['П1', 'Оплата', 'Экран выдаёт до оплаты']); assert.match(m.path, new RegExp(`note-${m.note_id}$`))
+  const n = s.app.core.notesIn(m.note_id)[0]; assert.match(n.text, /не соответствует экрану №32[\s\S]*Поменять шаги местами/); assert.deepEqual([n.mark!.kind, n.scheme!.node], ['fix', 'n1'])
+  await s.call('maxim', 'POST', `/api/fixes/${a.id}/back`, {}); assert.deepEqual(await off(), [])
+  // решили сначала процесс: черновик, публикация и только потом экран
+  const b = await start(); await b.go('POST', '/process', { fits: false, process: 'П1', step: 'n1', why: 'Порядок другой', suggest: 'Переименовать' }); const w = (await q(b.id))[0]; await reply(b.id, w.id, 'scheme')
+  assert.match((await variant(b.go)).body.error, /POST \/scheme/)
+  const d = (await b.go('POST', '/scheme', { why: 'Порядок', ops: [{ node: 'n1', title: 'Оплата при выдаче' }] })).body; assert.equal(d.status, 'draft', JSON.stringify(d)); assert.equal((await variant(b.go)).status, 200)
+  const accept = () => s.call('maxim', 'POST', `/api/fixes/${b.id}/accept`, {}); assert.match((await accept()).body.error, /Сначала опубликуйте процесс П1/)
+  const v = (await s.call('maxim', 'GET', `/api/schemes/versions/${d.version_id}`)).body
+  const pub = await s.call('maxim', 'POST', `/api/schemes/versions/${d.version_id}`, { seen: v.seen }); assert.equal(pub.status, 200, JSON.stringify(pub.body)); assert.equal((await accept()).status, 200); assert.deepEqual(await off(), [])
+  // сходится: вопросов нет, вариант принят сразу
+  const c = await start(); await c.go('POST', '/process', { fits: true, why: 'Порядок тот же' }); assert.equal((await variant(c.go)).status, 200); assert.deepEqual(await q(c.id), [])
 })

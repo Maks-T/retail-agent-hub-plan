@@ -15,6 +15,7 @@ import { Loads, loadRoutes } from './loads.ts'
 import { Schemes, schemeRoutes } from './schemes.ts'
 import { Files } from './files.ts'
 import { fixLink, fixRoutes } from './fix-link.ts'
+import { Asks } from './fix-asks.ts'
 import { Fixes } from './fixes.ts'
 import { guide, guideText } from './guide.ts'
 import { Hub } from './hub.ts'
@@ -80,7 +81,7 @@ export function createSpace(cfg: Config, db: Db, users: User[], auth: Auth, app:
   /** Временная ссылка подходит только этому проекту. */
   const home = new URL(cfg.publicUrl).pathname.replace(/^\/$/, '')
   const sign = (method: 'GET' | 'PUT', path: string, user: User, minutes?: number) => auth.sign(method, path, user, minutes, home)
-  const schemes = new Schemes(core, processes, talks, cfg.publicUrl), loads = new Loads(core, schemes, cfg, auth)
+  const schemes = new Schemes(core, processes, talks, cfg.publicUrl), loads = new Loads(core, schemes, cfg, auth), asks = new Asks(fixes, talks, schemes)
   /** Разделы, которые добавляют себя сами. */
   const more: Route[] = [fixRoutes(fixes, cfg.publicUrl), demoRoutes(demo), partRoutes(new Parts(core, talks, cfg.publicUrl)), providerRoutes(providers), articleRoutes(articles), assistantRoutes(assistant), schemeRoutes(schemes), loadRoutes(loads)]
   const byLink = fixLink(fixes, cfg.publicUrl)
@@ -353,7 +354,7 @@ export function createSpace(cfg: Config, db: Db, users: User[], auth: Auth, app:
       let id: string
       try { id = decodeURIComponent(m[1]) } catch { throw new AppError(400, 'Неверный номер экрана') }
       const k = `${req.method} ${m[2] ?? ''}`
-      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id), scheme_talks: talks.forScreen(core.getScreen(id).id).map((x) => ({ ...x, link: noteLink('', x.note_id) })) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), looks: views.pairs(core.getScreen(id).id), steps: processes.stepsOf(core.getScreen(id).id), processes: processes.of(core.getScreen(id).id), off_schemes: processes.missing().includes(core.getScreen(id).id), scheme_talks: talks.forScreen(core.getScreen(id).id), walk: walkTo(id) })
+      if (k === 'GET ') return json(res, 200, via === 'token' ? { ...withLinks(me, core.getScreen(id)), cited: citedLinks(id), off_process: asks.off(core.getScreen(id).id), scheme_talks: talks.forScreen(core.getScreen(id).id).map((x) => ({ ...x, link: noteLink('', x.note_id) })) } : { ...core.getScreen(id), cited: core.cited(core.getScreen(id).id), draft: core.drafts.mine(me, id), looks: views.pairs(core.getScreen(id).id), steps: processes.stepsOf(core.getScreen(id).id), processes: processes.of(core.getScreen(id).id), off_schemes: processes.missing().includes(core.getScreen(id).id), off_process: asks.off(core.getScreen(id).id), scheme_talks: talks.forScreen(core.getScreen(id).id), walk: walkTo(id) })
       if (k === 'PATCH ') return json(res, 200, core.updateScreen(me, id, await body(req)))
       if (k === 'POST /editions') return json(res, 201, { ...core.propose(me, id, await body(req)), link: linkTo(id) })
       if (k === 'GET /piece') return json(res, 200, { ...pieces.view(id, { file: q.get('file') ?? undefined, part: q.get('part') ? int(q.get('part'), 'part') : undefined, n: q.get('n') ? int(q.get('n'), 'n') : undefined }), link: linkTo(id) })

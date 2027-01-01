@@ -59,6 +59,7 @@ function SpecView({ s, here }: { s: any; here?: ReactNode }) {
   const num = (f: string, t: string) => codes.find((c) => c.field === f && c.text === t)?.n, ref = (f: string, t: string) => s.notes.filter((n: any) => !n.parent_id && !n.resolved_at && n.ref?.field === f && n.ref.text === t).length, hot = Number(q.get('point'))
   return <div className="grid gap-4 text-[15px]">
     {here}
+    {s.off_process?.map((x: any) => <Note key={x.note_id} tone="warn" icon={Flag}><a href={x.path} className="font-semibold text-inherit">Процесс {x.process} не соответствует экрану{x.step && `, шаг «${x.step}»`}</a><span className="block">{x.text}</span></Note>)}
     {s.proposal && s.actual && <Note icon={Flag}>Есть изменение, редакция {s.proposal.n}: {s.proposal.why}. <span className="text-good">Зелёным</span> добавлено, <span className="text-bad">красным</span> убрано.</Note>}
     {s.proposal?.money && <Note tone="warn" icon={BadgeRussianRuble}>Про деньги или правила: решает архитектор</Note>}
     {FIELDS.map(([f, title, I]) => { const now = list(cur.spec[f]), was = old ? list(old[f]) : now, gone = was.filter((t) => !now.includes(t)); if (!now.length && !gone.length) return null

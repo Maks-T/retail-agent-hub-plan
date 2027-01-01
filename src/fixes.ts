@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Builds } from './builds.ts'
 import type { Core } from './core.ts'
 import { clean, diff } from './diff.ts'
+import type { Asks } from './fix-asks.ts'
 import type { PieceFiles, Pieces } from './pieces.ts'
 import { PieceError } from './pieces.ts'
 import type { Processes } from './processes.ts'
@@ -25,6 +26,8 @@ export class Fixes {
   pieces: Pieces
   builds: Builds
   processes: Processes
+  /** Вопросы агента и сверка с процессом: подключает Asks. */
+  asks!: Asks
   /** Кто смотрит страницу, узнаёт сразу. */
   onChange: (id: number) => void = () => {}
   constructor(core: Core, pieces: Pieces, builds: Builds, processes: Processes) { this.core = core; this.pieces = pieces; this.builds = builds; this.processes = processes }
@@ -137,7 +140,7 @@ export class Fixes {
 
   list() {
     const last = new Map((this.db.prepare('SELECT fix_id, title, state, at FROM fix_events WHERE id IN (SELECT max(id) FROM fix_events GROUP BY fix_id)').all() as Row[]).map((e) => [e.fix_id, e]))
-    return (this.db.prepare('SELECT id, screen_id, process, state, text, author, at, kind, done_by, done_at FROM fixes ORDER BY id DESC LIMIT 300').all() as Row[]).map((r) => ({ ...r, label: LABEL[r.state as FixState], last: last.get(r.id) ?? null }))
+    return (this.db.prepare('SELECT id, screen_id, process, state, text, author, at, kind, done_by, done_at, (SELECT count(*) FROM fix_questions q WHERE q.fix_id = fixes.id AND q.answer IS NULL) asks FROM fixes ORDER BY id DESC LIMIT 300').all() as Row[]).map((r) => ({ ...r, label: r.asks && r.state === 'work' ? 'Агент спрашивает' : LABEL[r.state as FixState], last: last.get(r.id) ?? null }))
   }
   /** Какие кусочки можно читать и менять по этой правке: сам экран или экраны процесса и общие части. */
   scope(r: Row): string[] {
@@ -147,7 +150,7 @@ export class Fixes {
   view(me: User, id: number) {
     const r = this.row(id), l = this.live(id), code = !isGuest(me), ch = this.changes(r)
     return {
-      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, notes: this.notes(id).map((n) => ({ id: n.id, text: n.text, author: n.author, open: !n.resolved_at })), build: r.build, done_by: r.done_by, done_at: r.done_at,
+      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, notes: this.notes(id).map((n) => ({ id: n.id, text: n.text, author: n.author, open: !n.resolved_at })), questions: this.asks.view(id), build: r.build, done_by: r.done_by, done_at: r.done_at,
       shots: JSON.parse(r.shot ?? '[]').map((s: string) => this.core.file(s)), after: (JSON.parse(r.editions ?? 'null')?.build ?? null) as number | null,
       link: l ? { expires: l.expires, opened: l.opened } : null, round: this.round(id),
       events: (this.db.prepare('SELECT * FROM fix_events WHERE fix_id = ? ORDER BY id').all(id) as Row[]).map(({ fix_id: _, ...e }) => ({ ...e, own: !!e.own })),
@@ -178,6 +181,8 @@ export class Fixes {
   }
 
   // ---------- работа агента по ссылке
+  /** Агент снова в деле: спросил или сверил. Присланный вариант ждёт следующего. */
+  resume(r: Row) { if (r.state === 'wait') this.opened(r); else if (r.state === 'sent') this.set(r.id, 'work') }
   opened(r: Row) {
     const l = this.live(r.id)
     if (l && !l.opened) { this.db.prepare('UPDATE fix_links SET opened = ? WHERE hash = ?').run(this.core.now(), l.hash) }
@@ -205,6 +210,7 @@ export class Fixes {
     const about = text(p.about, 'about, что изменилось простыми словами', 1000), ok = this.scope(r), was = this.changes(r), next = new Map<string, PieceFiles>(), base: Record<string, string> = {}
     const split = (key: string) => { const i = key.indexOf('/'), id = key.slice(0, i); if (i < 1 || !ok.includes(id)) throw new AppError(403, `«${key.slice(0, 80)}»: можно менять только ${ok.map((x) => `${x}/`).join(', ')}`); return [id, key.slice(i + 1)] as const }
     const open = (id: string) => { if (!next.has(id)) { const cur = this.pieces.current(id, true); base[id] = was[id]?.base ?? cur?.sha ?? ''; next.set(id, new Map(was[id] ? this.pieces.read(was[id].sha) : cur ? this.pieces.read(cur.sha) : [])) } return next.get(id)! }
+    this.asks.ready(r)
     if (!p.files && !p.edits) throw new AppError(400, 'Передайте files { "экран/файл": "весь текст" } или edits { "экран/файл": [{ "old": "…", "new": "…" }] }')
     for (const [k, v] of Object.entries((p.files ?? {}) as Row)) { const [id, f] = split(k), o = open(id); next.set(id, this.pieces.put(o, { [f]: v }, false)) }
     for (const [k, v] of Object.entries((p.edits ?? {}) as Row)) { const [id, f] = split(k), o = open(id); if (!Array.isArray(v)) throw new AppError(400, `edits «${k}»: список замен`); next.set(id, this.pieces.edit(o, v.map((e: Row) => ({ ...e, file: f })))) }
@@ -256,6 +262,7 @@ export class Fixes {
     must(me, 'decide')
     const r = this.row(id)
     if (r.state !== 'sent') throw new AppError(409, 'Принимать пока нечего: агент ещё не прислал вариант')
+    this.asks.settled(id)
     const ch = this.changes(r), why = `Быстрая правка З-${id}: ${r.text.slice(0, 200)}`
     return this.core.tx(() => {
       const done = Object.entries(ch).map(([pid, c]) => this.apply(me, pid, this.pieces.read(c.base), this.pieces.read(c.sha), why))
@@ -263,6 +270,7 @@ export class Fixes {
       this.set(id, 'accepted', { done_by: me.id, done_at: this.core.now(), editions: JSON.stringify({ build: JSON.parse(r.editions).build, done }) })
       this.event(id, { kind: 'accepted', title: `${me.name}: принято`, own: true })
       this.core.log(me, 'fix_accepted', r.screen_id, { fix_id: id, text: r.text.slice(0, 200), screens: this.touched(ch) })
+      this.asks.mark(me, r)
       const wait = done.filter((d) => !d.accepted).map((d) => d.piece)
       return { ok: true, waits: wait, closed: this.closeTalks(me, id) }
     })
@@ -278,6 +286,7 @@ export class Fixes {
     return this.core.tx(() => {
       for (const [pid, c] of Object.entries(ch)) this.apply(me, pid, this.pieces.read(c.sha), this.pieces.read(c.base), `Вернули как было, правка З-${id}${t ? `: ${t}` : ''}`)
       this.openTalks(me, id)
+      this.asks.unmark(me, id)
       this.set(id, 'back')
       this.event(id, { kind: 'back', title: `${me.name}: вернули как было`, text: t, own: true })
       this.core.log(me, 'fix_back', r.screen_id, { fix_id: id, text: r.text.slice(0, 200), why: t || undefined })

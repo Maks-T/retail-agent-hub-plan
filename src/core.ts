@@ -273,7 +273,7 @@ export class Core {
   private extras(id: number) {
     const c = this.db.prepare('SELECT reason, same_as FROM closes WHERE note_id = ?').get(id) as Row | undefined, s = this.source('note', id)
     // правки агента по этому обсуждению: что решили, в каком они состоянии
-    const f = this.db.prepare('SELECT f.id, f.state, f.text, f.about, f.author, f.done_by, f.done_at FROM fix_notes x JOIN fixes f ON f.id = x.fix_id WHERE x.note_id = ? ORDER BY f.id').all(id) as Row[]
+    const f = this.db.prepare('SELECT f.id, f.state, f.text, f.about, f.author, f.done_by, f.done_at, (SELECT count(*) FROM fix_questions q WHERE q.fix_id = f.id AND q.answer IS NULL) asks FROM fix_notes x JOIN fixes f ON f.id = x.fix_id WHERE x.note_id = ? ORDER BY f.id').all(id) as Row[]
     return { ...(f.length ? { fixes: f.map((x) => ({ ...x })) } : {}), ...(c ? { closed_as: c.reason, same_as: c.same_as } : {}), ...(s ? { source: { ...s } } : {}) }
   }
   source(kind: string, ref: number) {

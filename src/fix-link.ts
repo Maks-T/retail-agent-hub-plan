@@ -25,6 +25,13 @@ export function fixLink(fixes: Fixes, site: string) {
       ...(fixes.notes(r.id).length ? ['## Обсуждение', 'Сделать нужно то, что решили: оно в начале. Переписка объясняет, зачем.', ...fixes.notes(r.id).flatMap((n) => [`К-${n.id}:`, ...(!p && fixes.core.placeOf(n.id as number) ? where(fixes.core.placeOf(n.id as number)!).map((x) => `  ${x}`) : []), ...fixes.talk(n.id as number).map((m) => `- ${m.name}: ${(m.text || 'файл').replace(/\s+/g, ' ').slice(0, 1500)}`)]), ''] : []),
       ...(spec ? ['## Правила экрана', ...[spec.goal, ...spec.screen, ...spec.rules].filter(Boolean).map((x: string) => `- ${x}`), ''] : []),
       ...(proc ? ['## Правила процесса', ...proc.notes.filter((n) => !/-Н\d/.test(n.code)).map((n) => `- ${n.code}. ${n.title}. ${n.text}`), ''] : []),
+      ...(fixes.asks.brief(r).length ? ['## Бизнес-процесс', ...fixes.asks.brief(r), `Целиком, с правилами: ${fixes.asks.processes(r).map((x) => `GET ${url}/process/${encodeURIComponent(x.id)}`).join(', ')}`, ''] : []),
+      ...(fixes.asks.answers(r).questions.length ? ['## Вопросы и ответы', ...fixes.asks.answers(r).questions.map((q) => `- ${q.text} Ответ: ${q.answer ? (q.means ?? q.answer) : 'ждём'}`), ''] : []),
+      '## Сначала разберитесь',
+      `1. Просьбу можно понять по-разному, не хватает данных или она спорит с правилами экрана: не угадывайте, спросите. POST ${url}/question с {"questions": [{"text": "вопрос простыми словами", "options": ["как советуете вы", "другой вариант"]${fixes.notes(r.id).length > 1 ? ', "note": номер обсуждения' : ''}}]}. Все вопросы сразу, у каждого 2–4 готовых ответа. О мелочах, которые легко поправить, не спрашивайте.`,
+      ...(fixes.asks.processes(r).length ? [`2. Сверьте правку с бизнес-процессом: шаги, порядок, условия, правила. Всё сходится: POST ${url}/process с {"fits": true, "why": "что сверили"}. Расходится: POST ${url}/process с {"fits": false, "process": "${fixes.asks.processes(r)[0].id}", "step": "код или название шага", "why": "что не сходится", "suggest": "как поправить процесс"}. Цвет, отступ или подпись процессу не мешают. Без сверки вариант не примут.`,
+        `3. Что делать с расхождением, решает человек. scheme: пришлите черновик процесса, POST ${url}/scheme с {"process": "…", "why": "…", "ops": [{"node": "id шага", "title": "…", "text": "…"}, {"rule": "код правила", "title": "…", "text": "…"}]}, потом вариант. mark: сразу вариант, пометку на процессе поставит платформа.`] : []),
+      `Ответы: GET ${url}/answers. Пока waiting больше нуля, вариант не присылайте. Не ждите дольше пары минут: напишите человеку, что задали вопросы, и остановитесь. Он пришлёт ссылку ещё раз.`, '',
       '## Чего не ломать', ...STYLE.map((x) => `- ${x}`), '',
       '## Файлы', ...files.map((f) => `- ${f.piece}: ${f.files.map((x) => x.name).join(', ') || 'пока пусто, нужны screen.tsx и screen.json'}`), `Прочитать: GET ${url}/file/<кусочек>/<файл>`, '',
       '## Как ответить', `1. Показывайте ход работы: POST ${url}/step с {"title": "Нашёл нужное место", "text": "ui-kit/kit.css, строка 154", "state": "done"}. state: doing, done или bad. Только то, что правда сделали.`,
@@ -43,9 +50,15 @@ export function fixLink(fixes: Fixes, site: string) {
     if (req.method === 'GET' && file) { const d = fixes.file(r, decodeURIComponent(file[1]), file[2]); if (r.state === 'wait') fixes.opened(r); return plain(res, d, 'text/plain; charset=utf-8') }
     if (req.method === 'GET' && shot) { const f = fixes.core.file(JSON.parse(r.shot ?? '[]')[Number(shot[1])] ?? ''); if (!f || !f.mime.startsWith('image/')) throw new AppError(404, 'Картинки нет'); return plain(res, fixes.pieces.files.read(f), f.mime) }
     if (key === 'GET /prototype') { const b = fixes.builds.last(); if (!b) throw new AppError(404, 'Прототип ещё не собран'); const { readFileSync } = await import('node:fs'); const d = readFileSync(await fixes.builds.html(b.n)); return void res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="prototype.html"', 'cache-control': 'no-store' }).end(d) }
+    const proc = path.match(/^\/process\/([^/]{1,60})$/)
+    if (req.method === 'GET' && proc) return json(res, 200, fixes.asks.process(r, decodeURIComponent(proc[1])))
+    if (key === 'GET /answers') return json(res, 200, fixes.asks.answers(r))
+    if (key === 'POST /question') return json(res, 200, fixes.asks.ask(r, await body(req)))
+    if (key === 'POST /process') return json(res, 200, fixes.asks.check(r, await body(req)))
+    if (key === 'POST /scheme') return json(res, 200, fixes.asks.scheme(r, await body(req)))
     if (key === 'POST /step') return json(res, 200, fixes.step(r, await body(req)))
     if (key === 'POST /variant') { const a = await fixes.send(r, await body(req)); return json(res, a.ok ? 200 : 422, a) }
-    throw new AppError(404, 'По этой ссылке доступны: задание, /files, /file/<кусочек>/<файл>, /prototype, /step и /variant')
+    throw new AppError(404, 'По этой ссылке доступны: задание, /files, /file/<кусочек>/<файл>, /prototype, /process, /question, /answers, /scheme, /step и /variant')
   }
 }
 
@@ -55,7 +68,8 @@ export const fixRoutes = (fixes: Fixes, site: string): Route => async ({ key, p,
   if (key === 'GET /fixes') return say(fixes.list())
   const withUrl = (r: { token: string }) => { const { token, ...x } = r; return { ...x, url: `${site}/fix/${token}` } }
   if (key === 'POST /fixes') { const b = await body(req); return say(withUrl(fixes.create(me, { ...b, place: b.place ? fixes.builds.place(b.place, String(b.screen_id)) : null })), 201) }
-  const m = p.match(/^\/fixes\/(\d+)(\/(link|accept|again|back|drop|step|variant))?$/)
+  const m = p.match(/^\/fixes\/(\d+)(\/(link|accept|again|back|drop|step|variant|question|process|scheme|answers|forward))?$/), a = p.match(/^\/fixes\/(\d+)\/questions\/(\d+)$/)
+  if (a && req.method === 'POST') return say(fixes.asks.answer(me, Number(a[1]), Number(a[2]), (await body(req)).answer))
   if (!m) return
   const id = Number(m[1]), k = `${req.method} ${m[3] ?? ''}`
   if (k === 'GET ') return say(fixes.view(me, id))
@@ -66,6 +80,8 @@ export const fixRoutes = (fixes: Fixes, site: string): Route => async ({ key, p,
   if (k === 'POST again') return say(fixes.again(me, id, (await body(req)).text))
   if (k === 'POST back') return say(fixes.back(me, id, (await body(req)).why))
   if (k === 'POST drop') return say(fixes.drop(me, id))
+  if (k === 'POST forward') return say(fixes.asks.forward(me, id, await body(req)), 201)
+  if (k === 'GET answers') return say(fixes.asks.answers(fixes.row(id)))
   // агент с токеном платформы работает без ссылки, права те же
-  if ((k === 'POST step' || k === 'POST variant') && via === 'token' && !me.human) { const r = fixes.row(id); if (!['wait', 'work', 'sent'].includes(r.state)) throw new AppError(409, 'Правка уже закрыта'); const b = await body(req); if (m[3] === 'step') return say(fixes.step(r, b)); const a = await fixes.send(r, b); return say(a, a.ok ? 200 : 422) }
+  if (['POST step', 'POST variant', 'POST question', 'POST process', 'POST scheme'].includes(k) && via === 'token' && !me.human) { const r = fixes.row(id); if (!['wait', 'work', 'sent'].includes(r.state)) throw new AppError(409, 'Правка уже закрыта'); const b = await body(req); if (m[3] === 'step') return say(fixes.step(r, b)); if (m[3] === 'question') return say(fixes.asks.ask(r, b)); if (m[3] === 'process') return say(fixes.asks.check(r, b)); if (m[3] === 'scheme') return say(fixes.asks.scheme(r, b)); const a = await fixes.send(r, b); return say(a, a.ok ? 200 : 422) }
 }

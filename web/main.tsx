@@ -1,7 +1,7 @@
-import { Component, lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
+import { Component, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { CSPProvider } from '@base-ui/react/csp-provider'
-import { type ApiError, peek, refresh, useData } from './lib/api'
+import { type ApiError, refresh, useData } from './lib/api'
 import { bus, type Me, useLive, useTheme } from './lib/model'
 import { go, useRoute } from './lib/router'
 import { useMedia } from './lib/util'
@@ -48,12 +48,22 @@ class Guard extends Component<{ at: string; children: ReactNode }, { bad: Error 
   componentDidUpdate(p: { at: string }) { if (p.at !== this.props.at && this.state.bad) this.setState({ bad: null }) }
   render() { return this.state.bad ? <Oops error={new Error(`Страница сломалась: ${this.state.bad.message}`)} retry={() => location.reload()} /> : this.props.children }
 }
+/** Платформу обновили. Открытая вкладка: полоса висит, пока не нажмут, написанный текст цел. Страницу уже открыли заново: короткое сообщение. */
+function Updated() {
+  const build = useData<Me>('/me').data?.app.build, first = useRef(build), [hide, setHide] = useState<string | null>(null)
+  useEffect(() => {
+    try { const was = localStorage.getItem('v2.build'); if (build && was && was !== build && build === first.current) toast('Платформа обновилась: у вас свежая версия'); if (build && build === first.current) localStorage.setItem('v2.build', build) } catch {}
+    const ask = () => { if (!document.hidden) void refresh(/^\/me$/) }
+    bus.addEventListener('open', ask); document.addEventListener('visibilitychange', ask)
+    return () => { bus.removeEventListener('open', ask); document.removeEventListener('visibilitychange', ask) }
+  }, [])
+  if (!build || build === first.current || hide === build) return null
+  return <div role="status" className="absolute top-2 left-1/2 z-[46] flex max-w-[calc(100%-24px)] -translate-x-1/2 animate-up items-center gap-3 rounded-xl bg-[#0b1930] py-2 pr-2 pl-4 text-sm text-white shadow-two"><span>Платформа обновилась</span><button type="button" onClick={() => location.reload()} className="min-h-8 rounded-lg bg-white px-3 font-semibold text-[#0b1930]">Обновить страницу</button><button type="button" aria-label="Скрыть сообщение" onClick={() => setHide(build)} className="grid size-8 place-items-center rounded-lg text-lg text-white/70 hover:text-white">×</button></div>
+}
 function Inside() {
   const { path } = useRoute()
   useLive()
-  // платформу обновили: предлагаем открыть свежую страницу, текст не теряем
-  useEffect(() => { const first = peek<Me>('/me')!.app.build; const f = async () => { await refresh(/^\/me$/); if (peek<Me>('/me')!.app.build !== first) toast('Платформа обновилась', { act: { label: 'Обновить страницу', run: () => location.reload() }, long: true }) }; bus.addEventListener('open', f); return () => bus.removeEventListener('open', f) }, [])
-  return <Shell><Guard at={path}><Suspense fallback={<Loading rows={8} />}><Page /></Suspense></Guard></Shell>
+  return <Shell><Updated /><Guard at={path}><Suspense fallback={<Loading rows={8} />}><Page /></Suspense></Guard></Shell>
 }
 function App() {
   const { data, error, reload } = useData<Me>('/me'), [out, setOut] = useState(false), [theme] = useTheme(), dark = useMedia('(prefers-color-scheme: dark)')

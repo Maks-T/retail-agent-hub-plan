@@ -90,7 +90,7 @@ function ToAgent({ n, close }: { n: Note; close: () => void }) {
 }
 const LIVE = ['wait', 'work', 'sent'], FIX: Record<string, [string, 'warn' | 'main' | 'good' | 'plain']> = { wait: ['ждёт агента', 'plain'], work: ['агент работает', 'main'], sent: ['агент прислал, посмотрите', 'warn'], accepted: ['принято', 'good'], back: ['вернули как было', 'warn'], dropped: ['отменена', 'plain'] }
 function FixLine({ f }: { f: any }) {
-  const name = useName(), [label, tone] = FIX[f.state] ?? [f.state, 'plain'], done = f.state === 'accepted'
+  const name = useName(), [label, tone] = f.asks && ['wait', 'work'].includes(f.state) ? ['агент спрашивает', 'warn'] : FIX[f.state] ?? [f.state, 'plain'], done = f.state === 'accepted'
   return <a href={`#/fix/${f.id}`} className={cn('block rounded-xl px-3 py-2 text-sm text-ink no-underline', done ? 'bg-goodbg' : 'bg-soft')}><span className="flex flex-wrap items-center gap-1.5"><Zap className="size-4" aria-hidden /><b>Правка З-{f.id}</b><Badge tone={tone as any}>{label}{done && f.done_by && `: ${name(f.done_by)}`}</Badge></span><span className="mt-0.5 block whitespace-pre-line"><span className="text-mute">Решили: </span>{f.text}</span>{f.about && ['sent', 'accepted'].includes(f.state) && <span className="block"><span className="text-mute">Сделано: </span>{f.about}</span>}</a>
 }
 /** Ветка: первое сообщение, ответы и поле ответа. */
