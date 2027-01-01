@@ -10,12 +10,13 @@ import { KINDS } from '../src/providers.ts'
 import { type Site, site } from './pieces.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'ai-')), KEY = 'sk-very-secret-key-000111222'
-let s: Site, fake: Server, at = '', asked: { model: string; path: string; headers: any; body: string }[] = [], rule: Record<string, string> = {}, badKey: Record<string, string> = {}
+let s: Site, fake: Server, at = '', asked: { model: string; path: string; headers: any; body: string }[] = [], rule: Record<string, string> = {}, badKey: Record<string, string> = {}, looked: string[] = [], statsBad = 0
 /** Поддельный провайдер: что ответить, решает название модели. */
 before(async () => {
   fake = createServer(async (req, res) => {
     let b = ''; for await (const c of req) b += c
     if (req.url!.endsWith('/models')) return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'm-1' }, { id: 'm-2' }] }))
+    if (/\/(me|usage\?.*)$/.test(req.url!)) { looked.push(`${req.url} ${String(req.headers.authorization).slice(7)}`); if (statsBad < 0) return; if (statsBad) return void res.writeHead(statsBad).end('{}'); return void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(req.url!.endsWith('/me') ? { account: { email: 'boss@example.com', plan: 'free' }, credit: { available: '0.000', currency: 'IDR' }, quota: { remaining: 29_000_000, limit: 30_000_000, reset_at: '2027-01-02T00:00:00Z' }, usage: { requests_today: 62, success_rate: 0.98, tokens_today: 1_000_000 } } : { groups: /day/.test(req.url!) ? [{ key: '2027-01-01', requests: 62, total_tokens: 1_000_000 }, { key: '<b>' }] : [{ key: 'glm', display_name: 'GLM', requests: 62, total_tokens: 1_000_000 }] })) }
     const model = JSON.parse(b || '{}').model ?? decodeURIComponent(req.url!.match(/models\/([^:]+)/)?.[1] ?? ''), how = badKey[String(req.headers.authorization).slice(7)] ?? rule[model] ?? 'ok'
     asked.push({ model, path: req.url!, headers: req.headers, body: b })
     const sse = (l: object[], end = true) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); for (const x of l) res.write(`data: ${JSON.stringify(x)}\n\n`); if (end) res.end('data: [DONE]\n\n') }
@@ -176,4 +177,23 @@ test('несколько ключей: лимит, деньги, плохой к
   for (const [id, title] of [[0, 'Основной'], [two, 'Запасной']]) assert.equal((await call('maxim', 'PATCH', { ...N, id, title })).status, 200)
   assert.deepEqual((await view()).map((x) => [x.title, x.tokens_day]), [['Основной', 5_000_000], ['Запасной', 30_000_000]]); assert.equal((await call('maxim', 'PATCH', { ...N, id: 0, title: ' ' })).status, 400)
   assert.equal((await call('maxim', 'DELETE', {}, `/${two}`)).status, 200); assert.equal((await view()).length, 1)
+})
+
+test('статистика сервиса: остаток и расход, без почты и ключа, ответ помним, видит только архитектор', async () => {
+  const N = { kind: 'nararouter' }, get = (id: number, more = '', who = 'maxim') => s.call(who, 'GET', `/api/providers/keys/${id}/stats?kind=nararouter${more}`)
+  await add('a', N); const two = (await s.call('maxim', 'POST', '/api/providers/keys', { ...N, title: 'Второй', key: 'key-two' })).body.id; looked = []; statsBad = 0
+  const r = await get(0); assert.equal(r.status, 200)
+  assert.deepEqual([r.body.left, r.body.limit, r.body.reset, r.body.requests, r.body.success, r.body.plan, r.body.money], [29_000_000, 30_000_000, '2027-01-02T00:00:00.000Z', 62, 0.98, 'free', 0])
+  assert.deepEqual([r.body.models, r.body.days], [[{ title: 'GLM', requests: 62, tokens: 1_000_000 }], [{ day: '2027-01-01', requests: 62, tokens: 1_000_000 }]])
+  assert.doesNotMatch(JSON.stringify(r.body), /boss@|secret/); assert.equal(looked.length, 3); assert.ok(looked.every((x) => x.endsWith(KEY)))
+  // повтор не ходит к сервису, у другого ключа ответ свой
+  await get(0); await get(0, '&fresh=1'); assert.equal(looked.length, 3); await get(two); assert.ok(looked.slice(3).every((x) => x.endsWith('key-two')) && looked.length === 6)
+  for (const who of ['vitaly', 'andrey', 'agent-maxim']) assert.equal((await get(0, '', who)).status, 403)
+  assert.equal((await get(999)).status, 404); assert.equal((await s.call('maxim', 'GET', '/api/providers/keys/0/stats?kind=openai')).status, 404)
+  // сервис замолчал: прошлые данные остаются
+  const pr = s.app.spaces.get('main')!.providers, real = Date.now; pr.statsWait = 300; statsBad = -1
+  try { Date.now = () => real() + 6 * 60_000; assert.equal((await get(0)).body.left, 29_000_000) } finally { Date.now = real; statsBad = 0; pr.statsWait = 45_000 }
+  // ключ не подошёл: понятные слова, помощник и список работают
+  s.app.core.db.exec('DELETE FROM providers'); await add('b', { ...N, key: 'key-old' }); statsBad = 401; assert.deepEqual((await get(0)).body, { error: 'ключ не подошёл' }); statsBad = 0
+  assert.equal((await s.call('maxim', 'GET', '/api/providers')).status, 200)
 })

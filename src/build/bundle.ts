@@ -126,8 +126,8 @@ async function rules(job: Job, entry: string): Promise<Buffer | null> {
 }
 export class BuildError extends Error {}
 
-/** На телефоне и планшете полосы прокрутки нет, на компьютере тонкая. */
-const BARS = '*{scrollbar-width:thin}@media(max-width:1200px){*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important}}'
+/** На телефоне и планшете полосы прокрутки нет. На компьютере тонкая, без стрелок, не заходит на скруглённые углы окон. */
+const BARS = '::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent;margin:24px 0}::-webkit-scrollbar-button,::-webkit-scrollbar-corner{display:none}::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:9px;background:#b6c2d1 content-box}@media(max-width:1200px){*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important}}'
 function page(js: string, css: string) {
   const code = js.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--')
   const hash = createHash('sha256').update(code).digest('base64')

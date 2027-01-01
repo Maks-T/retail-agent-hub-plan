@@ -10,6 +10,7 @@
    "lfm3-1.7b"
   ],
   "keys": "https://nararouter.ai/",
+  "stats": true,
   "limits": {
    "rpm": 30,
    "together": 2,

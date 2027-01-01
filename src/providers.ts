@@ -11,11 +11,13 @@ import { body, json, type Route, text } from './web.ts'
 type Row = Record<string, any>
 type Type = 'openai' | 'anthropic' | 'gemini'
 export type Turn = { role: 'user' | 'assistant'; text: string }
-export type Kind = { id: string; title: string; url: string; type: Type; models: string[]; keys: string | null; local?: boolean; limits?: Limits }
+export type Kind = { id: string; title: string; url: string; type: Type; models: string[]; keys: string | null; local?: boolean; limits?: Limits; stats?: boolean }
+/** Что сервис сам говорит о ключе. Почту владельца и прочее не берём. */
+export type Stats = { at: string; plan: string; money: number | null; currency: string; left: number | null; limit: number | null; reset: string | null; today: number | null; requests: number | null; success: number | null; models: { title: string; requests: number; tokens: number }[]; days: { day: string; requests: number; tokens: number }[] }
 export const KINDS: Kind[] = JSON.parse(readFileSync(new URL('../config/providers.json', import.meta.url), 'utf8'))
 /** С чем платформа начинает: модели уже в списке, остаётся ввести ключ. */
 const START: { kind: string; title: string; model: string; off?: boolean }[] = JSON.parse(readFileSync(new URL('../config/providers-start.json', import.meta.url), 'utf8'))
-const REST = 5 * 60_000, MAX_TOKENS = 1500
+const REST = 5 * 60_000, STATS = 5 * 60_000, MAX_TOKENS = 1500
 
 /** Ошибка провайдера. next: можно спросить следующего. Ошибку в самом запросе по кругу не гоняем. */
 class Fail extends Error { next: boolean; until: number; code: number; constructor(message: string, next: boolean, until = 0, code = 0) { super(message); this.next = next; this.until = until; this.code = code } }
@@ -101,6 +103,37 @@ export class Providers {
     this.onChange()
     return { ok: true }
   }
+  /** Статистику сервис отдаёт намного медленнее, чем ответы моделей. */
+  statsWait = 45_000
+  private asked = new Map<string, { at: number; say: Promise<Stats | { error: string }>; good?: Stats }>()
+  /** Остаток и расход по данным самого сервиса. Отвечает он медленно, поэтому ответ помним пять минут, ошибку полминуты. */
+  async stats(me: User, kind: string, id: number, fresh = false): Promise<Stats | { error: string }> {
+    must(me, 'keys', 'архитектор')
+    const gate = id ? `${kind}#${id}` : kind, row = KINDS.find((k) => k.id === kind && k.stats) && this.rows().find((r) => r.kind === kind && (id || r.key)), slot = row && this.slots(row).find((x) => x.gate === gate && x.key)
+    if (!row || !slot) throw new AppError(404, 'Статистики по этому ключу нет')
+    // ключ или адрес сменили: прежний ответ не подходит
+    const name = `${row.url} ${slot.key}`, old = this.asked.get(name), age = old ? Date.now() - old.at : Infinity
+    if (old && age < (fresh ? 10_000 : STATS)) { const v = await old.say; if (!('error' in v) || age < 30_000) return v }
+    // в этот раз промолчал: показываем прошлые данные, время у них своё
+    const now: { at: number; say: Promise<Stats | { error: string }>; good?: Stats } = { at: Date.now(), good: old?.good, say: this.pull(row, slot.key!).then((v) => ('error' in v ? (/не ответил|нет связи/.test(v.error) && now.good) || v : (now.good = v))) }
+    if (this.asked.size > 50) this.asked.clear()
+    this.asked.set(name, now)
+    return now.say
+  }
+  private async pull(row: Row, key: string): Promise<Stats | { error: string }> {
+    const get = async (path: string): Promise<any> => {
+      const r = await reach(row.url + path, { headers: this.headers({ type: row.type, key }), local: this.local, wait: this.statsWait }), t = await read(r, 1 << 20)
+      if (r.status !== 200) throw new Fail(WORDS[r.status] ?? 'сервис не отдал статистику', false)
+      try { return JSON.parse(t) } catch { throw new Fail('сервис ответил непонятно', false) }
+    }
+    const num = (v: unknown) => (v !== null && v !== '' && typeof v !== 'object' && Number.isFinite(Number(v)) ? Number(v) : null), str = (v: unknown, n: number) => (typeof v === 'string' ? clean(v).slice(0, n) : ''), list = (v: any) => (Array.isArray(v?.groups) ? (v.groups as Row[]) : [])
+    try {
+      // без разбивки обойдёмся, без остатка показывать нечего
+      const [a, m, d] = await Promise.all([get('/me'), get('/usage?group_by=model').catch(() => null), get('/usage?group_by=day').catch(() => null)]), reset = Date.parse(a.quota?.reset_at)
+      return { at: new Date().toISOString(), plan: str(a.account?.plan, 40), money: num(a.credit?.available), currency: str(a.credit?.currency, 8), left: num(a.quota?.remaining), limit: num(a.quota?.limit), reset: reset ? new Date(reset).toISOString() : null, today: num(a.usage?.tokens_today), requests: num(a.usage?.requests_today), success: num(a.usage?.success_rate),
+        models: list(m).slice(0, 30).map((x) => ({ title: str(x.display_name || x.key, 80), requests: num(x.requests) ?? 0, tokens: num(x.total_tokens) ?? 0 })), days: list(d).slice(-14).map((x) => ({ day: str(x.key, 10), requests: num(x.requests) ?? 0, tokens: num(x.total_tokens) ?? 0 })).filter((x) => /^\d{4}-\d\d-\d\d$/.test(x.day)) }
+    } catch (e: any) { return { error: e.code === 'SILENCE' ? 'не ответил, попробуйте позже' : this.say(e) } }
+  }
   dropKey(me: User, id: number) { must(me, 'keys', 'архитектор'); if (!this.db.prepare('DELETE FROM provider_keys WHERE id = ?').run(id).changes) throw new AppError(404, 'Такого ключа нет'); this.db.prepare("DELETE FROM key_limits WHERE gate LIKE '%#' || ?").run(id); this.onChange(); return { ok: true } }
   private month() { return this.core.now().slice(0, 7) }
   private ready(r: Row) { return this.slots(r).some((k) => k.key) || this.local.includes(new URL(r.url).origin) }
@@ -117,7 +150,7 @@ export class Providers {
       const rows = this.rows().filter((r) => r.kind === k.id)
       if (!rows.length) continue
       const more = this.db.prepare('SELECT id, title FROM provider_keys WHERE kind = ? ORDER BY id').all(k.id) as Row[]
-      out.push({ kind: k.id, title: k.title, ...k.limits, keys: [...(rows.some((r) => r.key) ? [{ id: 0, title: (this.db.prepare('SELECT value FROM meta WHERE key = ?').get(`key_title:${k.id}`) as Row | undefined)?.value ?? 'Ключ 1' }] : []), ...more].map((x) => ({ ...x, ...this.gates.view(x.id ? `${k.id}#${x.id}` : k.id) })) })
+      out.push({ kind: k.id, title: k.title, stats: !!k.stats, ...k.limits, keys: [...(rows.some((r) => r.key) ? [{ id: 0, title: (this.db.prepare('SELECT value FROM meta WHERE key = ?').get(`key_title:${k.id}`) as Row | undefined)?.value ?? 'Ключ 1' }] : []), ...more].map((x) => ({ ...x, ...this.gates.view(x.id ? `${k.id}#${x.id}` : k.id) })) })
     }
     return out
   }
@@ -363,7 +396,7 @@ function until(h: Record<string, any>): number {
   const m = b.match(/^(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?$/)
   return m && m[0] ? Date.now() + ((Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * 60 + Number(m[3] ?? 0)) * 1000 : 0
 }
-export const providerRoutes = (x: Providers): Route => async ({ key, p, me, req, res }) => {
+export const providerRoutes = (x: Providers): Route => async ({ key, p, q, me, req, res }) => {
   if (!p.startsWith('/providers')) return
   must(me, 'keys', 'архитектор')
   const say = (v: unknown, s = 200) => { json(res, s, v); return true }
@@ -372,7 +405,8 @@ export const providerRoutes = (x: Providers): Route => async ({ key, p, me, req,
   if (key === 'POST /providers') return say(await x.save(me, await body(req)), 201)
   if (key === 'POST /providers/keys') return say(x.addKey(me, await body(req)), 201)
   if (key === 'PATCH /providers/keys') return say(x.setLimits(me, await body(req)))
-  const k = p.match(/^\/providers\/keys\/(\d+)$/)
+  const k = p.match(/^\/providers\/keys\/(\d+)$/), u = p.match(/^\/providers\/keys\/(\d+)\/stats$/)
+  if (u && req.method === 'GET') return say(await x.stats(me, q.get('kind') ?? '', Number(u[1]), q.get('fresh') === '1'))
   if (k && req.method === 'DELETE') return say(x.dropKey(me, Number(k[1])))
   if (key === 'POST /providers/order') return say(x.order(me, (await body(req)).ids))
   if (key === 'POST /providers/check') return say(await x.check(me, await body(req)))
