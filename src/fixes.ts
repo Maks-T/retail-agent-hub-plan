@@ -88,7 +88,7 @@ export class Fixes {
     return (this.db.prepare('SELECT author, text, files FROM notes WHERE id = ? OR parent_id = ? ORDER BY id').all(id, id) as Row[]).map((m) => ({ name: this.core.users.get(m.author)?.name ?? 'Участник', text: m.text as string, files: JSON.parse(m.files) as FileRef[] })).filter((m) => m.text || m.files.length)
   }
   notes(id: number) {
-    return this.db.prepare('SELECT n.id, n.text, n.author, n.resolved_at, n.shots, x.closed FROM fix_notes x JOIN notes n ON n.id = x.note_id WHERE x.fix_id = ? ORDER BY n.id').all(id) as Row[]
+    return this.db.prepare('SELECT n.id, n.screen_id, n.text, n.author, n.resolved_at, n.shots, x.closed FROM fix_notes x JOIN notes n ON n.id = x.note_id WHERE x.fix_id = ? ORDER BY n.id').all(id) as Row[]
   }
   /** Приняли: ветки закрываются как решённые. Ту, где ещё ждёт ответа снимок, оставляем. */
   private closeTalks(me: User, id: number) {
@@ -145,12 +145,15 @@ export class Fixes {
   /** Какие кусочки можно читать и менять по этой правке: сам экран или экраны процесса и общие части. */
   scope(r: Row): string[] {
     const own = r.screen_id ? [r.screen_id as string] : this.processes.screensIn(r.process).map((x) => x.id)
+    for (const id of this.asks.allowed(r.id)) if (!own.includes(id)) own.push(id)
     return [...own.filter((id) => isScreen(id)), KIT, APP, DATA].filter((id) => id === r.screen_id || this.pieces.current(id, true))
   }
+  /** Соседний экран передумали менять: присланное для него убираем. */
+  forget(id: number, piece: string) { const ch = this.changes(this.row(id)); if (!ch[piece]) return; delete ch[piece]; this.db.prepare('UPDATE fixes SET files = ? WHERE id = ?').run(JSON.stringify(ch), id) }
   view(me: User, id: number) {
     const r = this.row(id), l = this.live(id), code = !isGuest(me), ch = this.changes(r)
     return {
-      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, notes: this.notes(id).map((n) => ({ id: n.id, text: n.text, author: n.author, open: !n.resolved_at })), questions: this.asks.view(id), agent: this.agent(id, r.author), build: r.build, done_by: r.done_by, done_at: r.done_at,
+      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, notes: this.notes(id).map((n) => ({ id: n.id, screen: n.screen_id, text: n.text, author: n.author, open: !n.resolved_at })), questions: this.asks.view(id), agent: this.agent(id, r.author), build: r.build, done_by: r.done_by, done_at: r.done_at,
       shots: JSON.parse(r.shot ?? '[]').map((s: string) => this.core.file(s)), after: (JSON.parse(r.editions ?? 'null')?.build ?? null) as number | null,
       link: l ? { expires: l.expires, opened: l.opened } : null, round: this.round(id),
       events: (this.db.prepare('SELECT * FROM fix_events WHERE fix_id = ? ORDER BY id').all(id) as Row[]).map(({ fix_id: _, ...e }) => ({ ...e, own: !!e.own })),
@@ -200,7 +203,7 @@ export class Fixes {
     return this.scope(r).map((id) => { const p = this.pieces.current(id, true); return { piece: id, files: p ? [...this.pieces.read(p.sha)].map(([name, d]) => ({ name, size: d.length, text: TEXT.test(name) })) : [] } })
   }
   file(r: Row, piece: string, name: string): Buffer {
-    if (!this.scope(r).includes(piece)) throw new AppError(403, 'Эта ссылка открывает только свою правку')
+    if (!this.scope(r).includes(piece)) throw new AppError(403, 'Эта ссылка открывает только свою правку. Она задевает другой экран: предложите, POST /screen')
     const ch = this.changes(r)[piece], cur = ch?.sha ?? this.pieces.current(piece, true)?.sha, d = cur && this.pieces.read(cur).get(name)
     if (!d) throw new AppError(404, 'Такого файла нет')
     return d
@@ -216,7 +219,7 @@ export class Fixes {
   /** Вариант от агента: те же проверки, что у обычного кусочка, и пробная сборка. В прототип ничего не попадает. */
   async send(r: Row, p: { files?: unknown; edits?: unknown; about?: unknown }) {
     const about = text(p.about, 'about, что изменилось простыми словами', 1000), ok = this.scope(r), was = this.changes(r), next = new Map<string, PieceFiles>(), base: Record<string, string> = {}
-    const split = (key: string) => { const i = key.indexOf('/'), id = key.slice(0, i); if (i < 1 || !ok.includes(id)) throw new AppError(403, `«${key.slice(0, 80)}»: можно менять только ${ok.map((x) => `${x}/`).join(', ')}`); return [id, key.slice(i + 1)] as const }
+    const split = (key: string) => { const i = key.indexOf('/'), id = key.slice(0, i); if (i < 1 || !ok.includes(id)) throw new AppError(403, `«${key.slice(0, 80)}»: можно менять только ${ok.map((x) => `${x}/`).join(', ')}. Правка задевает другой экран: предложите, POST /screen`); return [id, key.slice(i + 1)] as const }
     const open = (id: string) => { if (!next.has(id)) { const cur = this.pieces.current(id, true); base[id] = was[id]?.base ?? cur?.sha ?? ''; next.set(id, new Map(was[id] ? this.pieces.read(was[id].sha) : cur ? this.pieces.read(cur.sha) : [])) } return next.get(id)! }
     this.asks.ready(r)
     if (!p.files && !p.edits) throw new AppError(400, 'Передайте files { "экран/файл": "весь текст" } или edits { "экран/файл": [{ "old": "…", "new": "…" }] }')
@@ -270,7 +273,7 @@ export class Fixes {
     if (r.author !== me.id) must(me, 'decide')
     if (!['wait', 'work', 'sent'].includes(r.state)) throw new AppError(409, 'Правка уже закрыта')
     this.revokeAll(id)
-    this.core.tx(() => { this.set(id, 'dropped', { done_by: me.id, done_at: this.core.now() }); this.core.log(me, 'fix_dropped', r.screen_id, { fix_id: id, text: r.text.slice(0, 200) }) })
+    this.core.tx(() => { if (me.human) this.asks.unmark(me, id); this.set(id, 'dropped', { done_by: me.id, done_at: this.core.now() }); this.core.log(me, 'fix_dropped', r.screen_id, { fix_id: id, text: r.text.slice(0, 200) }) })
     this.onChange(id)
     return { ok: true }
   }

@@ -199,3 +199,31 @@ test('экран берёт новое из общей части той же п
   const ok = await s.call('maxim', 'POST', `/api/fixes/${f.id}/accept`, {}); assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.match(src('32', 'screen.tsx'), /<Fresh \/>/); assert.match(src('ui-kit', 'index.tsx'), /function Fresh/)
   const back = await s.call('maxim', 'POST', `/api/fixes/${f.id}/back`, {}); assert.equal(back.status, 200, JSON.stringify(back.body)); assert.equal(src('32', 'screen.tsx'), was); assert.equal(src('ui-kit', 'index.tsx'), kit)
 })
+
+test('правка задевает другой экран: агент предлагает, человек решает, след в обоих обсуждениях', async () => {
+  const src = (id: string) => s.app.pieces.read(s.app.pieces.current(id, true)!.sha).get('screen.tsx')!.toString(), was = src('34'), talk = (await s.call('vitaly', 'POST', '/api/screens/32/notes', { text: 'Передать размер дальше' })).body.note_id
+  const start = async (notes: number[] = []) => { const f = (await s.call('maxim', 'POST', '/api/fixes', { screen_id: '32', text: 'Передать размер', notes })).body, go = link(f.url); return { id: f.id as number, go } }
+  const near = { screen: '34', why: 'Размер теряется при переходе', suggest: 'Открывать с этим размером' }, q = async (id: number) => (await state(id)).questions.find((x: any) => x.kind === 'screen'), reply = (id: number, x: number, answer: string) => s.call('maxim', 'POST', `/api/fixes/${id}/questions/${x}`, { answer })
+  const add = (id: string) => ({ files: { [`${id}/screen.tsx`]: `${src(id)}\n// вместе\n` } }), note = (id: number) => s.app.core.notesIn(id)[0]
+  const a = await start([talk]); assert.match((await a.go('GET')).body, /\/screen с/)
+  assert.match((await a.go('POST', '/variant', { about: 'x', ...add('34') })).body.error, /./)
+  for (const [bad, code] of [[{}, 400], [{ ...near, screen: '9999' }, 404], [{ ...near, screen: 'data' }, 404], [{ ...near, screen: '32' }, 409]] as const) assert.equal((await a.go('POST', '/screen', bad)).status, code, JSON.stringify(bad))
+  assert.equal((await a.go('POST', '/screen', near)).status, 200); assert.equal((await a.go('POST', '/screen', near)).status, 409)
+  // до решения чужие файлы закрыты, одна сверка с процессом вопрос не заменяет
+  assert.equal((await a.go('GET', '/file/34/screen.tsx')).status, 403); await a.go('POST', '/process', { fits: true, why: 'x' }); assert.match((await a.go('POST', '/variant', { about: 'x', ...add('32') })).body.error, /осталось: 1/)
+  assert.equal((await s.call('vitaly', 'POST', `/api/fixes/${a.id}/questions/${(await q(a.id)).id}`, { answer: 'with' })).status, 403); assert.equal((await reply(a.id, (await q(a.id)).id, 'да')).status, 400)
+  // передумали: прежнее обсуждение закрылось, открылось новое
+  await reply(a.id, (await q(a.id)).id, 'apart'); const first = (await q(a.id)).mark; await reply(a.id, (await q(a.id)).id, 'with'); const k = (await q(a.id)).mark
+  assert.ok(note(first).resolved_at); assert.match(note(k).text, new RegExp(`правка З-${a.id}, экран №32[\\s\\S]*Открывать с этим размером`)); assert.equal(note(k).author, 'maxim')
+  assert.deepEqual((note(talk) as any).fixes[0].also, [{ screen: '34', answer: 'with', note: k }]); assert.equal((note(k) as any).fixes[0].id, a.id)
+  assert.equal((await a.go('GET', '/file/34/screen.tsx')).status, 200); assert.equal((await a.go('GET', '/file/35/screen.tsx')).status, 403); assert.equal((await a.go('GET', '/answers')).body.questions[0].means, 'Поправить вместе')
+  const sent = await a.go('POST', '/variant', { about: 'Размер идёт дальше', files: { ...add('32').files, ...add('34').files } }); assert.equal(sent.status, 200, JSON.stringify(sent.body)); assert.equal((await reply(a.id, (await q(a.id)).id, 'no')).status, 409)
+  const ok = await s.call('maxim', 'POST', `/api/fixes/${a.id}/accept`, {}); assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.match(src('34'), /вместе/); assert.deepEqual(ok.body.closed, [talk, k])
+  const back = await s.call('maxim', 'POST', `/api/fixes/${a.id}/back`, {}); assert.equal(back.status, 200, JSON.stringify(back.body)); assert.equal(src('34'), was); assert.ok(note(k).resolved_at); assert.ok(!note(talk).resolved_at)
+  // отдельно: файлы закрыты, обсуждение ждёт своей правки. Отменили правку: закрылось и оно
+  const b = await start(); await b.go('POST', '/screen', near); assert.equal((await b.go('POST', '/process', { fits: true, why: 'x' })).status, 200); await reply(b.id, (await q(b.id)).id, 'apart'); const m = (await q(b.id)).mark
+  assert.equal((await b.go('POST', '/variant', { about: 'x', ...add('34') })).status, 403); assert.equal((await b.go('POST', '/variant', { about: 'x', ...add('32') })).status, 200); assert.ok(!note(m).resolved_at)
+  await s.call('maxim', 'POST', `/api/fixes/${b.id}/drop`, {}); assert.ok(note(m).resolved_at)
+  // не трогать: обсуждения нет
+  const c = await start(); await c.go('POST', '/screen', near); await reply(c.id, (await q(c.id)).id, 'no'); assert.equal((await q(c.id)).mark, null); await s.call('maxim', 'POST', `/api/fixes/${c.id}/drop`, {})
+})

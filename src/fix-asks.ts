@@ -10,6 +10,8 @@ import { text } from './web.ts'
 type Row = Record<string, any>
 /** Что делать, если правка расходится с бизнес-процессом. */
 const WAYS: Record<string, string> = { scheme: 'Сначала поправить бизнес-процесс', mark: 'Править экран, на процессе оставить пометку' }
+/** Правка задела другой экран: что с ним делать. */
+const NEAR: Record<string, string> = { with: 'Поправить вместе', apart: 'Поправим отдельно, обсуждение останется', no: 'Не трогать' }
 const flat = (s: string) => s.replace(/\s+/g, ' ').trim()
 
 /** Вопросы агента и сверка с бизнес-процессом. Пока человек не ответил, вариант не принимаем. */
@@ -30,7 +32,7 @@ export class Asks {
     const list = Array.isArray(p.questions) ? p.questions : []
     if (!list.length || list.length > 10) throw new AppError(400, 'questions: от 1 до 10 вопросов [{ "text": "…", "options": ["…", "…"] }]')
     if (this.rows(r.id).length + list.length > 40) throw new AppError(429, 'Слишком много вопросов: сделайте вариант по тому, что уже ясно')
-    const linked = this.fixes.notes(r.id).map((n) => n.id as number)
+    const linked = this.fixes.notes(r.id).filter((n) => n.screen_id === r.screen_id).map((n) => n.id as number)
     const ready = list.map((q: Row) => {
       const options = Array.isArray(q?.options) ? q.options.slice(0, 6).map((x: unknown) => clean(text(x, 'options', 300))) : []
       if (q.note !== undefined && !linked.includes(Number(q.note))) throw new AppError(400, `note: одно из обсуждений этой правки: ${linked.join(', ') || 'их нет'}`)
@@ -40,6 +42,19 @@ export class Asks {
     this.stop(r, `Есть вопросы: ${ready.length}`, ready.map((q) => q.text).join('\n'))
     return { ok: true, message: 'Вопросы у человека. Ответы: GET /answers. Долго ждать не нужно: скажите человеку, что ждёте ответа, и остановитесь.' }
   }
+  /** Правка задевает другой экран: агент предлагает, решает человек. До решения чужие файлы закрыты. */
+  near(r: Row, p: { screen?: unknown; why?: unknown; suggest?: unknown }) {
+    const id = text(p.screen, 'screen, номер экрана', 20).replace(/^№/, ''), why = clean(text(p.why, 'why, чем правка его задевает', 1000)), suggest = clean(text(p.suggest, 'suggest, что там поправить', 1000))
+    if (!/^\d/.test(id) || !this.core.listScreens().some((s) => s.id === id && !s.skip) || !this.fixes.pieces.current(id, true)) throw new AppError(404, `Экрана №${id} в прототипе нет`)
+    if (this.fixes.scope(r).includes(id)) throw new AppError(409, `Экран №${id} уже можно менять в этой правке`)
+    if (this.rows(r.id).some((q) => q.kind === 'screen' && q.node === id)) throw new AppError(409, `Про экран №${id} уже спрашивали. Ответ: GET /answers`)
+    if (this.rows(r.id).filter((q) => q.kind === 'screen').length >= 10) throw new AppError(429, 'Слишком много экранов для одной правки: предложите отдельную')
+    this.db.prepare("INSERT INTO fix_questions(fix_id, kind, text, options, node, suggest, at) VALUES (?,'screen',?,'[]',?,?,?)").run(r.id, why, id, suggest, this.core.now())
+    this.stop(r, `Задевает экран №${id}`, `${why}\nПредлагает: ${suggest}`)
+    return { ok: true, message: 'Решает человек. Ответ: GET /answers. with: файлы этого экрана откроются, пришлите их вместе с вариантом. apart и no: этот экран не меняйте.' }
+  }
+  /** Экраны, которые человек разрешил поправить вместе. */
+  allowed(fix: number) { return this.rows(fix).filter((q) => q.kind === 'screen' && q.answer === 'with').map((q) => q.node as string) }
   /** Сверка: не противоречит процессу или расходится с ним. Расходится: решает человек. */
   check(r: Row, p: { fits?: unknown; process?: unknown; step?: unknown; node?: unknown; why?: unknown; suggest?: unknown }) {
     if (typeof p.fits !== 'boolean') throw new AppError(400, 'fits: true, правка не противоречит процессу, или false, расходится с ним')
@@ -78,13 +93,13 @@ export class Asks {
   }
   answers(r: Row) {
     const l = this.rows(r.id).filter((q) => q.kind !== 'fits')
-    return { waiting: l.filter((q) => !q.answer).length, questions: l.map((q) => ({ id: q.id, kind: q.kind, text: q.text, answer: q.answer, ...(q.kind === 'process' ? { process: q.process, means: WAYS[q.answer] ?? null } : {}) })) }
+    return { waiting: l.filter((q) => !q.answer).length, questions: l.map((q) => ({ id: q.id, kind: q.kind, text: q.text, answer: q.answer, ...(q.kind === 'process' ? { process: q.process, means: WAYS[q.answer] ?? null } : q.kind === 'screen' ? { screen: q.node, suggest: q.suggest, means: NEAR[q.answer] ?? null } : {}) })) }
   }
   /** Можно ли уже присылать вариант. */
   ready(r: Row) {
     const l = this.rows(r.id), open = l.filter((q) => !q.answer).length
     if (open) throw new AppError(409, `Сначала нужны ответы человека, осталось: ${open}. Посмотреть: GET /answers`)
-    if (!l.some((q) => q.kind !== 'ask') && this.processes(r).length) throw new AppError(409, 'Сначала сверьте правку с бизнес-процессом: POST /process с {"fits": true, "why": "…"} или {"fits": false, …}')
+    if (!l.some((q) => q.kind === 'fits' || q.kind === 'process') && this.processes(r).length) throw new AppError(409, 'Сначала сверьте правку с бизнес-процессом: POST /process с {"fits": true, "why": "…"} или {"fits": false, …}')
     const need = l.find((q) => q.kind === 'process' && q.answer === 'scheme' && !q.draft)
     if (need) throw new AppError(409, `Человек решил сначала поправить процесс ${need.process}: пришлите черновик, POST /scheme`)
   }
@@ -113,7 +128,7 @@ export class Asks {
       const root = q.note_id ? (this.db.prepare('SELECT author, resolved_at FROM notes WHERE id = ?').get(q.note_id) as Row | undefined) : undefined
       const d = q.draft ? (this.db.prepare('SELECT status FROM scheme_versions WHERE id = ?').get(q.draft) as Row | undefined) : undefined, seen = q.asked ? (this.db.prepare('SELECT author FROM notes WHERE id = ?').get(q.asked) as Row | undefined) : undefined
       const replies = seen ? (this.db.prepare("SELECT author, text FROM notes WHERE parent_id = ? AND id > ? AND author <> ? AND text <> '' ORDER BY id").all(q.note_id, q.asked, seen.author) as Row[]).map((n) => ({ author: n.author as string, text: n.text as string })) : []
-      return { id: q.id, kind: q.kind, text: q.text, options: JSON.parse(q.options) as string[], answer: q.answer as string | null, by: q.by, process: q.process, step: q.step, suggest: q.suggest, draft: q.draft ? { id: q.draft, status: d?.status ?? 'no' } : null, mark: q.mark, note: root ? q.note_id : null, author: root?.author ?? null, asked: q.asked, replies }
+      return { id: q.id, kind: q.kind, text: q.text, options: JSON.parse(q.options) as string[], answer: q.answer as string | null, by: q.by, screen: q.kind === 'screen' ? q.node : null, process: q.process, step: q.step, suggest: q.suggest, draft: q.draft ? { id: q.draft, status: d?.status ?? 'no' } : null, mark: q.mark, note: root ? q.note_id : null, author: root?.author ?? null, asked: q.asked, replies }
     })
   }
   private one(fix: number, id: number) { const q = this.db.prepare('SELECT * FROM fix_questions WHERE id = ? AND fix_id = ?').get(id, fix) as Row | undefined; if (!q || q.kind === 'fits') throw new AppError(404, 'Такого вопроса нет'); return q }
@@ -122,17 +137,29 @@ export class Asks {
     const r = this.fixes.row(fix), q = this.one(fix, id)
     must(me, q.kind === 'process' ? 'decide' : 'fix')
     if (!['wait', 'work', 'sent'].includes(r.state)) throw new AppError(409, 'Правка закрыта')
-    if (q.kind === 'ask' && q.answer && r.state === 'sent') throw new AppError(409, 'Вариант уже готов: нажмите «Поправить ещё»')
+    if (q.kind !== 'process' && q.answer && r.state === 'sent') throw new AppError(409, 'Вариант уже готов: нажмите «Поправить ещё»')
     const t = text(v, 'Ответ', 2000)
     if (q.kind === 'process' && !WAYS[t]) throw new AppError(400, 'answer: scheme, сначала процесс, или mark, править экран и оставить пометку')
+    if (q.kind === 'screen' && !NEAR[t]) throw new AppError(400, 'answer: with, поправить вместе, apart, отдельно, или no, не трогать')
+    const said = q.kind === 'process' ? WAYS[t] : q.kind === 'screen' ? NEAR[t] : null
     this.core.tx(() => {
+      if (q.kind === 'screen' && t !== q.answer) this.place(me, r, q, t)
       this.set(id, { answer: t, by: me.id, done_at: this.core.now() })
-      this.core.log(me, 'fix_answer', r.screen_id, { fix_id: fix, text: (WAYS[t] ?? t).slice(0, 200) })
+      this.core.log(me, 'fix_answer', r.screen_id, { fix_id: fix, text: (said ?? t).slice(0, 200) })
     })
     const left = this.rows(fix).filter((x) => !x.answer).length
-    this.fixes.event(fix, { kind: 'answer', title: q.kind === 'process' ? `${me.name}: ${WAYS[t].toLowerCase()}` : `${me.name} ответил(а)`, text: q.kind === 'process' ? '' : `${q.text}\n${t}`, own: true })
+    this.fixes.event(fix, { kind: 'answer', title: said ? `${me.name}: ${q.kind === 'screen' ? `экран №${q.node}, ` : ''}${said.toLowerCase()}` : `${me.name} ответил(а)`, text: said ? '' : `${q.text}\n${t}`, own: true })
     return { ok: true, left }
   }
+  /** След на задетом экране: обсуждение со ссылкой на правку. Правим вместе: оно закроется после «Принять». */
+  private place(me: User, r: Row, q: Row, t: string) {
+    if (q.mark) { this.db.prepare('DELETE FROM fix_notes WHERE fix_id = ? AND note_id = ?').run(r.id, q.mark); this.shut(me, q.mark) }
+    if (q.answer === 'with') this.fixes.forget(r.id, q.node)
+    const note = t === 'no' ? null : this.core.addNote(me, q.node, `Этот экран задела правка З-${r.id}${r.screen_id ? `, экран №${r.screen_id}` : ''}: ${q.text}\nЧто поправить здесь: ${q.suggest}`, [], null, undefined, undefined, { kind: 'fix' }).note_id as number
+    if (note && t === 'with') this.db.prepare('INSERT INTO fix_notes(note_id, fix_id) VALUES (?,?)').run(note, r.id)
+    this.db.prepare('UPDATE fix_questions SET mark = ? WHERE id = ?').run(note, q.id)
+  }
+  private shut(me: User, note: number) { const n = this.db.prepare('SELECT author, resolved_at FROM notes WHERE id = ?').get(note) as Row | undefined; if (n && !n.resolved_at && (me.canVote || n.author === me.id)) this.core.closeNotes(me, [note], { reason: 'old' }) }
   /** Переспросить автора замечания: вопросы уходят в его же обсуждение от имени человека. */
   forward(me: User, fix: number, p: { ids?: unknown; text?: unknown }) {
     if (!me.human) throw new AppError(403, 'Спрашивает человек')
@@ -170,13 +197,13 @@ export class Asks {
   /** Вернули как было: расхождения больше нет, пометку закрываем. */
   unmark(me: User, fix: number) {
     for (const q of this.rows(fix).filter((x) => x.mark)) {
-      const n = this.db.prepare('SELECT resolved_at FROM notes WHERE id = ?').get(q.mark) as Row | undefined
-      if (n && !n.resolved_at) this.core.closeNotes(me, [q.mark], { reason: 'old' })
-      this.set(q.id, { mark: null })
+      this.shut(me, q.mark)
+      // у соседнего экрана ссылка на обсуждение остаётся: видно, чем кончилось
+      if (q.kind === 'process') this.set(q.id, { mark: null })
     }
   }
   /** Где экран расходится с процессом прямо сейчас: пометка на схеме ещё открыта. */
   off(screen: string) {
-    return (this.db.prepare('SELECT q.process, q.step, q.text, q.mark note_id FROM fix_questions q JOIN fixes f ON f.id = q.fix_id JOIN notes n ON n.id = q.mark WHERE f.screen_id = ? AND n.resolved_at IS NULL ORDER BY q.id').all(screen) as Row[]).map((x) => ({ ...x, path: this.core.schemeLink(x.note_id)?.path ?? null }))
+    return (this.db.prepare('SELECT q.process, q.step, q.text, q.mark note_id FROM fix_questions q JOIN fixes f ON f.id = q.fix_id JOIN notes n ON n.id = q.mark WHERE q.process IS NOT NULL AND f.screen_id = ? AND n.resolved_at IS NULL ORDER BY q.id').all(screen) as Row[]).map((x) => ({ ...x, path: this.core.schemeLink(x.note_id)?.path ?? null }))
   }
 }
