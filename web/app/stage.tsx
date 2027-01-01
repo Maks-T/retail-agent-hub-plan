@@ -9,7 +9,7 @@ import { Board, type Face, type Pin, type Spot, type Tool, undoable, useUndo } f
 import { demoPort } from './demo-link'
 import { Composer } from './talk'
 
-export const DEVICES = { phone: [390, 844, 'Телефон', Smartphone], tablet: [1180, 820, 'Планшет', Tablet], desktop: [1440, 900, 'Компьютер', Monitor] } as const
+export const DEVICES = { phone: [390, 844, 'Телефон', Smartphone], tablet: [820, 1180, 'Планшет', Tablet], desktop: [1440, 900, 'Компьютер', Monitor] } as const
 export type Device = keyof typeof DEVICES
 type Look = { w: number; h: number; doc: number; top: number; in: { x: number; y: number; w: number; h: number; top: number } | null }
 export type At = { id: string; state: string }
