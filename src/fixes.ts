@@ -250,6 +250,16 @@ export class Fixes {
   }
 
   // ---------- решение человека
+  /** Итог, который увидят в обсуждении. Человек поправит слова агента и до «Принять», и после. */
+  tell(me: User, id: number, v: unknown) {
+    must(me, 'decide')
+    if (!me.human) throw new AppError(403, 'Итог правит человек')
+    const r = this.row(id), t = clean(text(v, 'Что изменилось', 1000))
+    if (!['sent', 'accepted'].includes(r.state)) throw new AppError(409, 'Итог появится вместе с вариантом агента')
+    this.db.prepare('UPDATE fixes SET about = ? WHERE id = ?').run(t, id)
+    this.onChange(id)
+    return { ok: true }
+  }
   again(me: User, id: number, why: unknown) {
     must(me, 'fix')
     const r = this.row(id), t = text(why, 'Что поправить', 2000)

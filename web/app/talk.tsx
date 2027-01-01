@@ -89,9 +89,15 @@ function ToAgent({ n, close }: { n: Note; close: () => void }) {
     {more.length > 0 && <div className="grid gap-2"><b className="text-sm">Сделать заодно</b>{more.slice(0, 19).map((x) => <Check2 key={x.id} label={`К-${x.id}. ${line(x).slice(0, 110)}${line(x).length > 110 ? '…' : ''}`} on={also.includes(x.id)} set={(v) => pick(x, v)} />)}</div>}</Modal>
 }
 const LIVE = ['wait', 'work', 'sent'], FIX: Record<string, [string, 'warn' | 'main' | 'good' | 'plain']> = { wait: ['ждёт агента', 'plain'], work: ['агент работает', 'main'], sent: ['агент прислал, посмотрите', 'warn'], accepted: ['принято', 'good'], back: ['вернули как было', 'warn'], dropped: ['отменена', 'plain'] }
+/** Правка в обсуждении: состояние и итог. Задание агенту здесь не показываем, оно на странице правки. */
 function FixLine({ f }: { f: any }) {
-  const name = useName(), [label, tone] = f.asks && ['wait', 'work'].includes(f.state) ? ['агент спрашивает', 'warn'] : FIX[f.state] ?? [f.state, 'plain'], done = f.state === 'accepted'
-  return <a href={`#/fix/${f.id}`} className={cn('block rounded-xl px-3 py-2 text-sm text-ink no-underline', done ? 'bg-goodbg' : 'bg-soft')}><span className="flex flex-wrap items-center gap-1.5"><Zap className="size-4" aria-hidden /><b>Правка З-{f.id}</b><Badge tone={tone as any}>{label}{done && f.done_by && `: ${name(f.done_by)}`}</Badge></span><span className="mt-0.5 block whitespace-pre-line"><span className="text-mute">Решили: </span>{f.text}</span>{f.about && ['sent', 'accepted'].includes(f.state) && <span className="block"><span className="text-mute">Сделано: </span>{f.about}</span>}</a>
+  const name = useName(), [label, tone] = f.asks && ['wait', 'work'].includes(f.state) ? ['агент спрашивает', 'warn'] : FIX[f.state] ?? [f.state, 'plain'], done = f.state === 'accepted', told = ['sent', 'accepted'].includes(f.state)
+  return <div className={cn('grid gap-1 rounded-xl px-3 py-2 text-sm', done ? 'bg-goodbg' : 'bg-soft')}><span className="flex flex-wrap items-center gap-1.5"><Zap className="size-4" aria-hidden /><b>Правка З-{f.id}</b><Badge tone={tone as any}>{label}{done && f.done_by && `: ${name(f.done_by)}`}</Badge></span>{told && f.about && <p>{f.about}</p>}{told && f.answers.length > 0 && <ul className="m-0 grid list-none gap-0.5 p-0">{f.answers.map((q: any) => <li key={q.text}><span className="text-mute">{q.text} </span>{q.answer}</li>)}</ul>}<a href={`#/fix/${f.id}`} className="justify-self-start font-semibold text-main2 no-underline">Подробнее</a></div>
+}
+/** Видна последняя правка, прежние свёрнуты. */
+function FixLines({ list }: { list: any[] }) {
+  const old = list.slice(0, -1)
+  return <>{old.length > 0 && <details className="text-sm"><summary className="cursor-pointer text-mute">Прежние правки: {old.length}</summary><div className="mt-2 grid gap-2">{old.map((f) => <FixLine key={f.id} f={f} />)}</div></details>}<FixLine f={list.at(-1)} /></>
 }
 /** Ветка: первое сообщение, ответы и поле ответа. */
 export function Thread({ list, open, where, flat }: { list: Note[]; open?: boolean; where?: ReactNode; flat?: boolean }) {
@@ -105,7 +111,7 @@ export function Thread({ list, open, where, flat }: { list: Note[]; open?: boole
     <Message n={root} root={root} me={me} reply={setAnswer} first />
     {more > 0 && !show && <button type="button" onClick={() => setShow(true)} className="justify-self-start pl-10.5 text-[13px] font-semibold text-main2">Показать ещё ответов: {more}</button>}
     {!!seen.length && <div className="grid gap-3 border-l-2 border-line pl-3">{seen.map((n) => <Message key={n.id} n={n} root={root} me={me} reply={setAnswer} />)}</div>}
-    {((root as any).fixes ?? []).map((f: any) => <FixLine key={f.id} f={f} />)}
+    {(root as any).fixes?.length > 0 && <FixLines list={(root as any).fixes} />}
     {answer || open ? <Composer id={`r${root.id}`} auto={!!answer} place={answer && answer.id !== root.id ? `Ответ: ${name(answer.author)}` : 'Ответить'} label="Ответить" cancel={answer ? () => setAnswer(null) : undefined} send={async (text, files) => { await api('POST', `/screens/${encodeURIComponent(root.screen_id)}/notes`, { text, files: files.map((f) => f.sha), reply_to: root.id, ...(answer && answer.id !== root.id ? { quote: answer.id } : {}) }); setAnswer(null); setShow(true); await refresh() }} /> : null}
     <div className="flex flex-wrap items-center gap-1.5">{!answer && !open && <Button size="sm" look="soft" icon={Forward} onClick={() => setAnswer(root)}>Ответить</Button>}
       {closed ? <Button size="sm" icon={History} onClick={() => attempt(async () => { await api('POST', `/notes/${root.id}/resolve`, { resolved: false }); await refresh() })}>Вернуть в открытые</Button> : !root.issue && me.canVote && <Dropdown align="start" items={[...(Object.keys(REASONS) as Reason[]).map((r) => ({ label: REASONS[r], act: () => void end(r) }))]} trigger={<Button size="sm" icon={CheckCircle2}>Закрыть</Button>} />}

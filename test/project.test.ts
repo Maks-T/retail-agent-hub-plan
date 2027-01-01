@@ -8,7 +8,7 @@ import { openDb } from '../src/db.ts'
 import { Hub, restore } from '../src/hub.ts'
 import { applyMove, readMove } from '../src/move.ts'
 import { DEFAULTS } from '../src/project.ts'
-import { schedule, type Work } from '../src/schedule.ts'
+import { plan as plot, schedule, type Work } from '../src/schedule.ts'
 import { type Site, USERS, withTables } from './pieces.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'project-'))
@@ -111,7 +111,9 @@ test('отказы: права, догадки, ручной срок, буду�
   await no('maxim', { op: 'shift', days: 3 }, 409, /Сдвигать нечего/)
   await no('maxim', { op: 'set', stage_id: id, began: '2027-05-01' }, 400, /ещё не наступил/)
   await no('maxim', { op: 'settings', off: ['завтра'] }, 400, /дата вида/)
-  await no('maxim', { op: 'add', title: 'Просто приоритет', hours: 5 }, 400, /только у блока/)
+  await no('maxim', { op: 'settings', week: [0, 0, 0, 0, 0, 0, 0] }, 400, /хотя бы один рабочий/)
+  await no('maxim', { op: 'settings', week: [8, 8] }, 400, /семь чисел/)
+  await no('maxim', { op: 'settings', people: 0 }, 400, /от 1 до 20/)
 })
 
 test('блок 1 внесли в расчёт часами, прототип отмечен отдельно, настройки меняют даты', async () => {
@@ -145,4 +147,28 @@ test('восстановление из хаба: часы, порядок и и
   const out = join(tmp, 'out')
   new Hub(c, out, false).writeAll()
   assert.equal(readFileSync(join(out, 'project.json'), 'utf8'), readFileSync(join(hub, 'project.json'), 'utf8'))
+})
+
+test('мастер: пробный расчёт ничего не сохраняет, часы бывают у любого приоритета, срок сверяется с графиком', async () => {
+  const add = (await plan('maxim', [{ op: 'add', title: 'Из мастера', screens: [], due: '2027-01-11' }])).body.stages.at(-1).stage_id, before = JSON.stringify((await view()).project)
+  const ops = [{ op: 'settings', week: [8, 8, 8, 8, 8, 4, 0], people: 2, k: 1.1 }, { op: 'set', stage_id: add, hours: 30 }, { op: 'baseline' }]
+  const r = await s.call('maxim', 'POST', '/api/plan', { ops, dry_run: true }), x = r.body.stages.find((q: any) => q.stage_id === add)
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.saved, false); assert.ok(x.work.end > '2027-01-11' && x.missed && x.deadline === '2027-01-11')
+  const load = r.body.project.load; assert.ok(load.every((d: any) => d.hours <= d.room + 0.01) && load.some((d: any) => d.hours > 0)); assert.equal(r.body.project.end, load.at(-1).day)
+  assert.equal(JSON.stringify((await view()).project), before)
+  await plan('maxim', ops); const now = await view(); assert.deepEqual([now.project.settings.people, now.project.settings.week[5]], [2, 4])
+  await plan('maxim', [{ op: 'set', stage_id: add, deadline: '2027-12-31' }]); assert.equal((await view()).stages.find((q: any) => q.stage_id === add).missed, false)
+  await plan('maxim', [{ op: 'remove', stage_id: add }])
+})
+
+test('график: без выходных, своя суббота, двое сразу, ожидание чужого блока, часы по дням', () => {
+  const w = (id: number, left: number, after: number[] = []): Work => ({ id, left, fresh: false, done: null, began: null, after }), base = { k: 1, cap: 8, off: [], start: '2027-01-04' }
+  const at = (l: Work[], s: object) => Object.fromEntries([...schedule(l, { ...base, ...s }, '2027-01-07')].map(([id, d]) => [id, d.map((x) => x.slice(8)).join('-')]))
+  // четверг 7 января: по старым правилам суббота и воскресенье пропускаются
+  assert.deepEqual(at([w(1, 24)], {}), { 1: '07-11' })
+  assert.deepEqual(at([w(1, 24)], { week: [8, 8, 8, 8, 8, 8, 8] }), { 1: '07-09' })
+  assert.deepEqual(at([w(1, 24)], { week: [8, 8, 8, 8, 8, 4, 0] }), { 1: '07-11' })
+  assert.deepEqual(at([w(1, 16), w(2, 16), w(3, 8)], { people: 2 }), { 1: '07-08', 2: '07-08', 3: '11-11' })
+  assert.deepEqual(at([w(1, 16), w(2, 8, [1])], { people: 2 }), { 1: '07-08', 2: '11-11' })
+  assert.deepEqual([...plot([w(1, 10)], { ...base, k: 1.1 }, '2027-01-07').days.get(1)!].map(([d, h]) => [d.slice(8), Math.round(h * 10) / 10]), [['07', 8], ['08', 3]])
 })

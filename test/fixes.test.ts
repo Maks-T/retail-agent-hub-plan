@@ -137,6 +137,9 @@ test('обсуждение → агенту: переписка в задани�
   const ok = await s.call('maxim', 'POST', `/api/fixes/${f.id}/accept`, {}); assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.deepEqual(ok.body.closed, [a])
   const n = await seen(a); assert.deepEqual([!!n.resolved_at, n.resolved_by, n.closed_as, n.fixes[0].state, n.fixes[0].about, n.fixes[0].done_by], [true, 'maxim', 'done', 'accepted', 'Выручка зелёная', 'maxim'])
   assert.equal((await seen(c)).resolved_at, null)
+  // итог в обсуждении человек может поправить, заказчик и агент нет
+  for (const who of ['vitaly', 'agent-maxim']) assert.equal((await s.call(who, 'PATCH', `/api/fixes/${f.id}`, { about: 'x' })).status, 403)
+  assert.equal((await s.call('maxim', 'PATCH', `/api/fixes/${f.id}`, { about: ' ' })).status, 400); await s.call('maxim', 'PATCH', `/api/fixes/${f.id}`, { about: 'Выручка теперь зелёная' }); assert.equal((await seen(a)).fixes[0].about, 'Выручка теперь зелёная')
   assert.equal((await make([a])).status, 409)
   assert.equal((await s.call('maxim', 'POST', `/api/fixes/${f.id}/back`, {})).status, 200)
   assert.equal((await seen(a)).resolved_at, null); assert.ok((await seen(b)).resolved_at)

@@ -1,5 +1,5 @@
 import type { Core } from './core.ts'
-import { daysBetween, type Dates, schedule, type Settings, type Work } from './schedule.ts'
+import { daysBetween, type Dates, hoursOn, plan, type Settings, type Work } from './schedule.ts'
 import { AppError, type User } from './types.ts'
 
 type Row = Record<string, any>
@@ -88,9 +88,17 @@ export class Project {
     if (op.cap !== undefined) s.cap = num(op.cap, 'cap, часов в день', 1, 24)
     if (op.start !== undefined) s.start = date(op.start, 'start, начало')
     if (op.off !== undefined) { if (!Array.isArray(op.off) || op.off.length > 100) throw new AppError(400, 'off: список нерабочих дней'); s.off = [...new Set(op.off.map((d: unknown) => date(d, 'Нерабочий день')))].sort() }
+    if (op.week !== undefined) {
+      if (!Array.isArray(op.week) || op.week.length !== 7) throw new AppError(400, 'week: семь чисел, часы с понедельника по воскресенье, 0 это выходной')
+      s.week = op.week.map((h: unknown) => num(h, 'Часов в день', 0, 24)); s.cap = Math.max(...s.week)
+      if (!s.cap) throw new AppError(400, 'Нужен хотя бы один рабочий день')
+    } else if (op.cap !== undefined && s.week) s.week = s.week.map((h) => (h ? s.cap : 0))
+    if (op.people !== undefined) { if (!Number.isInteger(op.people) || op.people < 1 || op.people > 20) throw new AppError(400, 'people: сколько человек работает одновременно, от 1 до 20'); s.people = op.people }
     const old = this.settings
     if (s.k !== old.k) out.push(`запас ×${s.k}`)
-    if (s.cap !== old.cap) out.push(`${String(s.cap).replace('.', ',')} ч в день`)
+    if (JSON.stringify(s.week) !== JSON.stringify(old.week)) out.push(`рабочая неделя: ${s.week!.map((h, i) => h && `${['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'][i]} ${String(h).replace('.', ',')}`).filter(Boolean).join(', ')} ч`)
+    else if (s.cap !== old.cap) out.push(`${String(s.cap).replace('.', ',')} ч в день`)
+    if ((s.people ?? 1) !== (old.people ?? 1)) out.push(`работают одновременно: ${s.people}`)
     if (s.start !== old.start) out.push(`начало ${ru(s.start)}`)
     if (JSON.stringify(s.off) !== JSON.stringify(old.off)) out.push(`нерабочие дни: ${s.off.map(ru).join(', ') || 'только выходные'}`)
     if (out.length) this.store('settings', s)
@@ -106,20 +114,29 @@ export class Project {
   }
 
   private works(): (Work & { title: string; launch: boolean; hours: number })[] {
-    const list = (this.db.prepare('SELECT s.id, s.title, s.done_at, b.launch FROM stages s JOIN blocks b ON b.stage_id = s.id ORDER BY b.launch DESC, s.n').all() as Row[])
+    const list = (this.db.prepare('SELECT s.id, s.title, s.done_at, coalesce(b.launch, 1) launch, b.depends FROM stages s LEFT JOIN blocks b ON b.stage_id = s.id ORDER BY launch DESC, s.n').all() as Row[])
     return list.flatMap((r) => {
       const w = this.row(r.id)
       if (!w || w.hours === null || (w.aside && !r.done_at)) return []
       const end = w.ended ?? (r.done_at ? this.core.plan.day(r.done_at) : null)
       const base = this.base?.dates[r.id]
       const done = r.done_at ? ([w.began ?? (base && base[0] <= end! ? base[0] : end!), end!] as [string, string]) : null
-      return [{ id: r.id, title: r.title, launch: !!r.launch, hours: w.hours, left: w.left ?? w.hours, fresh: w.fresh, began: w.began, done }]
+      return [{ id: r.id, title: r.title, launch: !!r.launch, hours: w.hours, left: w.left ?? w.hours, fresh: w.fresh, began: w.began, done, after: JSON.parse(r.depends ?? '[]') as number[] }]
     })
   }
   /** Даты блоков. Без from считаем от сегодня: незаконченная работа в прошлом стоять не может. */
-  dates(from?: string): Dates {
+  dates(from?: string): Dates { return this.plan(from).dates }
+  private plan(from?: string) {
     const s = this.settings, today = this.core.plan.day(this.core.now())
-    return schedule(this.works(), s, from ?? (today > s.start ? today : s.start))
+    return plan(this.works(), s, from ?? (today > s.start ? today : s.start))
+  }
+  /** Календарь: сколько часов занято и сколько можно занять в каждый день от первого до последнего. */
+  private busy(days: Map<number, [string, number][]>) {
+    const sum = new Map<string, number>(), s = this.settings, round = (x: number) => Math.round(x * 100) / 100
+    for (const l of days.values()) for (const [d, h] of l) sum.set(d, (sum.get(d) ?? 0) + h)
+    const all = [...sum.keys()].sort(), out: { day: string; hours: number; room: number }[] = []
+    if (all.length) for (let t = Date.parse(all[0]); t <= Date.parse(all.at(-1)!) && out.length < 1500; t += 86_400_000) { const d = new Date(t).toISOString().slice(0, 10); out.push({ day: d, hours: round(sum.get(d) ?? 0), room: round(hoursOn(d, s) * (s.people ?? 1)) }) }
+    return out
   }
   launch(d = this.dates()): string | null {
     return this.works().filter((w) => w.launch).reduce<string | null>((a, w) => { const e = d.get(w.id)![1]; return !a || e > a ? e : a }, null)
@@ -127,10 +144,10 @@ export class Project {
   view() {
     const w = this.works()
     if (!w.length) return null
-    const d = this.dates(), launch = this.launch(d), base = this.base
+    const live = this.plan(), d = live.dates, launch = this.launch(d), base = this.base
     const planned = base && w.filter((x) => x.launch).map((x) => base.dates[x.id]?.[1]).filter(Boolean).sort().at(-1)
     const before = w.filter((x) => x.launch && !x.done)
-    return { launch, base_launch: planned || null, lag: launch && planned ? daysBetween(planned, launch) : null, left: Math.round(before.reduce((a, x) => a + x.left, 0) * 100) / 100, hours: Math.round(w.filter((x) => x.launch).reduce((a, x) => a + x.hours, 0) * 100) / 100, base_at: base?.at ?? null, settings: this.settings, moved: this.moved }
+    return { launch, base_launch: planned || null, lag: launch && planned ? daysBetween(planned, launch) : null, left: Math.round(before.reduce((a, x) => a + x.left, 0) * 100) / 100, hours: Math.round(w.filter((x) => x.launch).reduce((a, x) => a + x.hours, 0) * 100) / 100, base_at: base?.at ?? null, settings: this.settings, moved: this.moved, end: [...d.values()].map((x) => x[1]).sort().at(-1) ?? null, load: this.busy(live.days) }
   }
   blockView(id: number, d: Dates) {
     const w = this.row(id)
