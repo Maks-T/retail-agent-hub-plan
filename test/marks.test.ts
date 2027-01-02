@@ -128,6 +128,8 @@ test('plan talks: список, показ без yes, удаление с ко�
   const out = run('remove', String(a), String(c), 'yes'); assert.match(out, /Удалено веток: 2[\s\S]*Копия базы до удаления/)
   assert.deepEqual([note(a), note(c), note(keep).text], [undefined, undefined, 'Нужное'])
   assert.equal(readdirSync(join(tmp, 'backups')).length, 1)
+  // команды держали процесс, за это время сервер закрыл соединения: даём это заметить, иначе следующий запрос уйдёт в закрытое
+  await new Promise((r) => setTimeout(r, 100))
   assert.equal((s.app.core.db.prepare('SELECT count(*) c FROM scheme_shapes').get() as any).c, 0)
 })
 

@@ -44,6 +44,8 @@ export class Core {
   history: History
   decisions: Decisions
   onEvent: (e: Event) => void = () => {}
+  /** Решает не страница, а команда на сервере: так и запишем в ленту. */
+  byCommand = false
   now: () => string = () => new Date().toISOString()
 
   constructor(db: Db, users: User[]) {
@@ -101,6 +103,7 @@ export class Core {
   private pending: Event[] | null = null
 
   log(actor: User, kind: string, screen_id: string | null, data: Record<string, unknown> = {}) {
+    if (this.byCommand) data = { ...data, by_command: true }
     const at = this.now()
     const r = this.db.prepare('INSERT INTO events(at, actor, kind, screen_id, data) VALUES (?,?,?,?,?)').run(at, actor.id, kind, screen_id, JSON.stringify(data))
     this.pending!.push({ id: Number(r.lastInsertRowid), at, actor: actor.id, kind, screen_id, data })
@@ -243,6 +246,7 @@ export class Core {
       kit: s.id === KIT ? null : this.kit(),
       latest_n: history[0]?.n ?? 0,
       actual,
+      agreed: actual ? this.decisions.agreed(actual) : [],
       proposal: this.proposalView(open, actual),
       links: this.links.of(s.id),
       notes: this.notes(s.id),
@@ -597,6 +601,8 @@ export class Core {
       }
       const ed = Number.isInteger(d.n) ? all(e.screen_id).find((x) => x.n === d.n) : undefined
       if (!ed) return e
+      // сняли согласование: содержимое не менялось, сравнивать нечего
+      if (e.kind === 'unaccepted') return e
       const from = this.madeFrom(all(e.screen_id), ed)
       return { ...e, about: { goal: ed.spec.goal, empty: !hasSpec(ed.spec), many: all(e.screen_id).length > 1, first: !from, diff: from ? diffSpec(from.spec, ed.spec) : null, shots: !!from && (from.phone_sha !== ed.phone_sha || from.tablet_sha !== ed.tablet_sha || from.page_sha !== ed.page_sha), piece: from ? from.piece_sha !== ed.piece_sha : !!ed.piece_sha } }
     }

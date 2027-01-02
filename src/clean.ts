@@ -1,5 +1,5 @@
 /** plan screen delete 130 и plan clean 41: убрать тестовое. Запускает только хозяин сервера, на сайте и у агентов этого нет. */
-import { chmodSync, mkdirSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Core } from './core.ts'
 import { isScreen, AppError, SHARED, type User } from './types.ts'
@@ -72,7 +72,10 @@ export function clean(core: Core, me: User, id: string, whole: boolean) {
 export function backup(core: Core, dbPath: string) {
   const dir = join(dirname(dbPath), 'backups')
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const to = join(dir, `plan-${core.now().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}.db`)
+  const name = `plan-${core.now().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}`
+  // две команды в одну секунду: прежнюю копию не затираем
+  let to = join(dir, `${name}.db`)
+  for (let i = 2; existsSync(to); i++) to = join(dir, `${name}-${i}.db`)
   core.db.prepare('VACUUM INTO ?').run(to)
   chmodSync(to, 0o600)
   return to

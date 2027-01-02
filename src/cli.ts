@@ -18,6 +18,7 @@ import { schemeDiff, Schemes } from './schemes.ts'
 import { readTidy, tidy } from './tidy.ts'
 import { FIRST, newPassword, People } from './people.ts'
 import { Providers } from './providers.ts'
+import { can } from './roles.ts'
 import { Secret } from './secret.ts'
 import { Pieces } from './pieces.ts'
 import { Processes } from './processes.ts'
@@ -106,16 +107,27 @@ try {
     const go = sub === 'yes', copy = go ? backup(core, config.dbPath) : '', r = tidy(core, boss(), readTidy(list), console.log, go)
     if (!go) console.log(r.close + r.screens + r.tables ? '\nЭто проверка, ничего не изменилось. Убрать: plan tidy yes' : '\nУбирать нечего')
     else console.log(`\nГотово. Закрыто обсуждений: ${r.close}, удалено экранов: ${r.screens}, таблиц в архиве: ${r.tables}. Закрытые можно открыть снова\nКопия базы до уборки: ${copy}\nВернуть всё, как было (более поздняя работа пропадёт):\nsystemctl stop plan-app && cat ${copy} > ${config.dbPath} && systemctl start plan-app`)
-  } else if (cmd === 'unaccept' && sub) {
-    const core = new Core(db, [...users.values()]), all = [sub, arg, ...rest].filter(Boolean), go = all.at(-1) === 'yes', ids = [...new Set(go ? all.slice(0, -1) : all)], bad: string[] = []
-    if (!ids.length) throw new Error('Перечислите номера: plan unaccept 3 6 9а')
-    for (const id of ids) try { const e = core.decisions.canUnaccept(boss(), id); console.log(`  №${e.screen_id} ${core.screenRow(e.screen_id).title}, редакция ${e.n}`) } catch (e: any) { bad.push(e.message) }
+  } else if ((cmd === 'accept' || cmd === 'unaccept') && sub) {
+    const off = cmd === 'unaccept', core = new Core(db, [...users.values()]), who = users.get(sub), all = [arg, ...rest].filter(Boolean), go = all.at(-1) === 'yes', ids = [...new Set(go ? all.slice(0, -1) : all)], sample = `plan ${cmd} ${boss().id} 3 6 9а`
+    if (!who?.human) throw new Error(`Сначала логин, потом номера: ${sample}\nЛогины: ${[...users.values()].filter((u) => u.human && can(u, 'decide')).map((u) => u.id).join(', ')}`)
+    // согласие заказчика ставит только он сам
+    if (!can(who, 'decide')) throw new Error(`${who.name} не принимает решения, а отмечает согласие. Это можно только под своим входом`)
+    if (!ids.length) throw new Error(`Перечислите номера: ${sample}`)
+    const bad: string[] = [], list = new Map<string, number>()
+    for (const id of ids) try {
+      const e = off ? core.decisions.canUnaccept(who, id) : core.decisions.canAccept(who, id), by = off ? core.decisions.by(e.screen_id, e.n) : null
+      if (by && by !== who.id) throw new Error(`№${e.screen_id}: принял не ${who.name}, а ${users.get(by)?.name ?? by}`)
+      const yes = core.votes(e.id).filter((v) => v.vote === 'yes' && v.user_id !== who.id).map((v) => users.get(v.user_id)?.name ?? v.user_id), no = core.votes(e.id).filter((v) => v.vote === 'no').map((v) => users.get(v.user_id)?.name ?? v.user_id)
+      list.set(e.screen_id, e.id)
+      console.log(`  №${e.screen_id} ${core.screenRow(e.screen_id).title}, редакция ${e.n}${e.skip ? ', не делать' : ''}${off ? '' : `. ${yes.length ? `Согласны: ${yes.join(', ')}` : 'СОГЛАСИЯ НЕТ'}${no.length ? `. ПРОТИВ: ${no.join(', ')}` : ''}`}`)
+    } catch (e: any) { bad.push(e.message) }
     if (bad.length) throw new Error(`\nНичего не изменилось, мешает:\n${bad.map((x) => `  ${x}`).join('\n')}`)
-    if (!go) console.log(`\nЭкранов: ${ids.length}. Это проверка, ничего не изменилось. Снять согласование: plan unaccept ${ids.join(' ')} yes`)
+    if (!go) console.log(`\nЭкранов: ${list.size}, от имени: ${who.name}. Это проверка, ничего не изменилось. ${off ? 'Снять согласование' : 'Принять'}: plan ${cmd} ${who.id} ${[...list.keys()].join(' ')} yes`)
     else {
       const copy = backup(core, config.dbPath)
-      for (const id of ids) core.decisions.unaccept(boss(), id, { why: 'Приняли рано' })
-      console.log(`\nСогласование снято, экранов: ${ids.length}. Они снова ждут решения, ТЗ и обсуждения не изменились\nКопия базы до этого: ${copy}`)
+      core.byCommand = true
+      for (const [id, edition] of list) if (off) core.decisions.unaccept(who, id, { why: 'Приняли рано' }); else core.decisions.accept(who, edition)
+      console.log(`\n${off ? 'Согласование снято' : 'Принято'} от имени: ${who.name}, экранов: ${list.size}. ТЗ и обсуждения не изменились\nКопия базы до этого: ${copy}`)
     }
   } else if (cmd === 'plan') {
     console.log(new Core(db, [...users.values()]).plan.markdown() || 'План пуст')
@@ -201,7 +213,8 @@ try {
   npm run cli -- processes clean           убрать листы «Как в прототипе» и комментарии на них: показать, с yes убрать
   npm run cli -- load [yes]                показать, чьи предложения и голоса заменит папка inbox; с yes занести в платформу файлы из папки inbox хаба: таблицы, ui-kit.html, кусочки pieces/34/…, ТЗ specs/34.json
   npm run cli -- talks А1                  ветки схемы и прототипа: номер, автор, место; talks А1 remove 91 92: что удалится, с yes удалить
-  npm run cli -- unaccept 3 6 9а           снять согласование, экраны снова ждут решения: показать, с yes снять
+  npm run cli -- accept <логин> 3 6 9а     принять экраны от имени того, кто решает: показать, с yes принять
+  npm run cli -- unaccept <логин> 3 6 9а   снять его согласование, экраны снова ждут решения: показать, с yes снять
   npm run cli -- screen delete <номер>     удалить тестовый экран со всем содержимым
   npm run cli -- clean <номер>             очистить обсуждения экрана, ТЗ останется
   npm run cli -- token list                список токенов

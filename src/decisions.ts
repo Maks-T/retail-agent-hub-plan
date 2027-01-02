@@ -1,6 +1,6 @@
 import type { Core } from './core.ts'
 import { can, isBoss, must } from './roles.ts'
-import { emptySpec } from './spec.ts'
+import { emptySpec, hasSpec } from './spec.ts'
 import { AppError, type Edition, type User } from './types.ts'
 
 type Row = Record<string, any>
@@ -57,6 +57,11 @@ export class Decisions {
   by(screen: string, n: number): string | null {
     return (this.db.prepare("SELECT actor FROM events WHERE screen_id = ? AND kind IN ('accepted','reverted') AND json_extract(data, '$.n') = ? ORDER BY id DESC LIMIT 1").get(screen, n) as Row | undefined)?.actor ?? null
   }
+  /** Кто согласен с принятой редакцией: отметившие «хорошо» и тот, кто принял. */
+  agreed(e: Edition): string[] {
+    const by = this.by(e.screen_id, e.n)
+    return [...new Set([...this.core.votes(e.id).filter((v) => v.vote === 'yes').map((v) => v.user_id), ...(by ? [by] : [])])]
+  }
   /** Что действовало: каждая принятая редакция, последняя сверху. */
   history(screen: string) {
     const s = this.core.screenRow(screen)
@@ -107,6 +112,16 @@ export class Decisions {
       return { n: now.n }
     })
   }
+  /** Можно ли принять. Возвращает предложение или объясняет, что мешает. */
+  canAccept(me: User, screen: string): Edition {
+    must(me, 'decide')
+    const s = this.core.screenRow(screen), { actual, open } = this.core.editionsNow(s.id)
+    if (!open) throw new AppError(409, `№${s.id}: ${actual ? 'уже принят' : 'принимать нечего, предложения нет'}`)
+    if (open.spec.ask.length) throw new AppError(409, `№${s.id}: в ТЗ есть вопросы без ответа, ${open.spec.ask.length}`)
+    if (!open.skip && !hasSpec(open.spec)) throw new AppError(409, `№${s.id}: ТЗ пустое`)
+    this.allow(me, open)
+    return open
+  }
   /** Можно ли снять согласование. Возвращает действующую редакцию или объясняет, что мешает. */
   canUnaccept(me: User, screen: string): Edition {
     const s = this.core.screenRow(screen), { actual: now, open } = this.core.editionsNow(s.id)
@@ -131,7 +146,8 @@ export class Decisions {
     }
     if (bare) {
       if (now) this.db.prepare("UPDATE editions SET status = 'replaced' WHERE id = ?").run(now.id)
-      add(now, 'accepted', bare, me.id, why)
+      const id = add(now, 'accepted', bare, me.id, why)
+      if (now) this.db.prepare('INSERT INTO votes SELECT ?, user_id, vote, reason, at FROM votes WHERE edition_id = ?').run(id, now.id)
       this.core.log(me, 'accepted', s.id, { n, skip: false, was: now?.n ?? null, fix: true })
     }
     if (open) {

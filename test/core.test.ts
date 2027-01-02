@@ -64,18 +64,31 @@ test('снять согласование: та же редакция снова
   assert.throws(() => off('maxim', {}), err(400, /Почему/))
   assert.throws(() => off('maxim', { why: 'x', base_n: 9 }), err(409, /изменился/))
   core.setDev(u('maxim'), '41', 'doing')
+  assert.deepEqual(core.getScreen('41').agreed.sort(), ['maxim', 'vitaly'])
   assert.throws(() => off('maxim'), err(409, /в разработке/))
   core.setDev(u('maxim'), '41', 'none')
   assert.deepEqual(off('maxim'), { n: 1 })
+  assert.deepEqual(core.getScreen('41').agreed, [])
   const s = core.getScreen('41')
   assert.deepEqual([s.actual, s.proposal!.n, s.proposal!.spec.goal, s.proposal!.votes.map((v) => v.user_id)], [null, 1, 'Закрыть заказ', ['vitaly']])
   assert.equal(core.decisions.history('41').length, 0)
+  // в ленте нет «Было и стало»: ТЗ не менялось
+  const e2 = core.news({}) as any, last = (e2.items ?? e2).find((x: any) => x.kind === 'unaccepted')
+  assert.deepEqual([last.data.n, last.about], [1, undefined])
   // принять можно снова, а после второй редакции возвращают уже из истории
   assert.equal(core.vote(u('maxim'), e, 'yes').accepted, true)
   const p = core.propose(u('agent-maxim'), '41', { base_n: 1, spec: { goal: 'Иначе' }, why: 'x' })
   assert.throws(() => off('maxim'), err(409, /новое предложение/))
   core.decisions.accept(u('maxim'), p.edition_id!)
   assert.throws(() => off('maxim'), err(409, /Истории/))
+})
+
+test('поменялся только кусочек прототипа: кто согласен с принятым ТЗ, не теряется', () => {
+  const { core, u, e } = make()
+  acceptAll(core, e)
+  core.tx(() => core.decisions.patch(u('andrey'), '41', 'a'.repeat(64), null, 'Правка'))
+  const s = core.getScreen('41')
+  assert.deepEqual([s.actual!.n, s.agreed.sort()], [2, ['andrey', 'maxim', 'vitaly']])
 })
 
 test('про деньги и правила решает архитектор', () => {

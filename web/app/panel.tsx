@@ -135,6 +135,11 @@ function Old({ e, now }: { e: any; now: any }) {
   return <div className="mt-2 grid gap-2 rounded-xl bg-soft p-3 text-sm">{FIELDS.map(([f, t]) => { const l = list(e.spec[f]), n = now && now.id !== e.id ? list(now.spec[f]) : l; return l.length > 0 && <div key={f}><b>{t}</b><ul className="m-0 pl-4">{l.map((x) => <li key={x} className={cn(!n.includes(x) && 'bg-goodbg')}>{x}</li>)}</ul></div> })}{e.piece_sha && <small className="text-mute">Вместе с экраном прототипа</small>}</div>
 }
 
+/** Кто согласовал действующую редакцию: строка с лицами над «Принято». */
+function Agreed({ ids }: { ids: string[] }) {
+  const user = useUser(), name = useName()
+  return ids.length ? <ul aria-label="Кто согласовал" className="m-0 mb-2.5 flex list-none flex-wrap items-center gap-x-4 gap-y-1.5 p-0 text-sm"><li className="text-mute">Согласовали:</li>{ids.map((x) => <li key={x} className="flex items-center gap-1.5"><Face who={user(x)} size={22} />{name(x)}</li>)}</ul> : null
+}
 /** Кто уже отметил «хорошо»: лица рядом с названием экрана. Тесно: size 0, только палец. */
 export function Likes({ s, size = 18 }: { s: Screen | undefined; size?: number }) {
   const user = useUser(), l = likes(s), who = l.map((x) => user(x)?.name).join(', ')
@@ -157,6 +162,7 @@ function Footer({ s, next, order, move }: { s: any; next?: string; order: string
   const more: Item[] = [boss && { label: p?.money ? 'Снять «про деньги и правила»' : 'Пометить «про деньги и правила»', icon: BadgeRussianRuble, act: () => attempt(async () => { await api('POST', `/editions/${p.id}/money`, { on: !p.money }); await refresh() }) }, boss && { label: 'Отклонить предложение', icon: X, bad: true, act: () => attempt(async () => { const why = await ask({ title: 'Отклонить предложение?', input: { label: 'Почему', need: true }, yes: 'Отклонить', bad: true }); if (!why) return; await api('POST', `/editions/${p.id}/reject`, { reason: why }); await refresh(); toast('Предложение отклонено, действует прежнее') }) }]
   return <div className="shrink-0 border-t border-line px-4 py-3">
     {p && !p.blocked && <Said p={p} />}
+    {!p && s.actual && <Agreed ids={s.agreed} />}
     {!p ? <div className="flex items-center gap-2">{s.actual ? <span className="flex flex-1 items-center gap-2 text-sm font-semibold text-good"><Check className="size-4" />Принято, редакция {s.actual.n}</span> : <span className="flex-1 text-sm text-mute">Принимать пока нечего</span>}{waiting ? <Button look="main" onClick={() => move(waiting)}>Следующий<ChevronRight /></Button> : next && <Button onClick={() => move(next)}>Дальше<ChevronRight /></Button>}<IconButton label="Замечание" icon={MessageSquareWarning} size="icon" look="plain" onClick={() => query({ panel: 'talk' })} /></div>
       : p.blocked ? <Note tone="warn" icon={CircleHelp}>Принять нельзя: {s.proposal.spec.ask.length ? `сначала ответьте на вопросы, их ${s.proposal.spec.ask.length}` : 'ТЗ пустое'}</Note>
       : <div className="flex gap-2"><Button look="main" size="lg" className="min-w-0 flex-1 px-3" icon={boss ? Check : ThumbsUp} busy={busy} disabled={!me.canVote || (!boss && mine?.vote === 'yes')} onClick={say}>{boss ? 'Принять' : mine?.vote === 'yes' ? 'Вы отметили: хорошо' : 'Всё хорошо'}{waiting && !mine ? ', дальше' : ''}</Button><Button size="lg" look="bad" className="px-3" icon={MessageSquareWarning} onClick={() => (boss ? query({ panel: 'talk' }) : setNo(true))}>Замечание</Button>{boss && <Dropdown side="top" items={more} trigger={<IconButton label="Ещё действия с предложением" icon={MoreHorizontal} size="icon" look="plain" className="h-11 w-9" />} />}</div>}

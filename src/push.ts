@@ -85,7 +85,7 @@ const TEXT: Record<string, (d: any) => string> = {
 }
 
 /** Событие словами: одна фраза для уведомления и для «Нового». */
-export const eventText = (kind: string, data: unknown) => (TEXT[kind] ?? (() => 'новое событие'))(data)
+export const eventText = (kind: string, data: unknown) => (TEXT[kind] ?? (() => 'новое событие'))(data) + ((data as { by_command?: boolean } | null)?.by_command ? ' (командой на сервере)' : '')
 
 export class Push {
   core: Core
