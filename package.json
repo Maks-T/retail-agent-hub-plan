@@ -1,6 +1,6 @@
 {
   "name": "retail-agent-hub-plan",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "private": true,
   "description": "Актуальные ТЗ по экранам: редакции, обсуждение, согласование",
   "type": "module",
@@ -13,7 +13,7 @@
     "test": "node --test test/*.test.ts",
     "web": "node web/build.mjs"
   },
-  "released": "2027-01-01T20:58:12.000Z",
+  "released": "2027-01-02T18:42:30.000Z",
   "dependencies": {
     "@babel/parser": "8.1.9",
     "esbuild": "0.28.2",
