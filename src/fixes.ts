@@ -3,6 +3,7 @@ import type { Builds } from './builds.ts'
 import type { Core } from './core.ts'
 import { clean, diff } from './diff.ts'
 import type { Asks } from './fix-asks.ts'
+import { FixSpecs } from './fix-specs.ts'
 import type { PieceFiles, Pieces } from './pieces.ts'
 import { PieceError } from './pieces.ts'
 import type { Processes } from './processes.ts'
@@ -30,6 +31,7 @@ export class Fixes {
   processes: Processes
   /** Вопросы агента и сверка с процессом: подключает Asks. */
   asks!: Asks
+  specs = new FixSpecs(this)
   /** Кто смотрит страницу, узнаёт сразу. */
   onChange: (id: number) => void = () => {}
   constructor(core: Core, pieces: Pieces, builds: Builds, processes: Processes) { this.core = core; this.pieces = pieces; this.builds = builds; this.processes = processes }
@@ -41,7 +43,7 @@ export class Fixes {
     return r
   }
   private changes(r: Row): Record<string, Change> { return JSON.parse(r.files ?? '{}') }
-  private round(id: number) { return ((this.db.prepare('SELECT max(round) m FROM fix_events WHERE fix_id = ?').get(id) as Row).m ?? 1) as number }
+  round(id: number) { return ((this.db.prepare('SELECT max(round) m FROM fix_events WHERE fix_id = ?').get(id) as Row).m ?? 1) as number }
   /** Шаг работы. own: это платформа видела сама, остальное прислал агент. */
   /** Последнее обращение агента по ссылке. После перезапуска берём его последний шаг. */
   private contact = new Map<number, number>()
@@ -163,11 +165,11 @@ export class Fixes {
     return [...own.filter((id) => isScreen(id)), KIT, APP, DATA].filter((id) => id === r.screen_id || this.pieces.current(id, true))
   }
   /** Соседний экран передумали менять: присланное для него убираем. */
-  forget(id: number, piece: string) { const ch = this.changes(this.row(id)); if (!ch[piece]) return; delete ch[piece]; this.db.prepare('UPDATE fixes SET files = ? WHERE id = ?').run(JSON.stringify(ch), id) }
+  forget(id: number, piece: string) { this.specs.forget(id, piece); const ch = this.changes(this.row(id)); if (!ch[piece]) return; delete ch[piece]; this.db.prepare('UPDATE fixes SET files = ? WHERE id = ?').run(JSON.stringify(ch), id) }
   view(me: User, id: number) {
     const r = this.row(id), l = this.live(id), code = !isGuest(me), ch = this.changes(r)
     return {
-      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, notes: this.notes(id).map((n) => ({ id: n.id, screen: n.screen_id, text: n.text, author: n.author, open: !n.resolved_at })), questions: this.asks.view(id), ...this.pulse(id), agent: this.agent(id, r.author), build: r.build, done_by: r.done_by, done_at: r.done_at,
+      id: r.id, screen_id: r.screen_id, process: r.process, state: r.state as FixState, label: LABEL[r.state as FixState], text: r.text, place: r.place && JSON.parse(r.place), author: r.author, at: r.at, kind: r.kind, about: r.about, notes: this.notes(id).map((n) => ({ id: n.id, screen: n.screen_id, text: n.text, author: n.author, open: !n.resolved_at })), questions: this.asks.view(id), specs: this.specs.view(id), ...this.pulse(id), agent: this.agent(id, r.author), build: r.build, done_by: r.done_by, done_at: r.done_at,
       shots: JSON.parse(r.shot ?? '[]').map((s: string) => this.core.file(s)), after: (JSON.parse(r.editions ?? 'null')?.build ?? null) as number | null,
       link: l ? { expires: l.expires, opened: l.opened } : null, round: this.round(id),
       events: (this.db.prepare('SELECT * FROM fix_events WHERE fix_id = ? ORDER BY id').all(id) as Row[]).map(({ fix_id: _, ...e }) => ({ ...e, own: !!e.own })),
@@ -231,7 +233,7 @@ export class Fixes {
     return { ok: true }
   }
   /** Вариант от агента: те же проверки, что у обычного кусочка, и пробная сборка. В прототип ничего не попадает. */
-  async send(r: Row, p: { files?: unknown; edits?: unknown; about?: unknown }) {
+  async send(r: Row, p: { files?: unknown; edits?: unknown; spec?: unknown; about?: unknown }) {
     const about = text(p.about, 'about, что изменилось простыми словами', 1000), ok = this.scope(r), was = this.changes(r), next = new Map<string, PieceFiles>(), base: Record<string, string> = {}
     const split = (key: string) => { const i = key.indexOf('/'), id = key.slice(0, i); if (i < 1 || !ok.includes(id)) throw new AppError(403, `«${key.slice(0, 80)}»: можно менять только ${ok.map((x) => `${x}/`).join(', ')}. Правка задевает другой экран: предложите, POST /screen`); return [id, key.slice(i + 1)] as const }
     const open = (id: string) => { if (!next.has(id)) { const cur = this.pieces.current(id, true); base[id] = was[id]?.base ?? cur?.sha ?? ''; next.set(id, new Map(was[id] ? this.pieces.read(was[id].sha) : cur ? this.pieces.read(cur.sha) : [])) } return next.get(id)! }
@@ -239,6 +241,7 @@ export class Fixes {
     if (!p.files && !p.edits) throw new AppError(400, 'Передайте files { "экран/файл": "весь текст" } или edits { "экран/файл": [{ "old": "…", "new": "…" }] }')
     for (const [k, v] of Object.entries((p.files ?? {}) as Row)) { const [id, f] = split(k), o = open(id); next.set(id, this.pieces.put(o, { [f]: v }, false)) }
     for (const [k, v] of Object.entries((p.edits ?? {}) as Row)) { const [id, f] = split(k), o = open(id); if (!Array.isArray(v)) throw new AppError(400, `edits «${k}»: список замен`); next.set(id, this.pieces.edit(o, v.map((e: Row) => ({ ...e, file: f })))) }
+    const spec = this.specs.check(r, p.spec)
     if (r.state === 'wait') this.opened(r)
     this.set(r.id, 'work')
     this.event(r.id, { kind: 'code', title: 'Прислал изменения', text: Object.keys({ ...(p.files as object), ...(p.edits as object) }).join(', '), own: true })
@@ -257,6 +260,7 @@ export class Fixes {
     this.event(r.id, { kind: 'build', title: 'Собрал прототип', text: `Экранов ${n}, без ошибок`, own: true })
     // пока собирали, правку могли отменить или принять
     if (!['wait', 'work', 'sent'].includes(this.row(r.id).state)) throw new AppError(409, 'Правку уже закрыли')
+    this.core.tx(() => this.specs.save(r, spec))
     this.set(r.id, 'sent', { files: JSON.stringify(ch), about: clean(about), editions: JSON.stringify({ build: built.n }) })
     this.event(r.id, { kind: 'sent', title: 'Готово, посмотрите', text: about, own: true })
     this.core.tx(() => this.core.log(this.core.users.get(`agent-${r.author}`) ?? this.core.users.get(r.author)!, 'fix_sent', r.screen_id, { fix_id: r.id, text: r.text.slice(0, 200), about: clean(about).slice(0, 200), to: this.core.deciders().map((u) => u.id) }))
@@ -300,13 +304,13 @@ export class Fixes {
     this.asks.settled(id)
     const ch = this.changes(r), why = `Быстрая правка З-${id}: ${r.text.slice(0, 200)}`
     return this.core.tx(() => {
-      const done = this.apply(me, Object.entries(ch).map(([pid, c]) => [pid, c.base, c.sha]), why)
+      const done = this.apply(me, Object.entries(ch).map(([pid, c]) => [pid, c.base, c.sha]), why), spec = this.specs.apply(me, r, `Правка З-${id}: ${r.about}`)
       this.revokeAll(id)
       this.set(id, 'accepted', { done_by: me.id, done_at: this.core.now(), editions: JSON.stringify({ build: JSON.parse(r.editions).build, done }) })
       this.event(id, { kind: 'accepted', title: `${me.name}: принято`, own: true })
       this.core.log(me, 'fix_accepted', r.screen_id, { fix_id: id, text: r.text.slice(0, 200), screens: this.touched(ch) })
       this.asks.mark(me, r)
-      const wait = done.filter((d) => !d.accepted).map((d) => d.piece)
+      const wait = [...new Set([...done.filter((d) => !d.accepted).map((d) => d.piece), ...spec])]
       return { ok: true, waits: wait, closed: this.closeTalks(me, id) }
     })
   }
@@ -317,9 +321,10 @@ export class Fixes {
     if (r.state !== 'accepted') throw new AppError(409, 'Вернуть можно принятую правку')
     const boss = this.core.users.get(r.done_by)
     if (boss && isBoss(boss) && boss.id !== me.id && !isBoss(me)) throw new AppError(403, 'Это принял архитектор, вернуть может только он')
-    const ch = this.changes(r), t = text(why, 'Почему возвращаем', 1000, false)
+    const ch = this.changes(r), t = text(why, 'Почему возвращаем', 1000, false), note = `Вернули как было, правка З-${id}${t ? `: ${t}` : ''}`
     return this.core.tx(() => {
-      this.apply(me, Object.entries(ch).map(([pid, c]) => [pid, c.sha, c.base]), `Вернули как было, правка З-${id}${t ? `: ${t}` : ''}`)
+      this.apply(me, Object.entries(ch).map(([pid, c]) => [pid, c.sha, c.base]), note)
+      this.specs.apply(me, r, note, true)
       this.openTalks(me, id)
       this.asks.unmark(me, id)
       this.set(id, 'back')

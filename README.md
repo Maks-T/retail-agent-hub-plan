@@ -75,7 +75,7 @@ npm test
 | `src/space.ts` | всё внутри одного проекта: у каждого своя база и папка хаба |
 | `src/roles.ts` | права участников |
 | `src/decisions.ts` | «Принять» и «Вернуть» |
-| `src/fixes.ts`, `src/fix-link.ts` | быстрая правка и ссылка агенту |
+| `src/fixes.ts`, `src/fix-link.ts`, `src/fix-specs.ts` | быстрая правка, ссылка агенту и ТЗ вместе с экраном |
 | `src/demo/`, `src/demo.ts` | демо-сервер: отдельная служба `plan-demo`, правила берёт из `data` прототипа |
 | `src/parts.ts` | части прототипа: включена, позже, скрыта |
 | `src/providers.ts`, `src/limits.ts`, `src/reach.ts`, `src/secret.ts` | сервис ИИ: порядок, ключи, лимиты, проверка адресов, шифрование |

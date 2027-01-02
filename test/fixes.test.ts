@@ -13,7 +13,7 @@ let s: Site, service: ChildProcess
 before(async () => { service = await builder(join(tmp, 'b.sock')); s = await site(join(tmp, 'hub'), join(tmp, 'plan.db'), { buildSocket: join(tmp, 'b.sock') }); await s.fill(); await s.call('maxim', 'POST', '/api/builds', { quiet: true }) })
 after(async () => { service.kill(); await s.app.close(); rmSync(tmp, { recursive: true, force: true }) })
 /** Агент по ссылке: без входа и токена. */
-const link = (url: string) => { const at = url.replace(/^https?:\/\/[^/]+/, s.base); return async (method: string, path = '', body?: unknown) => { const r = await fetch(at + path, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined }); const t = await r.text(); let b: any = t; try { b = JSON.parse(t) } catch {} return { status: r.status, body: b, headers: r.headers } } }
+const link = (url: string) => { const at = url.replace(/^https?:\/\/[^/]+/, s.base); return async (method: string, path = '', body?: unknown) => { const r = await fetch(at + path, { method, headers: body ? { 'content-type': 'application/json' } : undefined, body: body ? JSON.stringify(path === '/variant' ? { spec: {}, ...body } : body) : undefined }); const t = await r.text(); let b: any = t; try { b = JSON.parse(t) } catch {} return { status: r.status, body: b, headers: r.headers } } }
 const state = async (id: number) => (await s.call('maxim', 'GET', `/api/fixes/${id}`)).body
 const css = (id = 'ui-kit') => s.app.pieces.read(s.app.pieces.current(id)!.sha).get(id === 'ui-kit' ? 'kit.css' : 'screen.tsx')!.toString()
 
@@ -52,7 +52,7 @@ test('весь путь: обвёл → ссылка → агент присла
   assert.ok(ok.body.screens.includes('34'))
   let f = await state(made.id)
   assert.equal(f.state, 'sent')
-  assert.deepEqual(f.events.map((e: any) => [e.kind, e.state, e.own]), [['open', 'done', true], ['step', 'done', false], ['code', 'done', true], ['check', 'bad', true], ['code', 'done', true], ['check', 'done', true], ['build', 'done', true], ['sent', 'done', true]])
+  assert.deepEqual(f.events.map((e: any) => [e.kind, e.state, e.own]), [['open', 'done', true], ['step', 'done', false], ['code', 'done', true], ['check', 'bad', true], ['code', 'done', true], ['check', 'done', true], ['build', 'done', true], ['spec', 'done', true], ['sent', 'done', true]])
   assert.match(f.events[1].text, /\[скрыто\]/)
   assert.ok(f.diff[0].hunks[0].lines.some((l: any) => l.t === '+' && /99px/.test(l.s)))
   assert.ok(f.after > build)
@@ -241,4 +241,33 @@ test('«работает» только когда агент на связи: �
 test('в задании видно, какое окно было открыто под отметкой', async () => {
   const b = s.app.spaces.get('main')!.builds.last()!.n, f = (await s.call('maxim', 'POST', '/api/fixes', { screen_id: '32', text: 'Тут', place: { build: b, state: Object.keys(JSON.parse(s.app.pieces.read(s.app.pieces.current('32', true)!.sha).get('screen.json')!.toString()).states)[0], x: .5, y: 10.2, view: { layer: 'Выбор', sign: 'a', steps: [{ t: 'Открыть', n: 0 }] } } })).body
   assert.match((await link(f.url)('GET')).body, /Было открыто: «Выбор», нажимали: «Открыть»\./); await s.call('maxim', 'POST', `/api/fixes/${f.id}/drop`, {})
+})
+
+test('ТЗ меняется вместе с экраном: без него вариант не примут, «Принять» делает предложение, возврат возвращает и ТЗ', async () => {
+  const src = () => s.app.pieces.read(s.app.pieces.current('32', true)!.sha).get('screen.tsx')!.toString(), cur = () => { const x = s.app.core.getScreen('32'); return (x.proposal ?? x.actual)! }
+  await s.call('maxim', 'POST', '/api/screens/32/editions', { base_n: await s.latest('32'), spec: { goal: 'Цель', rules: ['Остаётся', 'Уходит'], ask: ['Объединить?'] }, why: 'x' })
+  const f = (await s.call('maxim', 'POST', '/api/fixes', { screen_id: '32', text: 'Объединить' })).body, go = link(f.url), edit = () => ({ about: 'Объединили', files: { '32/screen.tsx': `${src()}\n// тз\n` } })
+  assert.match((await go('GET')).body, /Открытые вопросы:\n- Объединить\?[\s\S]*## ТЗ меняется вместе с экраном/); await go('POST', '/process', { fits: true, why: 'x' })
+  assert.deepEqual((await go('GET', '/spec')).body['32'].rules, ['Остаётся', 'Уходит'])
+  const none = await go('POST', '/variant', { ...edit(), spec: undefined }); assert.equal(none.status, 400); assert.match(none.body.error, /GET \/spec/)
+  for (const [spec, code] of [[{ 34: { goal: 'x' } }, 403], [{ 'ui-kit': { goal: 'x' } }, 403], [{ 32: { rules: 'x' } }, 400], [{ 32: { nope: 'x' } }, 400], [{ 32: { do_not_build: 'x' } }, 400], [[], 400]] as const) assert.equal((await go('POST', '/variant', { ...edit(), spec })).status, code, JSON.stringify(spec))
+  assert.equal((await state(f.id)).specs, null)
+  const ok = await go('POST', '/variant', { ...edit(), spec: { 32: { rules: ['Остаётся', 'Новое'], ask: [], do_not_build: true } } }); assert.equal(ok.status, 200, JSON.stringify(ok.body))
+  // в этом же круге ТЗ второй раз не просим, после «Поправить ещё» просим снова
+  assert.equal((await go('POST', '/variant', { ...edit(), spec: undefined })).status, 200)
+  await s.call('maxim', 'POST', `/api/fixes/${f.id}/again`, { text: 'Делаем' }); assert.equal((await go('POST', '/variant', { ...edit(), spec: undefined })).status, 400)
+  assert.equal((await go('POST', '/variant', { ...edit(), spec: { 32: { do_not_build: false } } })).status, 200)
+  const [x] = (await state(f.id)).specs; assert.deepEqual([x.screen, x.skip, x.changes.map((c: any) => [c.field, c.added, c.removed])], ['32', null, [['rules', ['Новое'], ['Уходит']], ['ask', [], ['Объединить?']]]])
+  assert.deepEqual(cur().spec.ask, ['Объединить?']) // до «Принять» ТЗ прежнее
+  // пока правка жила, человек добавил своё правило: оно цело
+  await s.call('maxim', 'POST', '/api/screens/32/editions', { base_n: await s.latest('32'), spec: { rules: ['Остаётся', 'Уходит', 'Чужое'] }, why: 'x' })
+  const yes = await s.call('maxim', 'POST', `/api/fixes/${f.id}/accept`, {}); assert.equal(yes.status, 200, JSON.stringify(yes.body)); assert.deepEqual(yes.body.waits, ['32'])
+  assert.deepEqual([cur().status, cur().author, cur().spec.rules, cur().spec.ask, cur().spec.goal], ['proposed', 'agent-maxim', ['Остаётся', 'Чужое', 'Новое'], [], 'Цель']); assert.match(cur().why, new RegExp(`З-${f.id}: Объединили`)); assert.match(src(), /\/\/ тз/)
+  const back = await s.call('maxim', 'POST', `/api/fixes/${f.id}/back`, {}); assert.equal(back.status, 200, JSON.stringify(back.body))
+  assert.deepEqual([cur().spec.rules, cur().spec.ask], [['Остаётся', 'Чужое', 'Уходит'], ['Объединить?']]); assert.doesNotMatch(src(), /\/\/ тз/)
+  // одну и ту же фразу поменяли двое: честно говорим, ничего не ложится
+  const g = (await s.call('maxim', 'POST', '/api/fixes', { screen_id: '32', text: 'Цель' })).body, to = link(g.url); await to('POST', '/process', { fits: true, why: 'x' }); await to('POST', '/variant', { ...edit(), spec: { 32: { goal: 'Агент' } } })
+  await s.call('maxim', 'POST', '/api/screens/32/editions', { base_n: await s.latest('32'), spec: { goal: 'Человек' }, why: 'x' })
+  assert.equal((await s.call('maxim', 'POST', `/api/fixes/${g.id}/accept`, {})).status, 409); assert.equal(cur().spec.goal, 'Человек'); assert.doesNotMatch(src(), /\/\/ тз/)
+  await to('POST', '/variant', { ...edit(), spec: { 32: { goal: 'Вместе' } } }); assert.equal((await s.call('maxim', 'POST', `/api/fixes/${g.id}/accept`, {})).status, 200); assert.equal(cur().spec.goal, 'Вместе')
 })

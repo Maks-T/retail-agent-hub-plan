@@ -27,6 +27,8 @@ export const NEW: { table: string; file?: string; sql: string; order?: string }[
   { table: 'fix_questions', file: 'fix-questions.jsonl', sql: 'id INTEGER PRIMARY KEY AUTOINCREMENT, fix_id INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, options TEXT NOT NULL, note_id INTEGER, asked INTEGER, process TEXT, node TEXT, step TEXT, suggest TEXT, draft INTEGER, mark INTEGER, answer TEXT, by TEXT, at TEXT NOT NULL, done_at TEXT' },
   // кто работает над правкой: участник-агент. tool больше не заполняем, старое стираем при запуске
   { table: 'fix_agents', file: 'fix-agents.jsonl', sql: 'fix_id INTEGER PRIMARY KEY, who TEXT, tool TEXT' },
+  // ТЗ, которое меняется вместе с экраном: поля до правки и после
+  { table: 'fix_specs', file: 'fix-specs.jsonl', sql: 'fix_id INTEGER NOT NULL, screen_id TEXT NOT NULL, was TEXT NOT NULL, next TEXT NOT NULL, PRIMARY KEY (fix_id, screen_id)' },
   { table: 'fix_links', sql: 'hash TEXT PRIMARY KEY, fix_id INTEGER NOT NULL, expires TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, by TEXT NOT NULL, opened TEXT' },
   { table: 'fix_events', file: 'fix-events.jsonl', sql: 'id INTEGER PRIMARY KEY AUTOINCREMENT, fix_id INTEGER NOT NULL, round INTEGER NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL DEFAULT \'\', state TEXT NOT NULL, own INTEGER NOT NULL DEFAULT 0' },
   // состав прототипа: части и их состояния
