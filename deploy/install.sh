@@ -193,12 +193,12 @@ fi
 
 cat > /usr/local/bin/plan <<W
 #!/bin/sh
-# plan update: обновить из GitHub. plan load: показать, что изменит папка inbox из хаба, plan load yes: занести. plan tidy: убрать старые обсуждения, сначала показать. plan ai key: ключ помощника. plan password vitaly, plan token add agent-vitaly, plan guide vitaly, plan user add anastasia Анастасия Дизайнер, plan screen delete 130, plan clean 41
+# plan update: обновить из GitHub. plan load: показать, что изменит папка inbox из хаба, plan load yes: занести. plan tidy: убрать старые обсуждения, сначала показать. plan ai key: ключ помощника. plan password vitaly, plan token add agent-vitaly, plan guide vitaly, plan user add anastasia Анастасия Дизайнер, plan screen delete 130, plan clean 41, plan unaccept 3 6: снять согласование, сначала показать
 if [ "\$1" = update ]; then t=\$(mktemp) && cp $APP/deploy/install.sh "\$t" && exec bash "\$t"; fi
 cd $APP || exit 1
 runuser -u plan -- env HOME=$DATA PLAN_ENV=$DATA/app.env $NODE_DIR/bin/node --no-warnings src/cli.ts "\$@" || exit \$?
 # список участников служба читает при запуске, а после удаления заново собирает файлы хаба
-case "\$1" in user|screen|clean|archive|processes|blocks|tidy|ai) [ -z "\$2" ] || systemctl restart plan-app;; talks) for a; do :; done; [ "\$a" != yes ] || systemctl restart plan-app;; esac
+case "\$1" in user|screen|clean|archive|processes|blocks|tidy|ai) [ -z "\$2" ] || systemctl restart plan-app;; talks|unaccept) for a; do :; done; [ "\$a" != yes ] || systemctl restart plan-app;; esac
 W
 chmod 755 /usr/local/bin/plan
 

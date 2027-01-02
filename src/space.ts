@@ -375,11 +375,12 @@ export function createSpace(cfg: Config, db: Db, users: User[], auth: Auth, app:
     if (key === 'POST /accept') return json(res, 200, core.decisions.acceptMany(me, (await body(req)).editions))
     m = p.match(/^\/editions\/(\d+)\/money$/)
     if (m && req.method === 'POST') return json(res, 200, core.decisions.setWeighty(me, Number(m[1]), (await body(req)).on))
-    m = p.match(/^\/screens\/([^/]+)\/(history|revert|back)$/)
+    m = p.match(/^\/screens\/([^/]+)\/(history|revert|unaccept|back)$/)
     if (m) {
       const id = decodeURIComponent(m[1])
       if (m[2] === 'history' && req.method === 'GET') return json(res, 200, core.decisions.history(id))
       if (m[2] === 'revert' && req.method === 'POST') return json(res, 200, core.decisions.revert(me, id, await body(req)))
+      if (m[2] === 'unaccept' && req.method === 'POST') return json(res, 200, core.decisions.unaccept(me, id, await body(req)))
       if (m[2] === 'back' && req.method === 'POST') return json(res, 201, core.decisions.askBack(me, id, await body(req)))
     }
     m = p.match(/^\/editions\/(\d+)\/vote$/)

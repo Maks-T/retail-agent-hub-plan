@@ -93,6 +93,31 @@ export class Decisions {
       return { n, to: old.n, was: now.n }
     })
   }
+  /** Приняли рано, а прежней принятой нет: та же редакция снова ждёт решения. Голос принявшего снимаем, мнения остальных остаются. */
+  unaccept(me: User, screen: string, p: { why?: unknown; base_n?: unknown }) {
+    must(me, 'decide')
+    const why = typeof p.why === 'string' ? p.why.trim() : ''
+    if (!why || why.length > 1000) throw new AppError(400, 'Почему снимаем согласование: от 1 до 1000 знаков')
+    return this.core.tx(() => {
+      const now = this.canUnaccept(me, screen), by = this.by(now.screen_id, now.n)
+      if (p.base_n !== undefined && Number(p.base_n) !== now.n) throw new AppError(409, 'Экран изменился, обновите страницу')
+      this.db.prepare("UPDATE editions SET status = 'proposed', accepted_at = NULL WHERE id = ?").run(now.id)
+      if (by) this.db.prepare('DELETE FROM votes WHERE edition_id = ? AND user_id = ?').run(now.id, by)
+      this.core.log(me, 'unaccepted', now.screen_id, { n: now.n, why })
+      return { n: now.n }
+    })
+  }
+  /** Можно ли снять согласование. Возвращает действующую редакцию или объясняет, что мешает. */
+  canUnaccept(me: User, screen: string): Edition {
+    const s = this.core.screenRow(screen), { actual: now, open } = this.core.editionsNow(s.id)
+    if (!now) throw new AppError(409, `№${s.id}: ещё не принят`)
+    if (open) throw new AppError(409, `№${s.id}: уже есть новое предложение, решите сначала по нему`)
+    if (this.history(s.id).length > 1) throw new AppError(409, `№${s.id}: раньше принимали другую редакцию, её можно вернуть в «Истории»`)
+    if (s.dev !== 'none') throw new AppError(409, `№${s.id}: экран уже в разработке, сначала снимите этот статус`)
+    const boss = this.core.users.get(this.by(s.id, now.n) ?? '')
+    if (((boss && isBoss(boss) && boss.id !== me.id) || this.weighty(now.id)) && !isBoss(me)) throw new AppError(403, 'Это решил архитектор, снять может только он')
+    return now
+  }
   /** Меняется только кусочек прототипа: действующая редакция остаётся действующей, предложение предложением, ТЗ прежнее. */
   patch(me: User, screen: string, bare: string | null, open: string | null, why: string) {
     must(me, 'decide')

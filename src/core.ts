@@ -29,7 +29,7 @@ const text = (v: unknown, name: string, max: number, required = true) => {
 
 /** Все правила платформы. Страницы, API и MCP меняют данные только через этот класс. */
 /** Виды событий в фильтре ленты. */
-const NEWS: Record<string, RegExp> = { decision: /^(accepted|rejected|reverted|money|fix_accepted|fix_back|parts|scheme)$/, spec: /^(screen|screen_deleted|proposed|accepted|rejected|reverted|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk|shots|theme)/, other: /^(plan|table|prototype|views|dev|links|groups)$/ }
+const NEWS: Record<string, RegExp> = { decision: /^(accepted|unaccepted|rejected|reverted|money|fix_accepted|fix_back|parts|scheme)$/, spec: /^(screen|screen_deleted|proposed|accepted|unaccepted|rejected|reverted|vote|vote_back|meta)$/, talk: /^(note|poll|react|issue|talk|shots|theme)/, other: /^(plan|table|prototype|views|dev|links|groups)$/ }
 
 export class Core {
   db: Db

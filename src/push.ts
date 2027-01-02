@@ -65,7 +65,7 @@ const TEXT: Record<string, (d: any) => string> = {
   screen: () => 'новый экран', meta: () => 'изменены название, группа или приоритет', screen_deleted: (d) => `удалён экран №${d.id} «${d.title}»`,
   proposed: (d) => `предложение, редакция ${d.n}${d.why ? `: ${d.why}` : ''}`,
   vote: (d) => (d.vote === 'yes' ? `согласие с ТЗ, редакция ${d.n}` : `против редакции ${d.n}: ${d.reason}`), vote_back: () => 'голос отозван',
-  accepted: (d) => (d.skip ? 'решили: экран не делаем' : `${d.money ? 'решение про деньги или правила, ' : 'принято, '}действует редакция ${d.n}`), reverted: (d) => `вернули как было, редакция ${d.to}: ${d.why}`, money: (d) => (d.on ? 'помечено: про деньги или правила' : 'пометка «про деньги» снята'), rejected: (d) => `отклонена редакция ${d.n}: ${d.reason}`,
+  accepted: (d) => (d.skip ? 'решили: экран не делаем' : `${d.money ? 'решение про деньги или правила, ' : 'принято, '}действует редакция ${d.n}`), unaccepted: (d) => `согласование снято, редакция ${d.n} снова ждёт решения: ${d.why}`, reverted: (d) => `вернули как было, редакция ${d.to}: ${d.why}`, money: (d) => (d.on ? 'помечено: про деньги или правила' : 'пометка «про деньги» снята'), rejected: (d) => `отклонена редакция ${d.n}: ${d.reason}`,
   note: (d) => d.text || 'приложены файлы', note_edit: () => 'комментарий исправлен', note_moved: (d) => `ветка перенесена: ${d.to_place}`, note_back: () => 'удалённый комментарий вернули', note_deleted: () => 'комментарий удалён', talk_deleted: (d) => (d.old_sheets ? `убраны комментарии листов «Как в прототипе»: ${d.notes}` : 'обсуждения экрана очищены'),
   note_resolved: (d) => `обсуждение закрыто: ${d.text || 'комментарий'}`, note_reopened: (d) => `обсуждение снова открыто: ${d.text || 'комментарий'}`,
   react: (d) => (d.reaction ? `${{ yes: 'согласен', no: 'не согласен', seen: 'принято к сведению' }[d.reaction as string]}: «${d.text}»` : 'реакция убрана'),
@@ -179,7 +179,7 @@ export class Push {
     }
     if (k === 'proposed') out.push('spec', 'approve')
     else if (k === 'vote' || k === 'vote_back') out.push('vote')
-    else if (k === 'accepted' || k === 'rejected' || k === 'reverted') out.push('result', ...(d.money ? ['money'] : []))
+    else if (k === 'accepted' || k === 'rejected' || k === 'reverted' || k === 'unaccepted') out.push('result', ...(d.money ? ['money'] : []))
     else if (/^(screen|screen_deleted|meta|links|groups)$/.test(k)) out.push('screens')
     else if (k.startsWith('issue')) out.push('issue')
     else if (k === 'poll') out.push('poll', 'talk')

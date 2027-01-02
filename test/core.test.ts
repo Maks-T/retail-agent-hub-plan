@@ -54,6 +54,30 @@ test('вернуть: прежний вид целиком, история ос�
   assert.throws(() => core.decisions.revert(u('maxim'), '41', { to: 9, why: 'x' }), err(409, /не принимали/))
 })
 
+test('снять согласование: та же редакция снова ждёт, голоса остальных целы', () => {
+  const { core, u, e } = make()
+  const off = (id: string, p: object = { why: 'Рано' }) => core.decisions.unaccept(u(id), '41', p)
+  assert.throws(() => off('maxim'), err(409, /ещё не принят/))
+  acceptAll(core, e)
+  for (const id of ['vitaly', 'agent-maxim']) assert.throws(() => off(id), err(403, /Решать/))
+  assert.throws(() => off('andrey'), err(403, /архитектор/))
+  assert.throws(() => off('maxim', {}), err(400, /Почему/))
+  assert.throws(() => off('maxim', { why: 'x', base_n: 9 }), err(409, /изменился/))
+  core.setDev(u('maxim'), '41', 'doing')
+  assert.throws(() => off('maxim'), err(409, /в разработке/))
+  core.setDev(u('maxim'), '41', 'none')
+  assert.deepEqual(off('maxim'), { n: 1 })
+  const s = core.getScreen('41')
+  assert.deepEqual([s.actual, s.proposal!.n, s.proposal!.spec.goal, s.proposal!.votes.map((v) => v.user_id)], [null, 1, 'Закрыть заказ', ['vitaly']])
+  assert.equal(core.decisions.history('41').length, 0)
+  // принять можно снова, а после второй редакции возвращают уже из истории
+  assert.equal(core.vote(u('maxim'), e, 'yes').accepted, true)
+  const p = core.propose(u('agent-maxim'), '41', { base_n: 1, spec: { goal: 'Иначе' }, why: 'x' })
+  assert.throws(() => off('maxim'), err(409, /новое предложение/))
+  core.decisions.accept(u('maxim'), p.edition_id!)
+  assert.throws(() => off('maxim'), err(409, /Истории/))
+})
+
 test('про деньги и правила решает архитектор', () => {
   const { core, u, e } = make()
   core.decisions.setWeighty(u('agent-maxim'), e, true)

@@ -106,6 +106,17 @@ try {
     const go = sub === 'yes', copy = go ? backup(core, config.dbPath) : '', r = tidy(core, boss(), readTidy(list), console.log, go)
     if (!go) console.log(r.close + r.screens + r.tables ? '\nЭто проверка, ничего не изменилось. Убрать: plan tidy yes' : '\nУбирать нечего')
     else console.log(`\nГотово. Закрыто обсуждений: ${r.close}, удалено экранов: ${r.screens}, таблиц в архиве: ${r.tables}. Закрытые можно открыть снова\nКопия базы до уборки: ${copy}\nВернуть всё, как было (более поздняя работа пропадёт):\nsystemctl stop plan-app && cat ${copy} > ${config.dbPath} && systemctl start plan-app`)
+  } else if (cmd === 'unaccept' && sub) {
+    const core = new Core(db, [...users.values()]), all = [sub, arg, ...rest].filter(Boolean), go = all.at(-1) === 'yes', ids = [...new Set(go ? all.slice(0, -1) : all)], bad: string[] = []
+    if (!ids.length) throw new Error('Перечислите номера: plan unaccept 3 6 9а')
+    for (const id of ids) try { const e = core.decisions.canUnaccept(boss(), id); console.log(`  №${e.screen_id} ${core.screenRow(e.screen_id).title}, редакция ${e.n}`) } catch (e: any) { bad.push(e.message) }
+    if (bad.length) throw new Error(`\nНичего не изменилось, мешает:\n${bad.map((x) => `  ${x}`).join('\n')}`)
+    if (!go) console.log(`\nЭкранов: ${ids.length}. Это проверка, ничего не изменилось. Снять согласование: plan unaccept ${ids.join(' ')} yes`)
+    else {
+      const copy = backup(core, config.dbPath)
+      for (const id of ids) core.decisions.unaccept(boss(), id, { why: 'Приняли рано' })
+      console.log(`\nСогласование снято, экранов: ${ids.length}. Они снова ждут решения, ТЗ и обсуждения не изменились\nКопия базы до этого: ${copy}`)
+    }
   } else if (cmd === 'plan') {
     console.log(new Core(db, [...users.values()]).plan.markdown() || 'План пуст')
   } else if (cmd === 'archive') {
@@ -190,6 +201,7 @@ try {
   npm run cli -- processes clean           убрать листы «Как в прототипе» и комментарии на них: показать, с yes убрать
   npm run cli -- load [yes]                показать, чьи предложения и голоса заменит папка inbox; с yes занести в платформу файлы из папки inbox хаба: таблицы, ui-kit.html, кусочки pieces/34/…, ТЗ specs/34.json
   npm run cli -- talks А1                  ветки схемы и прототипа: номер, автор, место; talks А1 remove 91 92: что удалится, с yes удалить
+  npm run cli -- unaccept 3 6 9а           снять согласование, экраны снова ждут решения: показать, с yes снять
   npm run cli -- screen delete <номер>     удалить тестовый экран со всем содержимым
   npm run cli -- clean <номер>             очистить обсуждения экрана, ТЗ останется
   npm run cli -- token list                список токенов
