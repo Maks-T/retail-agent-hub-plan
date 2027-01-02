@@ -94,6 +94,22 @@ test('кто согласен: видно в «Ждёт меня», на кар�
   await p.goto(`${s.base}/#/s/34`); await p.getByRole('list', { name: 'Кто согласен' }).getByText('хорошо').waitFor(); await p.goto(`${s.base}/#/s/32`); await p.getByText('Виталий: пока без отметки').waitFor()
 })
 
+test('«Ответить»: темы без @, даже если экран принят, и только от одного человека', { skip }, async () => {
+  const c = s.app.core, who = (x: string) => c.users.get(x)!, say = (x: string, text: string, to?: number) => c.addNote(who(x), '34', text, [], to ?? null)
+  const a = say('vitaly', 'Вопрос без обращения'), own = say('maxim', 'Мой вопрос сам себе'), bot = say('agent-maxim', 'Сообщение агента')
+  const e = c.getScreen('34').proposal; if (e) c.vote(who('maxim'), e.id, 'yes')
+  const p = await b.open('maxim'); await p.goto(`${s.base}/#/waits`); await p.getByText(/^Ответить/).first().click()
+  const row = p.getByRole('link', { name: /Вопрос без обращения/ }); await row.waitFor(); assert.match(await row.innerText(), /Экран принят/); assert.equal(await p.getByText('Мой вопрос сам себе').count(), 0)
+  await p.getByLabel('Кто написал').selectOption('agent-maxim'); await p.getByText('Сообщение агента').waitFor(); assert.equal(await row.count(), 0)
+  await p.getByLabel('Кто написал').selectOption('vitaly'); await row.waitFor(); assert.equal(await p.getByText('Сообщение агента').count(), 0)
+  say('maxim', 'Ответил', a.note_id); await p.reload(); await p.getByText(/^Ответить/).first().waitFor(); await p.waitForTimeout(400); assert.equal(await p.getByText('Вопрос без обращения').count(), 0)
+  const last = c.topics().find((t) => t.id === a.note_id) as any; assert.deepEqual([last.last_by, last.last_text], ['maxim', 'Ответил'])
+  say('vitaly', 'Ещё вопрос', a.note_id); await p.reload(); await p.getByRole('link', { name: /Ещё вопрос/ }).waitFor()
+  say('vitaly', '@Максим первое', a.note_id); say('vitaly', '@Максим второе', a.note_id); await p.reload(); await p.getByRole('link', { name: /второе/ }).waitFor(); assert.equal(await p.getByText('@Максим первое').count(), 0)
+  await p.getByLabel('Закрыть обсуждение: отвечать не нужно').first().click(); await p.getByRole('link', { name: /второе/ }).waitFor({ state: 'detached' }); assert.equal(c.topics().find((t) => t.id === a.note_id)!.closed, true); await p.getByText('Вернуть', { exact: true }).first().waitFor()
+  for (const x of [own, bot]) c.resolveNote(who('maxim'), x.note_id, true)
+})
+
 test('обсуждения находятся по метке на экране: точка, область, стрелка', { skip }, async () => {
   const me = s.app.core.users.get('vitaly')!, add = (text: string, x: object) => s.app.core.addNote(me, '32', text, [], null, undefined, undefined, undefined, undefined, { build: 1, state: 'default', x: .2, y: .3, ...x } as any)
   add('Метка точкой', {}); add('Метка областью', { w: .3, h: .1 }); add('Метка стрелкой', { to: { x: .6, y: .6 } })

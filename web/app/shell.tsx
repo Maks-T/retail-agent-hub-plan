@@ -22,11 +22,14 @@ export const DraftDot = ({ className }: { className?: string }) => <Tip text="Ч
 
 /** Сколько ждёт меня: принять и ответить. */
 export function useWaits() {
-  const list = useScreens(), me = useMe()?.me, mentions = useData<any[]>('/mentions').data ?? [], issues = useData<any[]>('/issues').data ?? [], fixes = useData<any[]>('/fixes').data ?? []
-  const schemes = useDrafts()
+  const list = useScreens(), me = useMe()?.me, asked = useData<any[]>('/mentions').data ?? [], issues = useData<any[]>('/issues').data ?? [], fixes = useData<any[]>('/fixes').data ?? []
+  const schemes = useDrafts(), topics = useData<any[]>('/topics').data ?? []
   const accept = list.filter((s) => s.waits_me), polls = list.filter((s) => s.polls_wait_me > 0)
   const bugs = issues.filter((x) => x.waits_me), ready = fixes.filter((f) => (f.state === 'sent' && me?.rights.includes('decide')) || (f.asks > 0 && ['wait', 'work'].includes(f.state) && me?.rights.includes('fix')))
-  return { accept, answer: mentions.length + polls.length + bugs.length + ready.length + schemes.length, mentions, polls, bugs, ready, schemes }
+  // последним написал не я: тема ждёт меня, даже если экран уже приняли. Обращение через @ стоит в списке само
+  // два обращения в одной теме это одна строка: остаётся последнее
+  const mentions = [...new Map(asked.map((m) => { const topic = topics.find((t) => t.kind !== 'poll' && t.note_ids.includes(m.note_id)); return [topic?.id ?? m.note_id, { ...m, topic }] })).values()], called = new Set(mentions.map((m) => m.note_id)), talks = !me ? [] : topics.filter((t) => t.kind !== 'poll' && !t.closed && !t.issue && t.last_by !== me.id && (me.canVote || t.people.includes(me.id)) && !t.note_ids.some((x: number) => called.has(x)))
+  return { accept, answer: mentions.length + polls.length + bugs.length + ready.length + schemes.length + talks.length, mentions, polls, bugs, ready, schemes, talks }
 }
 const useTalks = () => talkCounts(useData<any[]>('/topics').data ?? [], useData<any[]>('/fixes').data ?? [])
 function useRows(): { work: Row[]; proto: Row[]; tools: Row[] } {
